@@ -1,0 +1,733 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Locate newest bundled Codex binary from IDE extensions, fallback to PATH
+find_codex_bin() {
+  if [[ -n "${CODEX_BIN_OVERRIDE:-}" && -x "${CODEX_BIN_OVERRIDE}" ]]; then
+    echo "${CODEX_BIN_OVERRIDE}"
+    return 0
+  fi
+  local latest=""
+  latest="$(ls -1d \
+    "${HOME}/.vscode/extensions"/openai.chatgpt-*/bin/linux-x86_64/codex \
+    "${HOME}/.antigravity/extensions"/openai.chatgpt-*/bin/linux-x86_64/codex \
+    "${HOME}/.vscode-oss/extensions"/openai.chatgpt-*/bin/linux-x86_64/codex \
+    2>/dev/null | sort -V | tail -n 1 || true)"
+  if [[ -n "${latest}" && -x "${latest}" ]]; then
+    echo "${latest}"
+    return 0
+  fi
+  if command -v codex >/dev/null 2>&1; then
+    command -v codex
+    return 0
+  fi
+  return 1
+}
+
+CODEX_BIN="$(find_codex_bin || true)"
+LOG_DIR="${HOME}/.local/state/codex-bridge"
+STATE_DIR="${HOME}/.local/state/agent-bridge"
+COOLDOWN_DIR="${STATE_DIR}/cooldowns"
+USAGE_FILE="${LOG_DIR}/usage.tsv"
+mkdir -p "${LOG_DIR}" "${COOLDOWN_DIR}"
+
+require_codex_bin() {
+  if [[ ! -x "${CODEX_BIN}" ]]; then
+    echo "[codex-bridge] ERROR: Codex binary not found in IDE extensions or PATH." >&2
+    return 1
+  fi
+}
+
+acc_home() {
+  if [[ "$1" == acc1 ]]; then
+    printf '%s\n' "${HOME}/.codex"
+  else
+    printf '%s\n' "${HOME}/.codex-$1"
+  fi
+}
+
+acc_has_auth() {
+  local h
+  h="$(acc_home "$1")"
+  [[ -f "${h}/auth.json" && -s "${h}/auth.json" ]]
+}
+
+list_accounts() {
+  local path account
+  {
+    printf '%s\n' acc1
+    for path in "${HOME}"/.codex-acc*; do
+      account="${path##*/.codex-}"
+      if [[ -d "${path}" && "${account}" =~ ^acc([2-9]|[1-9][0-9]+)$ ]]; then
+        printf '%s\n' "${account}"
+      fi
+    done
+  } | LC_ALL=C sort -V
+}
+
+reserve_account() {
+  python3 - <<'PY_ACCOUNT'
+import re
+from pathlib import Path
+
+home = Path.home()
+numbers = [1]
+for path in home.glob(".codex-acc*"):
+    match = re.fullmatch(r"\.codex-acc([1-9][0-9]*)", path.name)
+    if match:
+        numbers.append(int(match[1]))
+
+number = max(numbers) + 1
+while True:
+    account = f"acc{number}"
+    try:
+        (home / f".codex-{account}").mkdir(mode=0o700)
+    except FileExistsError:
+        number += 1
+    else:
+        print(account)
+        break
+PY_ACCOUNT
+}
+
+login_account() {
+  require_codex_bin || return 1
+  local account="$1" target_home
+  target_home="$(acc_home "${account}")"
+  mkdir -p "${target_home}"
+  echo "[codex-bridge] Logging in ${account} (CODEX_HOME=${target_home})..."
+  CODEX_HOME="${target_home}" "${CODEX_BIN}" login
+}
+
+is_cooling_down() {
+  [[ "$(cooldown_remaining "$1")" != 0 ]]
+}
+
+cooldown_remaining() {
+  local key="$1"
+  local f="${COOLDOWN_DIR}/${key}.until"
+  [[ -f "${f}" ]] || { echo 0; return; }
+  local until now
+  until="$(cat "${f}" 2>/dev/null || echo 0)"
+  now="$(date +%s)"
+  if [[ "${until}" =~ ^[1-9][0-9]{0,11}$ ]] && (( until > now )); then
+    echo $(( until - now ))
+  else
+    echo 0
+  fi
+}
+
+MODE="act"
+CWD="${PWD}"
+TIMEOUT="600"
+THINKING=""
+ALLOW_HIGH="0"
+WORKTREE_FLAG=""
+RAW_PROMPT="0"
+PROMPT_FILE=""
+JSON_FLAG=""
+MODEL_ARG=""
+ROLE_ARG=""
+ACCOUNT="auto"
+SANDBOX_OVERRIDE=""
+WITH_USER_CONFIG="0"
+NO_AGENTS_MD="auto" # auto: off for fast/ui, on for code/arch; 1: force off; 0: force on
+TOOL_OUTPUT_LIMIT="${CODEX_TOOL_OUTPUT_TOKEN_LIMIT:-2500}"
+PERSIST_SESSION="0"
+RESUME_ID=""
+VIEW_MODE=""
+BRIDGE_STATE="${HOME}/.local/bin/bridge_state.py"
+IMAGES=()
+EXTRA_ARGS=()
+
+usage() {
+  cat <<'EOF'
+Usage: codex-bridge [options] [prompt]
+  --account <auto|accN>      Select Codex account (default: auto, follows account priority)
+  --role <arch|code|ui|fast>  Auto-select optimal model, thinking & doc budget:
+                                arch -> gpt-6.3-astra (medium, keeps AGENTS.md)
+                                code -> gpt-6.2-sol   (low, keeps AGENTS.md, default)
+                                ui   -> gpt-6.1-terra (low, skips AGENTS.md by default)
+                                fast -> gpt-6-luna    (low, skips AGENTS.md by default)
+  --plan                      Run Codex in read-only sandbox mode
+  --thinking <level>          Reasoning effort: low|medium|high (high clamped to medium unless --allow-high)
+  --allow-high                Allow --thinking high (expensive reasoning tokens)
+  --model <model>             Override Codex model (overrides --role)
+  --sandbox <mode>            Override sandbox: read-only|workspace-write|danger-full-access
+  --no-agents-md              Skip auto-loading project AGENTS.md (project_doc_max_bytes=0, saves ~7K tok/turn)
+  --with-agents-md            Force loading project AGENTS.md even for fast/ui roles
+  --max-tool-tokens <N>       Hard cap per-tool output tokens (default: 2500)
+  --with-user-config          Load ~/.codex/config.toml (plugins/MCP/fast-tier; off by default to save ~70% quota)
+  --persist                   Keep session file on disk (for later --resume)
+  --resume <id>               Resume previous session to reuse warm prompt cache
+  -i, --image <path>          Attach image file (enables view_image tool)
+  --worktree                  Run in a managed Codex git worktree
+  --raw                       Do not prepend token-saver discipline header
+  --cwd <dir>                 Working directory (default: current PWD)
+  --file <path>               Read prompt from file
+  --timeout <seconds>         Timeout in seconds (default: 600)
+  --json                      Pass raw JSONL events directly to stdout
+  --login <accN>              Log in an existing or named Codex account
+  --add-account               Create the next accN and start official Codex login
+  --status                    Show account login & cooldown status
+  --usage                     Show token usage telemetry table (usage.tsv)
+  --reset-cooldown [key]      Clear cooldown (all or codex-accN|cline)
+  --last                      Print latest log path & tail
+  -h, --help                  Show this help
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --account)
+      ACCOUNT="$2"
+      shift 2
+      ;;
+    --role)
+      ROLE_ARG="$2"
+      shift 2
+      ;;
+    --plan)
+      MODE="plan"
+      shift
+      ;;
+    --thinking)
+      THINKING="$2"
+      shift 2
+      ;;
+    --allow-high)
+      ALLOW_HIGH="1"
+      shift
+      ;;
+    --model)
+      MODEL_ARG="$2"
+      shift 2
+      ;;
+    --sandbox)
+      SANDBOX_OVERRIDE="$2"
+      shift 2
+      ;;
+    --no-agents-md)
+      NO_AGENTS_MD="1"
+      shift
+      ;;
+    --with-agents-md)
+      NO_AGENTS_MD="0"
+      shift
+      ;;
+    --max-tool-tokens)
+      TOOL_OUTPUT_LIMIT="$2"
+      shift 2
+      ;;
+    --with-user-config)
+      WITH_USER_CONFIG="1"
+      shift
+      ;;
+    --persist)
+      PERSIST_SESSION="1"
+      shift
+      ;;
+    --resume)
+      if [[ $# -lt 2 || -z "$2" ]]; then
+        echo "Explicit session ID required." >&2
+        exit 1
+      fi
+      RESUME_ID="$2"
+      PERSIST_SESSION="1"
+      shift 2
+      ;;
+    -i|--image)
+      IMAGES+=("$2")
+      shift 2
+      ;;
+    --worktree)
+      WORKTREE_FLAG="--worktree"
+      shift
+      ;;
+    --raw)
+      RAW_PROMPT="1"
+      shift
+      ;;
+    --cwd)
+      CWD="$2"
+      shift 2
+      ;;
+    --file)
+      PROMPT_FILE="$2"
+      shift 2
+      ;;
+    --timeout)
+      TIMEOUT="$2"
+      shift 2
+      ;;
+    --json)
+      JSON_FLAG="--json"
+      shift
+      ;;
+    --login)
+      TARGET_ACC="${2:-acc2}"
+      if [[ ! "${TARGET_ACC}" =~ ^acc[1-9][0-9]*$ ]]; then
+        echo "[codex-bridge] ERROR: Expected an account name like accN." >&2
+        exit 1
+      fi
+      login_account "${TARGET_ACC}"
+      exit $?
+      ;;
+    --add-account)
+      require_codex_bin || exit 1
+      TARGET_ACC="$(reserve_account)"
+      login_account "${TARGET_ACC}"
+      exit $?
+      ;;
+    --list-accounts)
+      while IFS= read -r a; do
+        acc_has_auth "${a}" || continue
+        remaining="$(cooldown_remaining "codex-${a}")"
+        if [[ ! -x "${CODEX_BIN}" ]]; then
+          state="UNAVAILABLE"
+        elif [[ "${remaining}" != 0 ]]; then
+          state="COOLDOWN"
+        else
+          state="READY"
+        fi
+        printf 'codex%s\t%s\t%s\n' "${a#acc}" "${state}" "${remaining}"
+      done < <(list_accounts)
+      exit 0
+      ;;
+    --status)
+      echo "Codex binary: ${CODEX_BIN:-UNAVAILABLE} (Lean Worker Mode: ON)"
+      while IFS= read -r a; do
+        h="$(acc_home "${a}")"
+        if acc_has_auth "${a}"; then
+          auth_st="LOGGED_IN"
+        else
+          auth_st="NOT_LOGGED_IN (run: codex-bridge --login ${a})"
+        fi
+        remaining="$(cooldown_remaining "codex-${a}")"
+        if [[ ! -x "${CODEX_BIN}" ]]; then
+          cd_st="UNAVAILABLE"
+        elif [[ "${remaining}" != 0 ]]; then
+          cd_st="COOLDOWN (${remaining}s left)"
+        else
+          cd_st="READY"
+        fi
+        echo "  - codex:${a} [${h}] => ${auth_st} | ${cd_st}"
+      done < <(list_accounts)
+      exit 0
+      ;;
+    --usage)
+      VIEW_MODE=usage
+      shift
+      ;;
+    --reset-cooldown)
+      if (( $# >= 2 )); then
+        if [[ ! "$2" =~ ^codex-acc[A-Za-z0-9_-]*$ ]]; then
+          echo "[codex-bridge] ERROR: Invalid cooldown key." >&2
+          exit 1
+        fi
+        (
+          cd -P -- "${COOLDOWN_DIR}"
+          if ! reset_path="$(realpath -m -- "$2.until")" ||
+             [[ "$reset_path" != "$PWD/"* ]]; then
+            echo "[codex-bridge] ERROR: Cooldown path is outside the cooldown directory." >&2
+            exit 1
+          fi
+          rm -f -- "$2.until"
+        )
+        echo "[codex-bridge] Cleared requested cooldown"
+        shift 2
+      else
+        rm -f "${COOLDOWN_DIR}"/*.until
+        echo "[codex-bridge] Cleared all cooldowns"
+        shift
+      fi
+      exit 0
+      ;;
+    --last)
+      VIEW_MODE=last
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      EXTRA_ARGS+=("$@")
+      break
+      ;;
+    *)
+      EXTRA_ARGS+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [[ -n "${VIEW_MODE}" ]]; then
+  exec python3 -B "${BRIDGE_STATE}" view "${CWD}" codex "${VIEW_MODE}"
+fi
+if [[ -n "${RESUME_ID}" ]]; then
+  BOUND_ACCOUNT="$(python3 -B "${BRIDGE_STATE}" resume "${CWD}" codex "${ACCOUNT}" "${RESUME_ID}")" || exit 1
+  ACCOUNT="${BOUND_ACCOUNT}"
+fi
+
+PROMPT=""
+if [[ -n "${PROMPT_FILE}" ]]; then
+  PROMPT="$(cat -- "${PROMPT_FILE}" && printf .)"
+  PROMPT="${PROMPT%.}"
+elif [[ ${#EXTRA_ARGS[@]} -gt 0 ]]; then
+  PROMPT="${EXTRA_ARGS[*]}"
+elif [[ ! -t 0 ]]; then
+  PROMPT="$(cat && printf .)"
+  PROMPT="${PROMPT%.}"
+fi
+
+if [[ -z "${PROMPT}" ]]; then
+  echo "[codex-bridge] ERROR: Prompt is empty." >&2
+  usage >&2
+  exit 1
+fi
+
+if [[ "${RAW_PROMPT}" != "1" ]]; then
+  TOKEN_SAVER_HEADER="[LEAN WORKER — KỶ LUẬT TIẾT KIỆM TOKEN TỐI ĐA]
+- Ưu tiên dùng thẳng đường dẫn/dòng đã cho trong prompt; nếu cần tìm chỉ dùng rg/grep -n -m 20, CẤM đọc nguyên file >160 dòng (dùng sed -n 'A,Bp').
+- Mọi lệnh chạy test/shell bắt buộc lọc gọn (| tail -n 20), gom nhiều sửa đổi + kiểm tra vào tối thiểu số lượt (mục tiêu <= 6 turns).
+- Không giải thích dài dòng giữa các bước; kết thúc bằng báo cáo nén <= 12 dòng.
+---
+"
+  PROMPT="${TOKEN_SAVER_HEADER}${PROMPT}"
+fi
+
+# Resolve --role -> model, default thinking & default AGENTS.md loading
+EFFECTIVE_ROLE="${ROLE_ARG:-code}"
+ROLE_MODEL="gpt-6.2-sol"
+ROLE_THINKING="low"
+ROLE_SKIP_DOC="0"
+case "${EFFECTIVE_ROLE}" in
+  arch)
+    ROLE_MODEL="gpt-6.3-astra"
+    ROLE_THINKING="medium"
+    ROLE_SKIP_DOC="0"
+    ;;
+  code)
+    ROLE_MODEL="gpt-6.2-sol"
+    ROLE_THINKING="low"
+    ROLE_SKIP_DOC="0"
+    ;;
+  ui)
+    ROLE_MODEL="gpt-6.1-terra"
+    ROLE_THINKING="low"
+    ROLE_SKIP_DOC="1"
+    ;;
+  fast)
+    ROLE_MODEL="gpt-6-luna"
+    ROLE_THINKING="low"
+    ROLE_SKIP_DOC="1"
+    ;;
+  *)
+    echo "[codex-bridge] ERROR: Unknown --role '${ROLE_ARG}' (expected: arch|code|ui|fast)" >&2
+    exit 1
+    ;;
+esac
+
+MODEL_ARG="${MODEL_ARG:-${ROLE_MODEL}}"
+THINKING="${THINKING:-${ROLE_THINKING}}"
+
+# Clamp thinking=high -> medium unless --allow-high is explicitly requested
+CLAMP_NOTE=""
+if [[ "${THINKING}" == "high" && "${ALLOW_HIGH}" != "1" ]]; then
+  THINKING="medium"
+  CLAMP_NOTE=" (clamped high->medium; pass --allow-high to force)"
+fi
+
+SKIP_PROJECT_DOC="${ROLE_SKIP_DOC}"
+if [[ "${NO_AGENTS_MD}" == "1" ]]; then
+  SKIP_PROJECT_DOC="1"
+elif [[ "${NO_AGENTS_MD}" == "0" ]]; then
+  SKIP_PROJECT_DOC="0"
+fi
+
+# Build candidate account list
+require_codex_bin || exit 75
+CANDIDATES=()
+if [[ "${ACCOUNT}" == "auto" ]]; then
+  while IFS= read -r a; do
+    if acc_has_auth "${a}"; then
+      CANDIDATES+=("${a}")
+    fi
+  done < <(list_accounts)
+else
+  if [[ ! "${ACCOUNT}" =~ ^acc[1-9][0-9]*$ ]]; then
+    echo "[codex-bridge] ERROR: Expected --account auto or accN." >&2
+    exit 1
+  fi
+  if ! acc_has_auth "${ACCOUNT}"; then
+    echo "[codex-bridge] ERROR: Account ${ACCOUNT} is not logged in. Run: codex-bridge --login ${ACCOUNT}" >&2
+    exit 75
+  fi
+  CANDIDATES+=("${ACCOUNT}")
+fi
+
+if [[ ${#CANDIDATES[@]} -eq 0 ]]; then
+  echo "[codex-bridge] QUOTA_EXHAUSTED: No ready Codex account available (all logged-in accounts are cooling down)." >&2
+  exit 75
+fi
+
+SANDBOX_MODE="danger-full-access"
+if [[ "${MODE}" == "plan" ]]; then
+  SANDBOX_MODE="read-only"
+fi
+if [[ -n "${SANDBOX_OVERRIDE}" ]]; then
+  SANDBOX_MODE="${SANDBOX_OVERRIDE}"
+fi
+
+RUN_CONTEXT="$(exec python3 -B "${BRIDGE_STATE}" start "${CWD}" codex "$$")" || exit 1
+RUN_DIR="${RUN_CONTEXT%$'\n'*}"
+SEQ="${RUN_CONTEXT##*$'\n'}"
+OWN_RUN=1
+if [[ -n "${BRIDGE_CONTEXT_FD+x}" ]]; then
+  OWN_RUN=0
+  exec {BRIDGE_CONTEXT_FD}<&-
+  unset BRIDGE_CONTEXT_FD
+fi
+RUN_CWD="$(realpath -ze -- "${CWD}" | { IFS= read -r -d '' resolved; printf '%s.' "$resolved"; })" || exit 1
+RUN_CWD="${RUN_CWD%.}"
+
+SLOT_HELPER="${HOME}/.local/bin/bridge_slots.py"
+SLOT_RUN="${RUN_DIR##*/}"
+SLOT_LEASE=""
+SLOT_OWNED=0
+release_slot() {
+  if [[ "${SLOT_OWNED}" == 1 && -n "${SLOT_LEASE}" ]]; then
+    python3 -B "${SLOT_HELPER}" release "${SLOT_LEASE}" "${SLOT_RUN}" "${SEQ}" "${ATTEMPT:-}" "$$"
+    SLOT_LEASE=""
+  fi
+}
+trap release_slot EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+SLOT_RESOURCES=("${CANDIDATES[@]/#/codex-}")
+while (( ${#SLOT_RESOURCES[@]} )); do
+  ATTEMPT=""
+  SLOT_INPUT="${BRIDGE_SLOT_LEASE:-}"
+  if [[ -n "${SLOT_INPUT}" && "${OWN_RUN}" != 0 ]]; then
+    echo "[bridge-slots] Parent run context required for borrowed lease." >&2
+    exit 1
+  fi
+  SLOT_SELECTION="$(python3 -B "${SLOT_HELPER}" select "$$" "${PPID}" "${SLOT_RUN}" "${SEQ}" "${TIMEOUT}" "${SLOT_INPUT}" "${SLOT_RESOURCES[@]}")" || exit $?
+  SLOT_LEASE="${SLOT_SELECTION%$'\n'*}"
+  if [[ -z "${SLOT_INPUT}" ]]; then SLOT_OWNED=1; fi
+  ACC="${SLOT_SELECTION##*$'\n'codex-}"
+  HOME_DIR="$(acc_home "${ACC}")"
+  STARTED_AT="$(date -u -Iseconds)"
+  ATTEMPT="$(python3 -B "${BRIDGE_STATE}" attempt "${RUN_DIR}" "${SEQ}" "${ACC}" "${RUN_CWD}")" || exit 1
+  LOG_FILE="${ATTEMPT}/worker.log"
+  LAST_MSG_FILE="${ATTEMPT}/last-message.txt"
+  EVENTS_FILE="${ATTEMPT}/events.jsonl"
+  STDERR_FILE="${ATTEMPT}/stderr.log"
+
+  CMD=(python3 -B "${SLOT_HELPER}" spawn "${SLOT_LEASE}" "${SLOT_RUN}" "${SEQ}" "${ATTEMPT}" "${TIMEOUT}" "${CODEX_BIN}" exec
+    -C "${CWD}"
+    -s "${SANDBOX_MODE}"
+    --skip-git-repo-check
+    --color never
+    -o "${LAST_MSG_FILE}"
+    -c 'suppress_unstable_features_warning=true'
+    -c 'approval_policy="never"'
+    -c "model_reasoning_effort=\"${THINKING}\""
+    -c 'model_reasoning_summary="none"'
+    -c "tool_output_token_limit=${TOOL_OUTPUT_LIMIT}"
+  )
+
+  # Lean Worker Isolation: cut 10 Desktop plugins, node_repl MCP & 2x fast service_tier
+  if [[ "${WITH_USER_CONFIG}" != "1" ]]; then
+    CMD+=(
+      --ignore-user-config
+      --disable plugins
+      --disable apps
+      --disable browser_use
+      --disable browser_use_external
+      --disable browser_annotation_api
+      --disable in_app_browser
+      --disable computer_use
+      --disable tool_suggest
+      --disable sleep_tool
+      --enable omit_skill_descriptions
+      --enable skip_host_skill_discovery
+      --enable compact_filesystem_context
+    )
+    if [[ ${#IMAGES[@]} -eq 0 ]]; then
+      CMD+=(--disable view_image)
+    fi
+  fi
+
+  if [[ "${PERSIST_SESSION}" != "1" ]]; then
+    CMD+=(--ephemeral)
+  fi
+  if [[ "${SKIP_PROJECT_DOC}" == "1" ]]; then
+    CMD+=(-c 'project_doc_max_bytes=0')
+  fi
+  if [[ -n "${MODEL_ARG}" ]]; then
+    CMD+=(-m "${MODEL_ARG}")
+  fi
+  if [[ -n "${WORKTREE_FLAG}" ]]; then
+    CMD+=("${WORKTREE_FLAG}")
+  fi
+  for img in "${IMAGES[@]}"; do
+    CMD+=(-i "${img}")
+  done
+
+  if [[ -n "${RESUME_ID}" ]]; then
+    CMD+=(resume --json "${RESUME_ID}" -)
+  else
+    CMD+=(--json -)
+  fi
+
+  {
+    echo "=== codex-bridge start: $(date -Iseconds) ==="
+    echo "account: codex:${ACC} (CODEX_HOME=${HOME_DIR})"
+    echo "cwd: ${CWD}"
+    echo "mode: ${MODE} | sandbox: ${SANDBOX_MODE} | role: ${EFFECTIVE_ROLE} | model: ${MODEL_ARG} | thinking: ${THINKING}${CLAMP_NOTE}"
+    echo "lean: ignore_user_config=$((1 - WITH_USER_CONFIG)) | skip_agents_md=${SKIP_PROJECT_DOC} | tool_tok_cap=${TOOL_OUTPUT_LIMIT}"
+    echo "log: ${LOG_FILE}"
+    echo "==========================================="
+  } > "${LOG_FILE}"
+
+  if [[ -n "${JSON_FLAG}" ]]; then
+    set +e
+    printf '%s' "${PROMPT}" | CODEX_HOME="${HOME_DIR}" "${CMD[@]}" 2>"${STDERR_FILE}" | tee "${EVENTS_FILE}"
+    PIPE_CODES=("${PIPESTATUS[@]}")
+    set -e
+  elif [[ -n "${RESUME_ID}" ]]; then
+    set +e
+    printf '%s' "${PROMPT}" | CODEX_HOME="${HOME_DIR}" "${CMD[@]}" 2>"${STDERR_FILE}" >"${EVENTS_FILE}"
+    PIPE_CODES=("${PIPESTATUS[@]}")
+    set -e
+    if [[ -s "${LAST_MSG_FILE}" ]]; then
+      cat "${LAST_MSG_FILE}"
+      echo ""
+    else
+      tail -n 30 "${LOG_FILE}"
+    fi
+  else
+    # Stream human-readable live trace into LOG_FILE while computing exact token telemetry,
+    # and emit ONLY compact summary + final answer to stdout (saves Orchestrator tokens too!)
+    SUMMARY_LINE_FILE="${ATTEMPT}/summary.txt"
+    set +e
+    printf '%s' "${PROMPT}" | CODEX_HOME="${HOME_DIR}" "${CMD[@]}" 2>"${STDERR_FILE}" | tee "${EVENTS_FILE}" | python3 -Bu -c '
+import json, sys
+
+log_path, sum_path, acc, model, thinking = sys.argv[1:6]
+turns = in_tok = cached_tok = out_tok = reason_tok = 0
+thread_id = ""
+
+with open(log_path, "a", encoding="utf-8") as lf:
+    for raw in sys.stdin:
+        line = raw.strip()
+        if not line:
+            continue
+        if not line.startswith("{"):
+            lf.write(line + "\n")
+            lf.flush()
+            continue
+        try:
+            ev = json.loads(line)
+        except Exception:
+            lf.write(line + "\n")
+            lf.flush()
+            continue
+        t = ev.get("type", "")
+        if t == "thread.started":
+            thread_id = ev.get("thread_id", "")
+            lf.write(f"[thread] {thread_id}\n")
+        elif t == "turn.completed":
+            turns += 1
+            u = ev.get("usage") or {}
+            ui = int(u.get("input_tokens", 0))
+            uc = int(u.get("cached_input_tokens", 0))
+            uo = int(u.get("output_tokens", 0))
+            ur = int(u.get("reasoning_output_tokens", 0))
+            in_tok += ui
+            cached_tok += uc
+            out_tok += uo
+            reason_tok += ur
+            lf.write(f"[turn {turns}] in={ui} (cached={uc}) out={uo} (reason={ur})\n")
+        elif t in ("item.started", "item.completed"):
+            it = ev.get("item") or {}
+            it_type = it.get("type", "")
+            if it_type == "command_execution":
+                cmd_s = (it.get("command") or "").replace("\n", " ")[:180]
+                if t == "item.started":
+                    lf.write(f"[cmd] $ {cmd_s}\n")
+                else:
+                    rc = it.get("exit_code")
+                    out_s = (it.get("aggregated_output") or "").strip()
+                    tail_s = " | ".join(out_s.splitlines()[-3:])[:220] if out_s else ""
+                    lf.write(f"  -> exit={rc} {tail_s}\n")
+            elif it_type == "agent_message" and t == "item.completed":
+                txt = (it.get("text") or "").strip()
+                if txt:
+                    lf.write(f"[msg] {txt}\n")
+            elif it_type == "file_change" and t == "item.completed":
+                changes = it.get("changes") or []
+                paths = ", ".join(str(c.get("path", "")) for c in changes[:8])
+                lf.write(f"[edit] {paths}\n")
+            elif it_type == "error":
+                emsg = it.get("message", "")
+                lf.write(f"[error] {emsg}\n")
+        elif t in ("error", "turn.failed"):
+            lf.write(f"[{t}] {json.dumps(ev, ensure_ascii=False)}\n")
+        lf.flush()
+
+summary = f"[codex:{acc} | {model}/{thinking} | turns={turns} | in={in_tok} (cached={cached_tok}) | out={out_tok} (reason={reason_tok})]"
+with open(sum_path, "w", encoding="utf-8") as sf:
+    sf.write(summary + "\n")
+' "${LOG_FILE}" "${SUMMARY_LINE_FILE}" "${ACC}" "${MODEL_ARG}" "${THINKING}"
+    PIPE_CODES=("${PIPESTATUS[@]}")
+    set -e
+
+    if [[ -f "${SUMMARY_LINE_FILE}" ]]; then
+      cat "${SUMMARY_LINE_FILE}"
+      cat "${SUMMARY_LINE_FILE}" >> "${LOG_FILE}"
+      rm -f "${SUMMARY_LINE_FILE}"
+    fi
+    if [[ -s "${LAST_MSG_FILE}" ]]; then
+      cat "${LAST_MSG_FILE}"
+      echo ""
+    elif [[ "${PIPE_CODES[1]}" -ne 0 ]]; then
+      tail -n 25 "${LOG_FILE}" >&2
+    fi
+  fi
+
+  EXIT_CODE=0
+  for code in "${PIPE_CODES[@]}"; do
+    if [[ "$code" != 0 ]]; then EXIT_CODE="$code"; fi
+  done
+  if [[ -n "${JSON_FLAG}" || -n "${RESUME_ID}" ]]; then
+    cat "${EVENTS_FILE}" >>"${LOG_FILE}"
+  fi
+  if [[ "${PIPE_CODES[1]}" != 0 ]]; then EXIT_CODE="${PIPE_CODES[1]}"; fi
+  if [[ "${EXIT_CODE}" != 0 && -s "${STDERR_FILE}" ]]; then tail -n 20 "${STDERR_FILE}" >&2; fi
+  echo "=== codex-bridge end (account=codex:${ACC} exit=${EXIT_CODE}): $(date -Iseconds) ===" >> "${LOG_FILE}"
+  python3 -B "${BRIDGE_STATE}" finish "${RUN_DIR}" "${SEQ}" codex "${ACC}" "${EXIT_CODE}" "${PERSIST_SESSION}" "${RESUME_ID}" "${EFFECTIVE_ROLE}" "${MODEL_ARG}" "${THINKING}" "${OWN_RUN}" 0 "${WORKTREE_FLAG}" "${HOME_DIR}" || {
+    if [[ "${EXIT_CODE}" != 0 ]]; then exit "${EXIT_CODE}"; fi
+    exit 1
+  }
+  "${HOME}/.local/bin/worker-bridge" --_finish-attempt "${RUN_DIR}" "${SEQ}" codex "${ACC}" "${EXIT_CODE}" "${PIPE_CODES[1]}" "${STARTED_AT}" "${OWN_RUN}" || {
+    if [[ "${EXIT_CODE}" != 0 ]]; then exit "${EXIT_CODE}"; fi
+    exit 1
+  }
+  release_slot
+  if [[ "${OWN_RUN}" == 1 && "${ACCOUNT}" == auto && -z "${RESUME_ID}${WORKTREE_FLAG}" ]] &&
+     (( ${#SLOT_RESOURCES[@]} > 1 )) &&
+     python3 -B -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["safe_retry"] is not True)' "${ATTEMPT}/result.json"; then
+    REMAINING_RESOURCES=()
+    for RESOURCE in "${SLOT_RESOURCES[@]}"; do
+      if [[ "${RESOURCE}" != "codex-${ACC}" ]]; then REMAINING_RESOURCES+=("${RESOURCE}"); fi
+    done
+    SLOT_RESOURCES=("${REMAINING_RESOURCES[@]}")
+    SEQ=$((SEQ + 1))
+    continue
+  fi
+  exit "${EXIT_CODE}"
+done

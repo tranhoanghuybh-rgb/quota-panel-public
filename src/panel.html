@@ -1,0 +1,491 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quota tài khoản</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    font: var(--vscode-font-size, 13px)/1.45 var(--vscode-font-family, var(--font-sans, system-ui, sans-serif));
+    color: var(--vscode-foreground, var(--color-text-primary, CanvasText));
+    background: var(--vscode-sideBar-background, var(--color-background-primary, Canvas));
+    --line: var(--vscode-contrastBorder, color-mix(in srgb, currentColor 15%, transparent));
+    --sub: var(--vscode-descriptionForeground, var(--color-text-secondary, currentColor));
+    --good: var(--vscode-testing-iconPassed, var(--color-text-success, light-dark(#137641, #56cc92)));
+    --warn: var(--vscode-editorWarning-foreground, var(--color-text-warning, light-dark(#916100, #e9b949)));
+    --bad: var(--vscode-errorForeground, var(--color-text-danger, light-dark(#bd2828, #ff7777)));
+    --accent: var(--vscode-textLink-foreground, LinkText);
+  }
+  * { box-sizing: border-box; }
+  body, h1, h2, p, ul { margin: 0; padding: 0; }
+  main { padding: 14px 12px; max-width: 640px; margin: auto; overflow-wrap: anywhere; }
+  header, .row, .summary, h2, .status { display: flex; align-items: center; gap: 8px; }
+  header, .row, .summary { justify-content: space-between; flex-wrap: wrap; }
+  h1 { font-size: 1.22rem; font-weight: 600; }
+  h2 { font-size: 1.08rem; font-weight: 600; min-width: 0; }
+  button {
+    font: inherit;
+    padding: 5px 10px;
+    border-radius: 4px;
+    border: 1px solid var(--vscode-button-border, var(--vscode-contrastBorder, transparent));
+    color: var(--vscode-button-foreground, HighlightText);
+    background: var(--vscode-button-background, Highlight);
+    cursor: pointer;
+  }
+  button:hover { background: var(--vscode-button-hoverBackground, Highlight); }
+  button:disabled { opacity: .65; cursor: wait; }
+  :focus-visible { outline: 2px solid var(--vscode-focusBorder, Highlight); outline-offset: 2px; }
+  #login-help, .muted, time, th { color: var(--sub); font-size: .94rem; }
+  p { margin-top: 10px; }
+  #login-message:empty { display: none; }
+  ul { list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  li, #state { margin-top: 6px; padding: 8px; border-radius: 9px; border: 1px solid var(--line);
+    background: var(--vscode-editor-background, var(--color-background-secondary, Canvas)); }
+  li + li { margin-top: 0; }
+  li { font-variant-numeric: tabular-nums; container-type: inline-size; }
+  .status { --tone: var(--bad); gap: 6px; border-radius: 20px; padding: 3px 9px;
+    font-size: .84rem; font-weight: 600; background: color-mix(in srgb, var(--tone) 14%, transparent);
+    border: 1px solid var(--vscode-contrastBorder, transparent); }
+  .status::before { content: ''; width: 7px; height: 7px; flex: none; background: var(--tone); border-radius: 50%; }
+  [data-state="READY"], .high { --tone: var(--good); }
+  [data-state="COOLDOWN"], .medium { --tone: var(--warn); }
+  .low { --tone: var(--bad); }
+  .summary { margin: 12px 0 5px; gap: 3px 10px; }
+  .summary strong { font-size: 1.12rem; line-height: 1.2; white-space: nowrap; }
+  time { margin-right: auto; }
+  progress { display: block; appearance: none; width: 100%; height: 5px; border: 0;
+    border-radius: 9px; overflow: hidden; background: color-mix(in srgb, currentColor 14%, transparent); }
+  progress::-webkit-progress-bar { background: transparent; }
+  progress::-webkit-progress-value { background: var(--tone); border-radius: 9px; }
+  progress::-moz-progress-bar { background: var(--tone); border-radius: 9px; }
+  table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 10px; }
+  caption { text-align: start; color: var(--sub); font-size: .94rem; }
+  th, td { text-align: end; padding: 4px 0; overflow-wrap: anywhere; }
+  td { vertical-align: top; }
+  .cline-note { margin-top: 5px; }
+  .value-detail > summary, .reset-detail > summary { cursor: pointer; text-decoration: underline dotted; }
+  .value-detail > span, .reset-detail > span { display: block; color: var(--sub); overflow-wrap: anywhere; }
+  .reset-detail { margin-right: auto; color: var(--sub); font-size: .94rem; }
+  .value-detail > summary::marker, .reset-detail > summary::marker { content: ''; }
+  th { font-weight: 400; }
+  th:first-child { text-align: start; }
+  .cost > * { border-top: 1px solid var(--line); padding-top: 9px; font-weight: 600; color: inherit; }
+  .cost td { font-size: 1.1rem; }
+  .error { color: var(--bad); }
+  #state.loading::after { content: ''; display: block; margin-top: 14px; height: 68px;
+    background: linear-gradient(currentColor 0 0) 0 0/38% 16px,
+      linear-gradient(currentColor 0 0) 0 55%/100% 9px, linear-gradient(currentColor 0 0) 0 100%/76% 9px;
+    background-repeat: no-repeat; opacity: .15; }
+  @media (prefers-reduced-motion: no-preference) {
+    #state.loading::after { animation: pulse 1s ease-in-out infinite alternate; }
+    @keyframes pulse { to { opacity: .06; } }
+  }
+  @media (forced-colors: active) {
+    button { color: ButtonText; background: ButtonFace; border-color: ButtonText; }
+    button:hover { color: ButtonText; background: ButtonFace; }
+    button:disabled { color: GrayText; border-color: GrayText; opacity: 1; }
+    :focus-visible { outline-color: Highlight; }
+    progress { appearance: auto; height: 8px; border: 1px solid CanvasText;
+      border-radius: 0; background: Canvas; color: Highlight; }
+    progress::-webkit-progress-bar { background: Canvas; }
+    progress::-webkit-progress-value { background: Highlight; border-radius: 0; }
+    progress::-moz-progress-bar { background: Highlight; border-radius: 0; }
+  }
+  @container (max-width: 270px) {
+    .reset-detail, .summary > time { order: 1; flex-basis: 100%; }
+    table, tbody, tr, th, td { display: block; }
+    thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 8px; }
+    tbody th { grid-column: 1 / -1; }
+    tbody td::before { content: attr(data-period) ': '; color: var(--sub); }
+    tbody td { text-align: start; }
+    .value-detail { display: inline; }
+    .value-detail > summary { display: inline; }
+    .status { padding: 2px 6px; }
+  }
+  @media (max-width: 320px) {
+    main { padding: 10px 8px; }
+    li { padding: 10px; }
+    #add { width: 100%; }
+  }
+  li > details > summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap;
+    justify-content: flex-start; min-height: 28px; gap: 4px 8px; }
+  li > details > summary::-webkit-details-marker { display: none; }
+  li > details > summary::before { content: '▾'; color: var(--sub); flex: none; }
+  li > details:not([open]) > summary::before { content: '▸'; }
+  li > details > summary h2 { flex: 1 1 120px; overflow-wrap: anywhere; }
+  li > details > summary .status { margin-left: auto; max-width: 100%; overflow-wrap: anywhere; }
+  .pool { margin-top: 12px; }
+  .pool + .pool { padding-top: 10px; border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
+  .pool h3 { margin: 0; font-size: 1rem; font-weight: 600; }
+  .pool .summary { margin-top: 7px; }
+  #management { margin-top: 18px; }
+  #pool-list { padding: 0; list-style: none; }
+  #pool-list li { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  #pool-list li.drop-target { outline: 2px solid var(--vscode-focusBorder, currentColor); }
+  #pool-form label { display: block; margin: 6px 0; }
+  #pool-form input, #pool-form select, #rule-text { max-width: 100%; }
+  #rule-text { width: 100%; min-height: 12em; }
+  /* Flat, theme-aware presentation */
+  main { padding: 16px 12px; }
+  h1, h2, h3, .pool h3 { font-size: 1.08rem; font-weight: 600; }
+  button { padding: 4px 8px; border-radius: 3px; }
+  button:not(#add):not(#pool-add):not(#rule-toggle):not([type="submit"]) { color: var(--vscode-button-secondaryForeground, var(--vscode-foreground)); background: var(--vscode-button-secondaryBackground, transparent); border-color: var(--line); }
+  button:not(#add):not(#pool-add):not(#rule-toggle):not([type="submit"]):hover { background: var(--vscode-button-secondaryHoverBackground, var(--vscode-list-hoverBackground)); }
+  li, #state { border-radius: 4px; }
+  #accounts { gap: 8px; margin-top: 16px; }
+  #accounts > li { margin: 0; padding: 8px; }
+  .status, .pool-status { font-size: 1rem; font-weight: 400; border-radius: 3px; padding: 2px 6px; }
+  .summary { display: grid; grid-template-columns: minmax(80px, 1fr) auto; gap: 4px 8px; margin: 12px 0 4px; }
+  .summary strong { font-size: 1rem; grid-column: 2; grid-row: 1; }
+  .summary .reset-detail, .summary > time { grid-column: 1 / -1; grid-row: 2; }
+  .reset-detail, #login-help, .muted, time, th, caption { font-size: 1rem; }
+  .value-detail > summary, .reset-detail > summary { text-decoration: none; }
+  progress, progress::-webkit-progress-value { border-radius: 2px; }
+  table { margin-top: 8px; } table th:first-child { width: 48%; } th, td { text-align: right; }
+  .cost td { font-size: 1rem; }
+  #state.loading::after { display: none; }
+  #management { margin-top: 24px; }
+  #management h2 { margin: 24px 0 8px; }
+  #management-message:empty { display: none; }
+  #pool-list { gap: 4px; }
+  #pool-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto auto; gap: 8px; margin: 0; padding: 8px; }
+  .drag-handle { color: var(--sub); cursor: grab; }
+  .pool-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pool-status { color: var(--sub); background: var(--vscode-badge-background, transparent); color: var(--vscode-badge-foreground, var(--sub)); white-space: nowrap; }
+  .pool-count { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #pool-list .pool-toggle { width: 32px; height: 18px; padding: 2px; border-radius: 9px; background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--sub)); }
+  #pool-list .pool-toggle[aria-checked="true"] { background: var(--vscode-button-background); }
+  .pool-toggle::after { content: ''; display: block; width: 12px; height: 12px; border-radius: 50%; background: var(--vscode-foreground); }
+  .pool-toggle[aria-checked="true"]::after { transform: translateX(14px); background: var(--vscode-button-foreground); }
+  .pool-menu { position: relative; } .pool-menu > summary { cursor: pointer; list-style: none; padding: 0 4px; } .pool-menu > summary::-webkit-details-marker { display: none; }
+  .pool-menu[open] { display: flex; flex-direction: column; gap: 4px; } .pool-menu > button { min-width: 64px; }
+  #pool-add { margin-top: 8px; } #rule-state { margin: 0; color: var(--sub); }
+  #orchestrator { padding: 14px; border: 1px solid var(--line); border-radius: 4px; background: var(--vscode-sideBar-background, transparent); }
+  #management #orchestrator h2 { margin: 0 0 8px; }
+  #orchestrator p { margin: 8px 0; }
+  .rule-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  #rule-toggle { width: 48px; height: 26px; padding: 3px; border-radius: 13px; background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--sub)); }
+  #rule-toggle[aria-checked="true"] { background: var(--vscode-button-background); }
+  #rule-toggle::after { content: ''; display: block; width: 18px; height: 18px; border-radius: 50%; background: var(--vscode-foreground); }
+  #rule-toggle[aria-checked="true"]::after { transform: translateX(20px); background: var(--vscode-button-foreground); }
+  #rule-form { margin-top: 10px; }
+  @media (max-width: 400px) { #pool-list li { grid-template-columns: auto minmax(0, 1fr) auto auto; } .pool-status { grid-column: 2; grid-row: 2; justify-self: start; } .pool-count { grid-column: 3; grid-row: 2; } }
+  /* Compact presentation */
+  main { padding: 8px 10px; }
+  h1, h2, h3, .pool h3 { font-size: 1rem; }
+  button { min-height: 28px; border-radius: 4px; }
+  p { margin-top: 4px; }
+  #management { margin-top: 12px; }
+  #management h2 { margin: 12px 0 4px; }
+  #orchestrator { padding: 0; border: 0; }
+  #management #orchestrator h2 { margin: 0; }
+  #orchestrator p { margin: 4px 0; }
+  .rule-controls { gap: 4px; }
+  #rule-toggle { width: 32px; height: 18px; min-height: 18px; padding: 2px; }
+  #rule-toggle::after { width: 12px; height: 12px; }
+  #rule-toggle[aria-checked="true"]::after { transform: translateX(14px); }
+  #accounts { gap: 4px; margin-top: 8px; }
+  #accounts > li { padding: 4px 6px; }
+  #accounts details > summary.row { min-height: 28px; flex-wrap: wrap; justify-content: flex-start; gap: 4px 8px; cursor: pointer; }
+  #accounts details > summary.row h2 { flex: 1 1 100px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .quota-preview, .pool-count, .pool-quota { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .quota-preview { color: var(--sub); font-size: .92rem; }
+  .status, .pool-status { padding: 1px 4px; font-size: .92rem; border-radius: 4px; }
+  .summary { margin: 6px 0 2px; }
+  progress { height: 4px; }
+  #pool-list li { grid-template-columns: auto minmax(0, 1fr) auto auto auto auto auto; align-items: center; gap: 4px; padding: 2px 4px; min-height: 32px; }
+  #pool-list .pool-toggle { min-height: 18px; }
+  .pool-menu > summary { min-width: 28px; min-height: 28px; display: grid; place-items: center; }
+  .pool-menu[open] { position: relative; z-index: 1; }
+  .pool-menu[open] > button { position: relative; }
+  #pool-add { margin-top: 4px; }
+  @media (max-width: 400px) {
+    #pool-list li { grid-template-columns: auto minmax(0, 1fr) auto auto auto auto auto; }
+    .pool-status, .pool-count { grid-column: auto; grid-row: auto; }
+    .pool-status { justify-self: auto; }
+  }
+  header { flex-wrap: nowrap; align-items: flex-start; }
+  #orchestrator { flex: 1; min-width: 0; }
+  #orchestrator:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+  #orchestrator > p, #orchestrator > form { flex-basis: 100%; }
+  #orchestrator h2 { margin: 0; }
+  .rule-controls { flex-wrap: wrap; }
+  .add-menu { position: relative; flex: none; }
+  .add-menu > summary { cursor: pointer; list-style: none; padding: 5px 10px; border-radius: 4px; color: var(--vscode-button-foreground, HighlightText); background: var(--vscode-button-background, Highlight); }
+  .add-menu > summary::-webkit-details-marker { display: none; }
+  .add-menu[open] > div { position: absolute; right: 0; z-index: 5; min-width: 150px; padding: 4px; background: var(--vscode-menu-background, Canvas); border: 1px solid var(--line); }
+  .add-menu button { display: block; width: 100%; text-align: left; }
+  .ag-quota { padding: 0 6px 4px; }
+  /* Information hierarchy */
+  main { padding: 8px; }
+  header { position: relative; }
+  #orchestrator:not([hidden]) { padding-right: 0; }
+  #orchestrator h2 { font-size: 1rem; }
+  .rule-details { order: 4; flex-basis: 100%; }
+  .rule-details > summary, .accounts-details > summary { cursor: pointer; min-height: 28px; padding: 4px 0; font-weight: 600; }
+
+  #overview { margin: 4px 0 0; }
+  #management { margin-top: 12px; }
+  #pool-list { counter-reset: pool; }
+  #pool-list li { counter-increment: pool; grid-template-columns: 16px 12px minmax(0, 1fr) auto auto auto auto auto; height: 32px; border: 0; border-radius: 0; background: transparent; padding: 0; gap: 4px; }
+  #pool-list li::before { content: counter(pool); color: var(--sub); text-align: right; }
+  .pool-status { background: transparent; color: var(--sub); padding: 0; }
+  .pool-menu[open] { display: block; }
+  .pool-menu[open] > button { position: absolute; right: 0; top: 28px; z-index: 5; background: var(--vscode-menu-background, Canvas); }
+  .pool-menu[open] > button + button { top: 60px; }
+  #accounts > li { border: 0; border-radius: 0; background: transparent; padding: 0; }
+  .accounts-details { margin-top: 12px; }
+  @media (max-width: 400px) { #pool-list li { grid-template-columns: 16px 12px minmax(0, 1fr) auto auto auto auto auto; } .pool-status { max-width: 48px; overflow: hidden; text-overflow: ellipsis; } }
+  /* Compact priority rows */
+  #pool-list li { grid-template-columns: 12px 10px minmax(0, 1fr) auto 22px auto 28px 24px; gap: 3px; height: 32px; min-height: 32px; }
+  .drag-handle { cursor: grab; line-height: 1; }
+  .pool-status { max-width: none; overflow: visible; padding: 1px 3px; white-space: nowrap; background: var(--vscode-badge-background, transparent); color: var(--vscode-badge-foreground, var(--sub)); }
+  progress.pool-quota { width: 22px; min-width: 0; height: 4px; }
+  #pool-list .pool-toggle { width: 28px; }
+  #pool-list .pool-toggle[aria-checked="true"]::after { transform: translateX(10px); }
+  #pool-list .pool-menu > summary { display: grid; place-items: center; min-width: 24px; min-height: 28px; padding: 0; }
+  #pool-list .pool-menu > summary::before { content: none; }
+  #pool-list .pool-menu > summary::marker { content: ''; }
+  @media (max-width: 400px) { #pool-list li { grid-template-columns: 10px 8px minmax(0, 1fr) auto 18px auto 28px 22px; gap: 2px; } .pool-status { max-width: none; font-size: .8rem; } progress.pool-quota { width: 18px; } #pool-list .pool-menu > summary { min-width: 22px; } }
+  /* Compact, readable account quota rows */
+  #accounts details > summary.row { flex-wrap: nowrap; min-width: 0; }
+  #accounts details > summary.row h2 { flex: 1 1 auto; }
+  #accounts .status, #accounts .quota-preview { flex: none; }
+  #accounts .summary { display: grid; grid-template-columns: minmax(70px, 1fr) auto; gap: 2px 8px; margin: 8px 0 3px; }
+  #accounts .summary strong { font-size: 1rem; }
+  #accounts .summary .reset-detail, #accounts .summary > time { grid-column: 1 / -1; }
+  #accounts progress { height: 4px; }
+  #accounts .pool { margin-top: 8px; }
+  #accounts .pool h3 { margin: 0; }
+  .rule-details { display: block; margin-top: 12px; }
+  #pool-form input, #pool-form select, #rule-text { color: var(--vscode-input-foreground, CanvasText); background: var(--vscode-input-background, Canvas); border: 1px solid var(--vscode-input-border, var(--line)); font: inherit; }
+  @media (max-width: 400px) {
+    #pool-list li { height: auto; min-height: 32px; grid-template-columns: 12px 10px minmax(0, 1fr) auto 28px 24px; }
+    #pool-list .pool-status { grid-column: 3; grid-row: 2; justify-self: start; font-size: .92rem; }
+    #pool-list progress.pool-quota { grid-column: 4; grid-row: 2; }
+    #pool-list .pool-count { grid-column: 4; grid-row: 1; }
+    #pool-list .pool-toggle { grid-column: 5; grid-row: 1; }
+    #pool-list .pool-menu { grid-column: 6; grid-row: 1; }
+    #accounts .quota-preview { display: none; }
+  }
+  #pool-list li { grid-template-columns: 12px 10px minmax(0, 1fr) auto 36px auto 28px 24px; }
+  #pool-list .pool-menu { grid-column: 8; }
+  #pool-list .pool-toggle { grid-column: 7; }
+  #pool-list .pool-quota { width: 36px; }
+  @media (max-width: 400px) { #pool-list li { grid-template-columns: 10px 8px minmax(0, 1fr) auto 30px auto 28px 22px; } }
+  /* Single-line rows and a viewport-anchored menu. */
+  #pool-list li::before { content: none; }
+  #pool-list li { overflow: visible; height: 40px; min-height: 40px; padding: 3px 4px; display: grid; grid-template-columns: 12px 10px minmax(0,1fr) auto 24px auto 28px 24px; gap: 3px; align-items: center; }
+  #pool-list .pool-index, #pool-list .drag-handle, #pool-list .pool-name, #pool-list .pool-status, #pool-list .pool-quota, #pool-list .pool-count, #pool-list .pool-toggle, #pool-list .pool-menu { grid-column: auto; grid-row: 1; min-width: 0; }
+  #pool-list .pool-menu { grid-column: 8; min-width: 24px; height: 28px; padding: 0; }
+  #pool-list .pool-toggle { grid-column: 7; }
+  #pool-list .pool-status { max-width: 66px; overflow: hidden; text-overflow: ellipsis; }
+  #pool-list li:focus-visible { position: relative; }
+  #pool-list li:focus-visible .pool-name { position: absolute; z-index: 2; left: 24px; top: 0; width: max-content; max-width: calc(100vw - 40px); padding: 4px 6px; overflow: visible; white-space: normal; overflow-wrap: anywhere; background: var(--vscode-editor-background, Canvas); border: 1px solid var(--vscode-focusBorder, Highlight); }
+  #pool-list .pool-quota { width: 24px; }
+  .pool-popover { position: fixed; z-index: 1000; min-width: 112px; padding: 4px; background: var(--vscode-menu-background, Canvas); border: 1px solid var(--vscode-menu-border, var(--line)); box-shadow: 0 3px 12px #0005; }
+  .pool-popover[hidden] { display: none; }
+  .pool-popover button { display: block; width: 100%; text-align: left; color: var(--vscode-menu-foreground, CanvasText); background: transparent; }
+  .pool-popover button:hover, .pool-popover button:focus { background: var(--vscode-menu-selectionBackground, Highlight); color: var(--vscode-menu-selectionForeground, HighlightText); }
+  @media (max-width: 400px) { header { flex-wrap: wrap; } header #add { width: auto; } #pool-list .pool-status { font-size: .8rem; max-width: 48px; } }
+  /* Quota, trạng thái và trình sửa gọn trong sidebar. */
+  #pool-list li { height: auto; grid-template-columns: 12px 10px minmax(0,1fr) auto auto auto 28px 24px; }
+  #pool-list .pool-status { max-width: none; overflow: visible; text-overflow: clip; white-space: nowrap; }
+  .pool-status::before { content: '●'; color: var(--vscode-testing-iconPassed, #388a55); margin-right: 3px; }
+  #pool-list .pool-quota { width: auto; display: flex; gap: 5px; font-size: .75rem; white-space: nowrap; }
+  .pool-quota-part { position: relative; padding-bottom: 4px; }
+  .pool-quota-part[data-level]::after { content: ''; position: absolute; bottom: 0; left: 0; width: 100%; height: 3px; background: linear-gradient(to right, var(--quota-color) var(--quota), var(--line) var(--quota)); }
+  .pool-quota-part[data-level="high"] { --quota-color: #39965a; } .pool-quota-part[data-level="medium"] { --quota-color: #c28a16; } .pool-quota-part[data-level="low"] { --quota-color: #db4a4a; }
+  #pool-list .pool-quota-details { grid-column: 3 / -1; padding: 0 4px 8px; }
+  #pool-list .pool-quota-details[hidden] { display: none; }
+  .pool-quota-details .summary { margin: 5px 0 2px; }
+  .pool-quota-details progress { width: 100%; }
+  .pool-name { cursor: pointer; }
+  #rule-form:not([hidden]) { position: fixed; z-index: 1001; inset: 8px; display: flex; flex-wrap: wrap; align-content: start; gap: 8px; padding: 12px; overflow: auto; background: var(--vscode-editor-background, Canvas); border: 1px solid var(--line); box-shadow: 0 3px 16px #0006; }
+  #rule-text { flex: 1 0 100%; height: min(65vh, 600px); min-height: 150px; resize: vertical; }
+  @media (max-width: 400px) { #pool-list li { grid-template-columns: 10px 8px minmax(0,1fr) auto auto auto 28px 24px; gap: 2px; } #pool-list .pool-status { max-width: none; font-size: .8rem; } #pool-list .pool-quota { font-size: .68rem; gap: 3px; } }
+  @media (max-width: 310px) { #pool-list .pool-status { font-size: 0; } #pool-list .pool-status::before { font-size: .8rem; } }
+  #orchestrator { min-width: 0; max-width: 100%; }
+  #orchestrator h2 { overflow-wrap: normal; word-break: normal; }
+  #pool-list li { position: relative; grid-template-columns: 10px 8px minmax(36px,1fr) auto auto auto 28px 28px; }
+  #pool-list .pool-menu { min-width: 28px; min-height: 28px; }
+  #pool-list .pool-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #pool-list li.drop-before { box-shadow: 0 -3px 0 #388a55; }
+  #pool-list li.drop-after { box-shadow: 0 3px 0 #388a55; }
+  #pool-list li.hidden-card { display: flex; justify-content: space-between; }
+  .pool-status[data-tone="off"]::before { color: #888; }
+  .pool-status[data-tone="bad"]::before { color: #df4b4b; }
+  .pool-status[data-tone="warn"]::before { color: #d6a21a; }
+  #pool-fields label { display: block; }
+  #pool-fields input, #pool-fields select { max-width: 100%; }
+  @media (max-width: 400px) {
+    header { justify-content: flex-start; } #orchestrator { flex: 0 0 100%; }
+    #pool-list li { grid-template-columns: 10px 8px minmax(36px,1fr) auto auto auto 28px 28px; gap: 2px; }
+    #pool-list .pool-status { font-size: 0; } #pool-list .pool-status::before { font-size: .8rem; }
+
+  }
+  @media (min-width: 545px) {
+    #pool-list li:not(.hidden-card) { grid-template-columns: 10px 8px minmax(0,1fr) 100px 160px 48px 32px 28px; }
+    #pool-list .pool-status { grid-column: 4; }
+    #pool-list .pool-quota { grid-column: 5; justify-content: flex-end; }
+    #pool-list .pool-count { grid-column: 6; text-align: right; }
+    #pool-list .pool-toggle { grid-column: 7; }
+    #pool-list .pool-menu { grid-column: 8; }
+  }
+  #pool-list .pool-quota { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  #pool-list .pool-quota-details { overflow-wrap: anywhere; }
+  #pool-fields label { display: block; margin: 8px 0; }
+  #pool-fields label[hidden] { display: none; }
+  #pool-fields input, #pool-fields select { box-sizing: border-box; min-height: 28px; margin-top: 4px; }
+  #pool-fields input[readonly] { opacity: .8; }
+  #pool-fields .field-error { display: block; color: var(--vscode-errorForeground, #d44); margin-top: 4px; }
+  #pool-fields .field-error:empty { display: none; }
+  .pool-key { display: grid; gap: 4px; margin: 8px 0; }
+  .pool-key p { margin: 0; }
+  .pool-key button { justify-self: start; }
+  #pool-form button { min-height: 28px; }
+  #pool-form button[type="submit"] { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+  #pool-cancel { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+  #pool-form { color: var(--vscode-foreground, CanvasText); background: var(--vscode-editor-background, Canvas); }
+  #pool-form label { color: var(--vscode-foreground, CanvasText); }
+  #pool-form input, #pool-form select { display: block; width: 100%; color: var(--vscode-input-foreground, CanvasText); background: var(--vscode-input-background, Canvas); border: 1px solid var(--vscode-input-border, var(--vscode-foreground, CanvasText)); }
+  #pool-form input[type="checkbox"] { width: auto; }
+  .pool-status[data-tone="ready"]::before { content: '✓'; }
+  .pool-status[data-tone="off"]::before { content: '⏸'; }
+  .pool-status[data-tone="bad"]::before { content: '!'; }
+  .pool-status[data-tone="warn"]::before { content: '🔒'; }
+  @media (max-width: 544px) {
+    #pool-list li:not(.hidden-card) { grid-template-columns: 10px 8px minmax(0, 1fr) 24px 48px 32px 28px; grid-template-rows: auto auto; min-height: 62px; }
+    #pool-list .pool-name { grid-column: 3; grid-row: 1; }
+    #pool-list .pool-status { grid-column: 4; grid-row: 1; }
+    #pool-list .pool-count { grid-column: 5; grid-row: 1; }
+    #pool-list .pool-toggle { grid-column: 6; grid-row: 1; }
+    #pool-list .pool-menu { grid-column: 7; grid-row: 1; }
+    #pool-list .pool-quota { grid-column: 3 / 8; grid-row: 2; font-size: max(11px, .85rem); gap: 8px; }
+    #pool-list .pool-quota-details { grid-column: 3 / 8; grid-row: 3; }
+  }
+
+  /* Shared tracks keep every management row aligned. */
+  header { flex-wrap: wrap; gap: 8px; align-items: center; }
+  header #add, header #pool-add, header #configure-deepseek { box-sizing: border-box; width: auto; height: 28px; min-height: 28px; margin: 0; padding: 4px 8px; font: inherit; line-height: normal; vertical-align: middle; white-space: nowrap; }
+  header #configure-deepseek { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 3px; color: var(--vscode-button-secondaryForeground, var(--vscode-foreground)); background: var(--vscode-button-secondaryBackground, transparent); text-decoration: none; }
+  header #configure-deepseek:hover { background: var(--vscode-button-secondaryHoverBackground, var(--vscode-list-hoverBackground)); }
+  #pool-list li:not(.hidden-card) { box-sizing: border-box; height: auto; min-height: 40px; padding: 4px 0; gap: 4px; grid-template-columns: 20px 16px minmax(0, 1fr) 92px 120px 36px 40px 28px; align-items: center; }
+  #pool-list .pool-index { grid-column: 1; grid-row: 1; }
+  #pool-list .drag-handle { grid-column: 2; grid-row: 1; }
+  #pool-list .pool-name { grid-column: 3; grid-row: 1; }
+  #pool-list .pool-status { grid-column: 4; grid-row: 1; box-sizing: border-box; width: 100%; min-height: 24px; display: flex; align-items: center; padding: 0 4px; font-size: .92rem; overflow: hidden; white-space: nowrap; }
+  #pool-list .pool-quota { grid-column: 5; grid-row: 1; width: 100%; gap: 4px; font-size: .75rem; }
+  #pool-list .pool-count { grid-column: 6; grid-row: 1; text-align: right; }
+  #pool-list .pool-toggle { grid-column: 7; grid-row: 1; justify-self: center; }
+  #pool-list .pool-menu { grid-column: 8; grid-row: 1; }
+  #pool-list .pool-quota-details { grid-column: 3 / -1; grid-row: 3; padding: 0 0 8px; }
+  @media (max-width: 400px) {
+    #pool-list li:not(.hidden-card) { grid-template-columns: 20px 16px minmax(0, 1fr) 92px 36px 40px 28px; grid-template-rows: auto auto; min-height: 56px; gap: 4px; }
+    #pool-list .pool-count { grid-column: 5; }
+    #pool-list .pool-toggle { grid-column: 6; }
+    #pool-list .pool-menu { grid-column: 7; }
+    #pool-list .pool-quota { grid-column: 3 / 8; grid-row: 2; width: 120px; font-size: .75rem; gap: 4px; }
+    #pool-list .pool-quota-details { grid-column: 3 / 8; }
+  }
+  @media (max-width: 360px) {
+    #pool-list li:not(.hidden-card) { grid-template-columns: 20px 16px minmax(0, 1fr) 24px 36px 40px 28px; }
+    #pool-list .pool-status { justify-content: center; font-size: 0; }
+    #pool-list .pool-status::before { margin: 0; font-size: .8rem; }
+  }
+  /* Stable tracks for all collapsed cards, including hidden cards. */
+  #pool-list li, #pool-list li:not(.hidden-card), #pool-list li.hidden-card {
+    display: grid; grid-template-columns: 20px 16px minmax(0,1fr) 92px 120px 36px 40px 28px;
+    grid-template-rows: 32px auto; height: auto; min-height: 40px; padding: 4px 0; gap: 0 4px; align-items: center;
+  }
+  #pool-list li > :not(.pool-quota-details) { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; }
+  #pool-list .pool-quota { white-space: nowrap; flex-wrap: nowrap; }
+  #pool-list .pool-quota > * { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; }
+  #pool-list .pool-status[role="button"] { cursor: pointer; }
+  #pool-list .pool-quota-details { grid-row: 2; grid-column: 3 / -1; }
+  #pool-list .pool-quota-details[hidden] { display: none; }
+  #pool-list .pool-configure { display: block; width: max-content; min-width: max-content; white-space: nowrap; margin: 4px 0; }
+  #pool-list .pool-restore { grid-column: 4 / -1; grid-row: 1; justify-self: end; }
+  @media (max-width: 544px) {
+    #pool-list li, #pool-list li:not(.hidden-card), #pool-list li.hidden-card { grid-template-columns: 20px 16px minmax(0,1fr) 24px 100px 36px 28px 28px; grid-template-rows: 32px auto; min-height: 40px; }
+    #pool-list .pool-status { grid-column: 4; grid-row: 1; font-size: 0; justify-content: center; }
+    #pool-list .pool-status::before { margin: 0; font-size: .8rem; }
+    #pool-list .pool-quota { grid-column: 5; grid-row: 1; width: 100%; }
+    #pool-list .pool-count { grid-column: 6; grid-row: 1; }
+    #pool-list .pool-toggle { grid-column: 7; grid-row: 1; }
+    #pool-list .pool-menu { grid-column: 8; grid-row: 1; }
+  }
+  @media (max-width: 319px) {
+    #pool-list li, #pool-list li:not(.hidden-card), #pool-list li.hidden-card { grid-template-columns: 20px 16px minmax(0,1fr) 24px 44px 36px 28px 28px; grid-template-rows: 32px auto; }
+  }
+  #bridge-install { margin-bottom: 8px; padding: 8px; border: 1px solid var(--vscode-panel-border, var(--line)); border-radius: 4px; background: var(--vscode-sideBar-background, transparent); min-width: 0; }
+  #bridge-install p { margin: 4px 0 0; }
+  #bridge-install-button { height: 28px; margin-top: 8px; white-space: nowrap; color: var(--vscode-button-foreground, HighlightText); background: var(--vscode-button-background, Highlight); border-color: var(--vscode-button-border, transparent); }
+  #bridge-install-button:hover { background: var(--vscode-button-hoverBackground, Highlight); }
+  #pool-empty { margin: 8px 0; padding: 8px; border: 1px solid var(--vscode-panel-border, var(--line)); color: var(--vscode-foreground); overflow-wrap: anywhere; }
+  #management:not([hidden]):has(#pool-empty:not([hidden])) ~ #state:not(.error):not(.loading) { display: none; }
+  #pool-empty h2, #pool-empty p { margin: 0; }
+  #pool-empty p { margin-top: 4px; color: var(--vscode-descriptionForeground, var(--vscode-foreground)); }
+  .rule-details[hidden], #configure-deepseek[hidden] { display: none; }
+  #coffee-open { height: 28px; white-space: nowrap; }
+  #coffee-dialog { width: min(320px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 12px; border: 1px solid var(--vscode-panel-border, var(--line)); border-radius: 4px; color: var(--vscode-foreground, CanvasText); background: var(--vscode-editor-background, Canvas); overflow-y: auto; }
+  #coffee-dialog::backdrop { background: rgba(0, 0, 0, .55); }
+  .coffee-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  #coffee-close { width: 28px; height: 28px; padding: 0; font-size: 20px; line-height: 1; }
+  .coffee-qr { margin: 8px auto; padding: 8px; width: min(100%, 220px); background: #ffffff; }
+  .coffee-qr img { display: block; width: 100%; height: auto; }
+  .coffee-account { overflow-wrap: anywhere; }
+  #coffee-copy { margin-top: 8px; }
+  /* vscode-login-style */
+</style>
+<main>
+  <section id="bridge-install" hidden aria-labelledby="bridge-install-title">
+    <h2 id="bridge-install-title">Chưa có bộ điều phối worker</h2>
+    <p>Extension đã kèm sẵn bộ cài. Bấm Cài đặt để cài lên máy này.</p>
+    <p id="bridge-install-status" aria-live="polite"></p>
+    <p id="bridge-install-steps" hidden>Đăng nhập Codex qua Thêm tài khoản. Nhập khóa DeepSeek khi cấu hình API.</p>
+    <button id="bridge-install-button" type="button">Cài đặt</button>
+  </section>
+  <header>
+    <button id="coffee-open" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="coffee-dialog" title="Mời tác giả ly cà phê ☕">☕ Mời cà phê</button>
+    <div id="orchestrator" hidden>
+      <h2>Chế độ Worker Orchestrator</h2>
+      <div class="rule-controls"><button id="rule-toggle" type="button" role="switch" aria-label="Chế độ Worker Orchestrator" aria-checked="false" disabled></button><p id="rule-state" role="status"></p></div>
+
+    </div>
+    <button id="add" type="button" aria-label="Thêm tài khoản Codex" title="Đăng nhập tài khoản Codex" disabled>Thêm tài khoản</button><button id="pool-add" type="button" title="Thêm tài khoản API" hidden>Thêm API</button>
+  </header>
+  
+  <dialog id="coffee-dialog" aria-labelledby="coffee-title" aria-describedby="coffee-thanks">
+    <div class="coffee-heading"><h2 id="coffee-title">Mời cà phê</h2><button id="coffee-close" type="button" aria-label="Đóng">×</button></div>
+    <p id="coffee-thanks">Cảm ơn bạn đã dùng Quota Panel! Nếu thấy hữu ích, mời mình ly cà phê nhé ☕</p>
+    <div class="coffee-qr"><img alt="Mã VietQR tài khoản ACB" src="data:image/png;base64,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" /></div>
+    <p class="coffee-account">ACB · 236934399 · TRAN HOANG HUY</p>
+    <button id="coffee-copy" type="button">Sao chép STK</button>
+    <p id="coffee-status" role="status" aria-live="polite"></p>
+  </dialog>
+  <p id="login-message" role="status"></p>
+  <p id="overview" class="muted" role="status"></p>
+  <!-- vscode-login-controls -->
+  <section id="management" hidden aria-label="Quản lý tài khoản và rule">
+    <p id="management-message" role="status"></p>
+    <section id="pool-empty" hidden aria-labelledby="pool-empty-title">
+      <h2 id="pool-empty-title">Chưa có tài khoản nào</h2>
+      <p>Thêm tài khoản Codex hoặc API để bắt đầu theo dõi hạn mức và điều phối worker.</p>
+    </section>
+    <ul id="pool-list"></ul>
+    <form id="pool-form" novalidate hidden><h3>Tài khoản API</h3><div id="pool-fields"></div>
+      <button type="submit">Lưu</button> <button id="pool-cancel" type="button">Hủy</button>
+    </form>
+  </section>
+  <p id="state" role="status" class="loading">Đang tải tài khoản…</p>
+  <p id="stale-message" role="status"></p>
+  <details class="accounts-details"><summary>Quota Antigravity</summary><ul id="accounts" aria-label="Hạn mức Antigravity" aria-busy="true"></ul></details>
+      <details class="rule-details" hidden><summary>Rule toàn máy</summary><button id="rule-edit" type="button" disabled>Sửa rule</button>
+      <form id="rule-form" hidden><textarea id="rule-text" aria-label="Nội dung rule" placeholder="Dán rule vào đây"></textarea>
+        <button id="rule-save" type="submit">Lưu</button> <button id="rule-cancel" type="button">Hủy</button> <button id="rule-reload" type="button" hidden>Tải phiên bản mới</button>
+      </form></details>
+</main>
+<!-- panel-script -->
+</html>

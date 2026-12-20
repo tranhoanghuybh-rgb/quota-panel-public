@@ -1,0 +1,35 @@
+{
+  "deepSeekBalance": false,
+  "pricesUsdPerMillion": {
+    "deepseek": {
+      "deepseek-flash": {
+        "inputIncludesCache": true,
+        "cacheMiss": 0.3,
+        "cacheHit": 0.006,
+        "output": 1.2
+      },
+      "deepseek-v4-pro": {
+        "inputIncludesCache": true,
+        "cacheMiss": 1.32,
+        "cacheHit": 0.044,
+        "output": 3.96
+      },
+      "deepseek-ai/deepseek-v4.1-flash-1214": {
+        "cacheWriteNote": "Chưa có giá cache write; tạm tính theo giá input (0.10 USD/1M token).",
+        "inputIncludesCache": true,
+        "cacheMiss": 0.1,
+        "cacheHit": 0.003,
+        "output": 0.35,
+        "cacheWrite": 0.1
+      }
+    },
+    "openai-compatible": {
+      "deepseek-ai/deepseek-v4.1-flash-1214": {
+        "inputIncludesCache": true,
+        "cacheMiss": 0.1,
+        "cacheHit": 0.003,
+        "output": 0.35
+      }
+    }
+  }
+}

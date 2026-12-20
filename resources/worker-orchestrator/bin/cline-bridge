@@ -1,0 +1,295 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CLINE_BIN="${HOME}/.local/bin/cline"
+LOG_DIR="${HOME}/.local/state/cline-bridge"
+mkdir -p "${LOG_DIR}"
+
+if [[ ! -x "${CLINE_BIN}" ]]; then
+  echo "[cline-bridge] ERROR: Cline CLI not found at ${CLINE_BIN}" >&2
+  exit 1
+fi
+
+MODE="act"
+CWD="${PWD}"
+TIMEOUT="600"
+THINKING="low"
+WORKTREE_FLAG=""
+RAW_PROMPT="0"
+SESSION_ID=""
+PROFILE="cline"
+VIEW_MODE=""
+BRIDGE_STATE="${HOME}/.local/bin/bridge_state.py"
+PROMPT_FILE=""
+JSON_FLAG=""
+EXTRA_ARGS=()
+
+usage() {
+  cat <<'EOF'
+Usage: cline-bridge [options] [prompt]
+  --plan                 Run Cline in plan mode (read-only planning)
+  --thinking <level>     Reasoning effort: none|low|medium|high (default: low)
+  --worktree             Run in an isolated Cline git worktree
+  --raw                  Do not prepend token-saver discipline header
+  --cwd <dir>            Working directory (default: current PWD)
+  --resume <session-id>  Resume an existing Cline session
+  --profile <id>         Select the Cline account card (default: cline)
+  --file <path>          Read prompt from file
+  --timeout <seconds>    Timeout in seconds (default: 600)
+  --json                 Pass --json to Cline CLI
+  --last                 Print the latest log file path & tail
+  -h, --help             Show this help
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --plan)
+      MODE="plan"
+      shift
+      ;;
+    --thinking)
+      THINKING="$2"
+      shift 2
+      ;;
+    --worktree)
+      WORKTREE_FLAG="--worktree"
+      shift
+      ;;
+    --raw)
+      RAW_PROMPT="1"
+      shift
+      ;;
+    --cwd)
+      CWD="$2"
+      shift 2
+      ;;
+    --resume)
+      if [[ $# -lt 2 || -z "$2" ]]; then
+        echo "Explicit session ID required." >&2
+        exit 1
+      fi
+      SESSION_ID="$2"
+      shift 2
+      ;;
+    --profile)
+      PROFILE="${2:?Cline profile ID required}"
+      shift 2
+      ;;
+    --file)
+      PROMPT_FILE="$2"
+      shift 2
+      ;;
+    --timeout)
+      TIMEOUT="$2"
+      shift 2
+      ;;
+    --json)
+      JSON_FLAG="--json"
+      shift
+      ;;
+    --last)
+      VIEW_MODE=last
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      EXTRA_ARGS+=("$@")
+      break
+      ;;
+    *)
+      EXTRA_ARGS+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [[ "${PROFILE}" != cline ]]; then
+  echo '[cline-bridge] Profile isolation has not been verified.' >&2
+  exit 75
+fi
+PROFILE_HOME="${HOME}/.cline"
+
+if [[ -n "${VIEW_MODE}" ]]; then
+  exec python3 -B "${BRIDGE_STATE}" view "${CWD}" cline "${VIEW_MODE}"
+fi
+if [[ -n "${SESSION_ID}" ]]; then
+  BOUND_ACCOUNT="$(python3 -B "${BRIDGE_STATE}" resume "${CWD}" cline default "${SESSION_ID}")" || exit 1
+fi
+
+PROMPT=""
+if [[ -n "${PROMPT_FILE}" ]]; then
+  PROMPT="$(cat -- "${PROMPT_FILE}" && printf .)"
+  PROMPT="${PROMPT%.}"
+elif [[ ${#EXTRA_ARGS[@]} -gt 0 ]]; then
+  PROMPT="${EXTRA_ARGS[*]}"
+elif [[ ! -t 0 ]]; then
+  PROMPT="$(cat && printf .)"
+  PROMPT="${PROMPT%.}"
+fi
+
+if [[ -z "${PROMPT}" ]]; then
+  echo "[cline-bridge] ERROR: Prompt is empty." >&2
+  usage >&2
+  exit 1
+fi
+
+if [[ "${RAW_PROMPT}" != "1" ]]; then
+  TOKEN_SAVER_HEADER="[KỶ LUẬT TIẾT KIỆM TOKEN BẮT BUỘC]
+- Dùng grep -n / search_codebase định vị trước; chỉ đọc đúng dải dòng cần sửa (start_line/end_line), CẤM đọc/cat nguyên file >200 dòng.
+- Mọi lệnh chạy test/log phải lọc gọn (| tail -n 25 hoặc chỉ in phần lỗi), CẤM xả log dài ra stdout.
+- Gom nhiều chỉnh sửa & lệnh test vào ít lượt nhất để tránh phình context; cuối cùng trả báo cáo nén ≤15 dòng.
+---
+"
+  PROMPT="${TOKEN_SAVER_HEADER}${PROMPT}"
+fi
+
+RUN_CONTEXT="$(exec python3 -B "${BRIDGE_STATE}" start "${CWD}" cline "$$")" || exit 1
+RUN_DIR="${RUN_CONTEXT%$'\n'*}"
+SEQ="${RUN_CONTEXT##*$'\n'}"
+OWN_RUN=1
+if [[ -n "${BRIDGE_CONTEXT_FD+x}" ]]; then
+  OWN_RUN=0
+  exec {BRIDGE_CONTEXT_FD}<&-
+  unset BRIDGE_CONTEXT_FD
+fi
+RUN_CWD="$(realpath -ze -- "${CWD}" | { IFS= read -r -d '' resolved; printf '%s.' "$resolved"; })" || exit 1
+RUN_CWD="${RUN_CWD%.}"
+SLOT_HELPER="${HOME}/.local/bin/bridge_slots.py"
+SLOT_RUN="${RUN_DIR##*/}"
+SLOT_LEASE=""
+SLOT_OWNED=0
+release_slot() {
+  if [[ "${SLOT_OWNED}" == 1 && -n "${SLOT_LEASE}" ]]; then
+    python3 -B "${SLOT_HELPER}" release "${SLOT_LEASE}" "${SLOT_RUN}" "${SEQ}" "${ATTEMPT:-}" "$$"
+    SLOT_LEASE=""
+  fi
+}
+trap release_slot EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+  SLOT_INPUT="${BRIDGE_SLOT_LEASE:-}"
+  if [[ -n "${SLOT_INPUT}" && "${OWN_RUN}" != 0 ]]; then
+    echo "[bridge-slots] Parent run context required for borrowed lease." >&2
+    exit 1
+  fi
+  SLOT_SELECTION="$(python3 -B "${SLOT_HELPER}" select "$$" "${PPID}" "${SLOT_RUN}" "${SEQ}" "${TIMEOUT}" "${SLOT_INPUT}" "${PROFILE}")" || exit $?
+  SLOT_LEASE="${SLOT_SELECTION%$'\n'*}"
+  if [[ -z "${SLOT_INPUT}" ]]; then SLOT_OWNED=1; fi
+STARTED_AT="$(date -u -Iseconds)"
+ATTEMPT="$(python3 -B "${BRIDGE_STATE}" attempt "${RUN_DIR}" "${SEQ}" default "${RUN_CWD}")" || exit 1
+LOG_FILE="${ATTEMPT}/worker.log"
+EVENTS_FILE="${ATTEMPT}/events.jsonl"
+STDERR_FILE="${ATTEMPT}/stderr.log"
+
+# Keep the exact duration for slot waiting and the external timeout.
+CLINE_TIMEOUT="$(python3 -B - "${TIMEOUT}" <<'TIMEOUT_PY'
+import math
+import sys
+
+duration = sys.argv[1]
+units = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+unit = duration[-1:]
+seconds = float(duration[:-1]) * units[unit] if unit in units else float(duration)
+print(max(1, math.ceil(seconds)))
+TIMEOUT_PY
+)"
+CMD=("${CLINE_BIN}" --config "${PROFILE_HOME}" --cwd "${RUN_CWD}" --timeout "${CLINE_TIMEOUT}" --thinking "${THINKING}")
+if [[ "${MODE}" == "plan" ]]; then
+  CMD+=(--plan)
+fi
+if [[ -n "${WORKTREE_FLAG}" ]]; then
+  CMD+=("${WORKTREE_FLAG}")
+fi
+if [[ -n "${SESSION_ID}" ]]; then
+  CMD+=(--id "${SESSION_ID}")
+fi
+CMD+=(--json)
+CMD+=("${PROMPT}")
+
+{
+  echo "=== cline-bridge start: $(date -Iseconds) ==="
+  echo "cwd: ${CWD}"
+  echo "mode: ${MODE} | thinking: ${THINKING}"
+  echo "log: ${LOG_FILE}"
+  echo "==========================================="
+} >"${LOG_FILE}"
+if [[ -z "${JSON_FLAG}" ]]; then cat "${LOG_FILE}"; fi
+
+set +e
+{
+  unset CLINE_SANDBOX CLINE_SANDBOX_DATA_DIR
+  export CLINE_DIR="${PROFILE_HOME}" CLINE_DATA_DIR="${PROFILE_HOME}/data"
+  export CLINE_SESSION_BACKEND_MODE=local
+  export CLINE_TRUST_WORKSPACE=1
+  exec python3 -B "${SLOT_HELPER}" spawn "${SLOT_LEASE}" "${SLOT_RUN}" "${SEQ}" "${ATTEMPT}" "${TIMEOUT}" "${CMD[@]}"
+} 2>"${STDERR_FILE}" | python3 -Bu -c '
+import json
+import sys
+
+log_path, event_path, raw = sys.argv[1:]
+with open(log_path, "a", encoding="utf-8") as log, open(event_path, "w", encoding="utf-8") as events:
+    for line in sys.stdin:
+        events.write(line)
+        try:
+            event = json.loads(line)
+        except ValueError:
+            log.write(line)
+            print(line, end="", file=sys.stderr)
+            continue
+        kind = event.get("type") if isinstance(event, dict) else None
+        if kind == "error" or (kind == "run_result" and (
+                event.get("error") or event.get("success") is False
+                or event.get("finishReason") not in (None, "completed"))):
+            log.write(line)
+            print(line, end="", file=sys.stderr)
+        elif raw:
+            log.write(line)
+            print(line, end="")
+        elif kind == "run_result" and isinstance(event.get("text"), str):
+            log.write(event["text"] + "\n")
+            print(event["text"])
+' "${LOG_FILE}" "${EVENTS_FILE}" "${JSON_FLAG}"
+PIPE_CODES=("${PIPESTATUS[@]}")
+set -e
+EXIT_CODE="${PIPE_CODES[0]}"
+if [[ "${EXIT_CODE}" == 0 ]]; then EXIT_CODE="${PIPE_CODES[1]}"; fi
+if [[ "${EXIT_CODE}" == 0 ]]; then
+  python3 -B - "${BRIDGE_STATE}" "${ATTEMPT}" "${RUN_CWD}" "${SESSION_ID}" "${WORKTREE_FLAG}" <<'SESSION_PY' || EXIT_CODE=1
+from pathlib import Path
+import sqlite3
+import sys
+
+helper, attempt, cwd, resume, worktree = sys.argv[1:]
+sys.path.insert(0, str(Path(helper).parent))
+from bridge_state import cline_session, events
+
+try:
+    attempt = Path(attempt)
+    session, session_cwd = cline_session(attempt)
+    has_session = any(event.get("type") == "iteration_start" and event.get("conversationId")
+                      for event in events(attempt / "events.jsonl", "cline"))
+    if (not session or not has_session or (resume and resume != session)
+            or (not worktree and Path(session_cwd).resolve() != Path(cwd))):
+        raise ValueError("Cline session mismatch")
+except (OSError, TypeError, ValueError, sqlite3.Error):
+    sys.exit("[cline-bridge] Could not verify the Cline session.")
+SESSION_PY
+fi
+if [[ -s "${STDERR_FILE}" ]]; then cat "${STDERR_FILE}" >&2; fi
+END_LINE="=== cline-bridge end (exit=${EXIT_CODE}): $(date -Iseconds) ==="
+printf '%s\n' "${END_LINE}" >>"${LOG_FILE}"
+if [[ -z "${JSON_FLAG}" ]]; then printf '%s\n' "${END_LINE}"; fi
+python3 -B "${BRIDGE_STATE}" finish "${RUN_DIR}" "${SEQ}" cline default "${EXIT_CODE}" 1 "${SESSION_ID}" "${MODE}" "" "${THINKING}" "${OWN_RUN}" 0 "${WORKTREE_FLAG}" "" || {
+  if [[ "${EXIT_CODE}" != 0 ]]; then exit "${EXIT_CODE}"; fi
+  exit 1
+}
+"${HOME}/.local/bin/worker-bridge" --_finish-attempt "${RUN_DIR}" "${SEQ}" cline default "${EXIT_CODE}" "${PIPE_CODES[0]}" "${STARTED_AT}" "${OWN_RUN}" || {
+  if [[ "${EXIT_CODE}" != 0 ]]; then exit "${EXIT_CODE}"; fi
+  exit 1
+}
+exit "${EXIT_CODE}"

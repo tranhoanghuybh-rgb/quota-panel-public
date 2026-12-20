@@ -1,0 +1,137 @@
+#!/usr/bin/env -S python3 -B
+"""HTTPS chat adapter for a registry-approved API pool."""
+import datetime
+from http.client import HTTPSConnection, HTTPException
+import json
+import os
+from pathlib import Path
+import signal
+import sys
+import time
+from urllib.parse import urlsplit
+
+from bridge_pools import api_credential, load_snapshot, validate_pool
+from bridge_slots import ROOT
+from bridge_state import atomic, new_attempt
+
+MAX_RESPONSE = 2 * 1024 * 1024
+
+
+def validate_target(pool):
+    validate_pool(pool, pool["id"])
+    return (pool["engine"] == "openai-compatible" and pool["enabled"]
+            and pool["model"] and pool["base_url"])
+
+
+def parse_error(status, data):
+    if status in (401, 403):
+        return "AUTH"
+    if status == 429:
+        error = data.get("error") if isinstance(data, dict) else None
+        if isinstance(error, dict) and error.get("code") in ("insufficient_quota", "rate_limit_exceeded"):
+            return "QUOTA"
+    return "ERROR"
+
+
+def request(pool, prompt, seconds):
+    if not validate_target(pool):
+        return 75, "UNAVAILABLE", None
+    if seconds is not None and seconds <= 0:
+        return 124, "TIMEOUT", None
+    credential = api_credential(pool)
+    if credential is None:
+        return 75, "UNAVAILABLE", None
+    url = urlsplit(pool["base_url"])
+    endpoint = url.path.rstrip("/")
+    if not endpoint.endswith("/chat/completions"):
+        endpoint += "/chat/completions"
+    body = json.dumps({"model": pool["model"], "messages": [{"role": "user", "content": prompt}]})
+    connection = HTTPSConnection(url.hostname, url.port or 443, timeout=seconds)
+
+    def expired(_signum, _frame):
+        raise TimeoutError
+
+    old = signal.signal(signal.SIGALRM, expired)
+    try:
+        if seconds is not None:
+            signal.setitimer(signal.ITIMER_REAL, seconds)
+        connection.request("POST", endpoint, body, {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + credential,
+        })
+        with connection.getresponse() as response:
+            status = response.status
+            payload = response.read(MAX_RESPONSE + 1)
+        try:
+            data = json.loads(payload) if len(payload) <= MAX_RESPONSE else None
+        except (ValueError, RecursionError):
+            data = None
+        if status != 200:
+            reason = parse_error(status, data)
+            return (75 if reason == "QUOTA" else 1), reason, None
+        answer = data["choices"][0]["message"]["content"]
+        if not isinstance(answer, str):
+            return 1, "ERROR", None
+        return 0, "OK", answer
+    except TimeoutError:
+        return 124, "TIMEOUT", None
+    except (OSError, HTTPException, ValueError, KeyError, IndexError, TypeError):
+        return 1, "ERROR", None
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, old)
+        connection.close()
+
+
+def finish(attempt, record, answer, output_json):
+    if answer is not None:
+        answer_path = attempt / "answer.json"
+        atomic(answer_path, {"final_text": answer})
+        record["final_text_file"] = str(answer_path)
+    atomic(attempt / "result.json", record)
+    if answer is None:
+        print(f"[api-bridge] {record['pool']}: {record['reason']}", file=sys.stderr)
+    elif output_json:
+        print(json.dumps({"final_text": answer}, ensure_ascii=False))
+    else:
+        print(answer)
+
+
+def execute(pool, path, run, seq, lease, seconds, output_json):
+    project = run.parent.parent.name
+    started = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    cwd = json.loads((run / "result.json").read_text())["cwd"]
+    attempt = new_attempt(run, seq, "default", cwd)
+    atomic(attempt / "slot.json", {"resource": lease[0], "slot": lease[1],
+                                   "acquired_at": time.monotonic()})
+    try:
+        prompt = path.read_text(encoding="utf-8")
+    except UnicodeError:
+        rc, reason, answer = 1, "ERROR", None
+    else:
+        rc, reason, answer = request(pool, prompt, seconds)
+    if reason == "QUOTA":
+        folder = ROOT / "cooldowns"
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        delay = int(os.environ.get("BRIDGE_COOLDOWN_SEC", "1800"))
+        atomic(folder / f"{lease[0]}.until", f"{int(time.time()) + delay}\n")
+    record = dict(version=1, status="done", project=project, cwd=cwd, run_id=run.name,
+                  seq=seq, pool=pool["id"], engine=pool["engine"], account="default",
+                  rc=rc, cli_rc=rc, reason=reason, started_at=started,
+                  ended_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                  effects="none", safe_retry=reason == "QUOTA", nonce=lease[2],
+                  log=str(attempt / "worker.log"))
+    finish(attempt, record, answer, output_json)
+    return rc, record
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
+        print("Usage: api-bridge POOL_ID < prompt", file=sys.stderr)
+        sys.exit(0 if sys.argv[1:] in (["-h"], ["--help"]) else 2)
+    target = load_snapshot()["pools"].get(sys.argv[1])
+    if target is None or target["engine"] != "openai-compatible":
+        print("[api-bridge] UNAVAILABLE", file=sys.stderr)
+        sys.exit(75)
+    worker = str(Path(__file__).with_name("worker-bridge"))
+    os.execv(worker, [worker, "--engine", sys.argv[1]])
