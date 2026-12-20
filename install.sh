@@ -35,6 +35,22 @@ for candidate in antigravity antigravity-ide code; do
         break
     fi
 done
+if [ -z "$CLI" ]; then
+    for candidate in \
+        "$HOME/.local/bin/antigravity-ide" \
+        "$HOME/.local/bin/antigravity" \
+        /usr/share/antigravity-ide/bin/antigravity-ide \
+        /usr/share/antigravity/bin/antigravity \
+        /opt/antigravity-ide/bin/antigravity-ide \
+        /opt/antigravity/bin/antigravity \
+        "/Applications/Antigravity IDE.app/Contents/Resources/app/bin/antigravity-ide" \
+        "/Applications/Antigravity.app/Contents/Resources/app/bin/antigravity"; do
+        if [ -x "$candidate" ]; then
+            CLI="$candidate"
+            break
+        fi
+    done
+fi
 
 if [ -n "$CLI" ]; then
     "$CLI" --install-extension "$TMP" --force

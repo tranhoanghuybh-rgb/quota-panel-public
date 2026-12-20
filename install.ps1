@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $url = 'https://github.com/tranhoanghuybh-rgb/quota-panel-public/releases/download/v1.0.3/quota-panel.vsix'
 $expected = '22ee3e6c78a66219adc5a0ae9d0f042fbac68afef3bebe422cacb6abd03b7ea3'
@@ -17,15 +17,25 @@ try {
         $command = Get-Command $name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($command) { $cli = $command.Source; break }
     }
-    if (-not $cli -and $env:LOCALAPPDATA) {
-        foreach ($relative in @(
-            'Programs\Antigravity\bin\antigravity.cmd',
-            'Programs\Antigravity\bin\antigravity-ide.cmd',
-            'Programs\Microsoft VS Code\bin\code.cmd',
-            'Programs\Microsoft VS Code\Code.exe'
-        )) {
-            $candidate = Join-Path $env:LOCALAPPDATA $relative
-            if (Test-Path -LiteralPath $candidate -PathType Leaf) { $cli = $candidate; break }
+    if (-not $cli) {
+        $roots = @($env:LOCALAPPDATA, $env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ }
+        foreach ($root in $roots) {
+            foreach ($relative in @(
+                'Programs\Antigravity IDE\bin\antigravity-ide.cmd',
+                'Programs\Antigravity IDE\bin\antigravity.cmd',
+                'Programs\Antigravity\bin\antigravity-ide.cmd',
+                'Programs\Antigravity\bin\antigravity.cmd',
+                'Antigravity IDE\bin\antigravity-ide.cmd',
+                'Antigravity IDE\bin\antigravity.cmd',
+                'Antigravity\bin\antigravity-ide.cmd',
+                'Antigravity\bin\antigravity.cmd',
+                'Programs\Microsoft VS Code\bin\code.cmd',
+                'Microsoft VS Code\bin\code.cmd'
+            )) {
+                $candidate = Join-Path $root $relative
+                if (Test-Path -LiteralPath $candidate -PathType Leaf) { $cli = $candidate; break }
+            }
+            if ($cli) { break }
         }
     }
 
