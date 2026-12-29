@@ -5,6 +5,7 @@
 <title>Quota tài khoản</title>
 <style>/* panel-styles *//* vscode-login-style */</style>
 <main>
+  <header id="qp-header" class="qp-header"></header>
   <section id="bridge-install" hidden aria-labelledby="bridge-install-title">
     <h2 id="bridge-install-title">Chưa có bộ điều phối worker</h2>
     <p>Extension đã kèm sẵn bộ cài. Bấm Cài đặt để cài lên máy này.</p>
@@ -12,16 +13,15 @@
     <p id="bridge-install-steps" hidden>Đăng nhập Codex qua Thêm tài khoản. Nhập khóa DeepSeek khi cấu hình API.</p>
     <button id="bridge-install-button" type="button">Cài đặt</button>
   </section>
-  <header>
-    <button id="coffee-open" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="coffee-dialog" title="Mời tác giả ly cà phê ☕">☕ Mời cà phê</button>
-    <div id="orchestrator" hidden>
-      <h2>Chế độ Worker Orchestrator</h2>
-      <div class="rule-controls"><button id="rule-toggle" type="button" role="switch" aria-label="Chế độ Worker Orchestrator" aria-checked="false" disabled></button><p id="rule-state" role="status"></p></div>
-
-    </div>
-    <button id="add" type="button" aria-label="Thêm tài khoản Codex" title="Đăng nhập tài khoản Codex" disabled>Thêm tài khoản</button><button id="pool-add" type="button" title="Thêm tài khoản API" hidden>Thêm API</button>
-  </header>
-  
+  <div id="qp-ready-banner"></div>
+  <p id="login-message" role="status"></p>
+  <p id="stale-message" role="status"></p>
+  <!-- vscode-login-controls -->
+  <div id="qp-tab-content"></div>
+  <p id="state" role="status" class="loading" hidden>Đang tải tài khoản…</p>
+  <dialog id="qp-modal-dialog" class="qp-dialog"></dialog>
+  <dialog id="qp-guide-dialog" class="qp-dialog"></dialog>
+  <dialog id="qp-confirm-dialog" class="qp-dialog"></dialog>
   <dialog id="coffee-dialog" aria-labelledby="coffee-title" aria-describedby="coffee-thanks">
     <div class="coffee-heading"><h2 id="coffee-title">Mời cà phê</h2><button id="coffee-close" type="button" aria-label="Đóng">×</button></div>
     <p id="coffee-thanks">Cảm ơn bạn đã dùng Quota Panel! Nếu thấy hữu ích, mời mình ly cà phê nhé ☕</p>
@@ -30,27 +30,24 @@
     <button id="coffee-copy" type="button">Sao chép STK</button>
     <p id="coffee-status" role="status" aria-live="polite"></p>
   </dialog>
-  <p id="login-message" role="status"></p>
-  <p id="overview" class="muted" role="status"></p>
-  <!-- vscode-login-controls -->
-  <section id="management" hidden aria-label="Quản lý tài khoản và rule">
-    <p id="management-message" role="status"></p>
-    <section id="pool-empty" hidden aria-labelledby="pool-empty-title">
-      <h2 id="pool-empty-title">Chưa có tài khoản nào</h2>
-      <p>Thêm tài khoản Codex hoặc API để bắt đầu theo dõi hạn mức và điều phối worker.</p>
-    </section>
-    <ul id="pool-list"></ul>
-    <form id="pool-form" novalidate hidden><h3>Tài khoản API</h3><div id="pool-fields"></div>
-      <button type="submit">Lưu</button> <button id="pool-cancel" type="button">Hủy</button>
+  <details class="rule-details" hidden>
+    <summary>Rule toàn máy</summary>
+    <button id="rule-edit" type="button" disabled>Sửa rule</button>
+    <form id="rule-form" hidden>
+      <textarea id="rule-text" aria-label="Nội dung rule" placeholder="Dán rule vào đây"></textarea>
+      <button id="rule-save" type="submit">Lưu</button>
+      <button id="rule-cancel" type="button">Hủy</button>
+      <button id="rule-reload" type="button" hidden>Tải phiên bản mới</button>
     </form>
-  </section>
-  <p id="state" role="status" class="loading">Đang tải tài khoản…</p>
-  <p id="stale-message" role="status"></p>
-  <details class="accounts-details"><summary>Quota Antigravity</summary><ul id="accounts" aria-label="Hạn mức Antigravity" aria-busy="true"></ul></details>
-      <details class="rule-details" hidden><summary>Rule toàn máy</summary><button id="rule-edit" type="button" disabled>Sửa rule</button>
-      <form id="rule-form" hidden><textarea id="rule-text" aria-label="Nội dung rule" placeholder="Dán rule vào đây"></textarea>
-        <button id="rule-save" type="submit">Lưu</button> <button id="rule-cancel" type="button">Hủy</button> <button id="rule-reload" type="button" hidden>Tải phiên bản mới</button>
-      </form></details>
+  </details>
+  <div id="qp-compat" hidden>
+    <button id="coffee-open" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="coffee-dialog">☕</button>
+    <div id="orchestrator"><button id="rule-toggle" type="button" role="switch" aria-checked="false" disabled></button><p id="rule-state" role="status"></p></div>
+    <button id="add" type="button" disabled>Thêm tài khoản</button>
+    <button id="pool-add" type="button" hidden>Thêm API</button>
+    <section id="management"><p id="management-message" role="status"></p><ul id="pool-list"></ul></section>
+    <ul id="accounts" aria-label="Hạn mức Antigravity" aria-busy="true"></ul>
+  </div>
 </main>
 <!-- panel-script -->
 </html>

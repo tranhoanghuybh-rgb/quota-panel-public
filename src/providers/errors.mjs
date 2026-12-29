@@ -63,6 +63,10 @@ const FALLBACK_MESSAGES = Object.freeze(Object.assign(Object.create(null), {
   INSECURE_HTTP: 'Unencrypted HTTP URLs are not allowed. Use a URL starting with https://.',
   INVALID_URL: 'Enter a valid URL starting with https://.',
   EMPTY_URL: 'Please enter a server URL starting with https://.',
+  CONFLICT: 'Settings were updated elsewhere. Reload and save again.',
+  SAVE_FAILED: 'Something went wrong. Please try again.',
+  READ_ONLY: 'Something went wrong. Please try again.',
+  UNKNOWN: 'Something went wrong. Please try again.',
   NETWORK: 'No internet connection. Check your Wi-Fi or network cable.',
 }));
 
@@ -136,6 +140,10 @@ export function classifyApiError(input = {}) {
   }
   if (isServerError(status, code)) return { code: 'SERVER', severity: 'error', i18nKey: 'err.server', action: 'retry' };
   if (code === 'TIMEOUT') return { code: 'TIMEOUT', severity: 'error', i18nKey: 'err.timeout', action: 'retry' };
+  if (code === 'CONFLICT') return { code: 'CONFLICT', severity: 'error', i18nKey: 'error.conflict', action: 'retry' };
+  if (code === 'SAVE_FAILED' || code === 'READ_ONLY' || code === 'UNKNOWN') {
+    return { code, severity: 'error', i18nKey: 'error.unknown', action: null };
+  }
   if (URL_ERROR_CODES.has(code)) return { code, severity: 'error', i18nKey: 'err.invalidUrl', action: 'editUrl' };
   return { code: 'NETWORK', severity: 'error', i18nKey: 'err.network', action: 'retry' };
 }

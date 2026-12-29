@@ -12,7 +12,8 @@ Thư mục `docs/specs/` là nguồn chân lý duy nhất (Single Source of Trut
 | `docs/specs/baseline-v1.0.3.json` | Mốc bất biến khóa SHA-256 của 13 tệp test `v1.0.3` tại commit `9c35885a0267098f91b8aa70614ebd94a5c398d5`. |
 | `docs/specs/loc-baseline.json` | Ngưỡng kích thước file (`200/300` dòng, hàm `40/80` dòng) và baseline ratchet cho 56 tệp nghiệp vụ hiện hữu (trong đó 16 tệp legacy `> 300` dòng). |
 | `docs/specs/exceptions.json` | Sổ đăng ký ngoại lệ có thời hạn (`review_date`); hiện chứa `0` ngoại lệ đang hoạt động (4 ngoại lệ `public-hygiene` legacy `v1.0.3` đã được dọn sạch ở Wave 1B `ORCH-01`). File legacy `> 300` dòng đi theo ratchet trong `loc-baseline.json`. |
-| `docs/specs/payload-map.json` | Bản đồ đồng bộ `worker-orchestrator/` ↔ `resources/worker-orchestrator/` (47 cặp sao chép nguyên vẹn, 1 tệp `install.sh` dẫn xuất qua `src/build.mjs` khóa bởi `manifest.json`, và 2 tệp manifest). |
+| `docs/specs/payload-map.json` | Bản đồ đồng bộ `worker-orchestrator/` ↔ `resources/worker-orchestrator/` (47 cặp sao chép nguyên vẹn, 1 tệp `install.sh` dẫn xuất qua `src/build.mjs` khóa bởi `manifest.json`, và 2 tệp manifest phiên bản `1.1.0`). |
+| `docs/specs/install-agent.md` | Đặc tả quy trình cài đặt tự động 0 lệnh terminal cho Antigravity IDE (kiểm tra Node 22+, sao lưu, build VSIX, cài đặt an toàn). |
 
 ## 2. Cây tính năng (Feature Tree — Khớp 1:1 `requirements.json`)
 

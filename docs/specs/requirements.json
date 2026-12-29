@@ -267,6 +267,8 @@
         "src/rule-upgrade.mjs",
         "src/auto-install.mjs",
         "src/extension.mjs",
+        "src/host-extended.mjs",
+        "src/host-lifecycle.mjs",
         "src/orch-state.mjs",
         "src/path-guard.mjs",
         "src/skill-deploy.mjs",
@@ -282,7 +284,8 @@
         "src/extension-win.test.mjs",
         "src/orch-state.test.mjs",
         "src/orchestrator-lifecycle.test.mjs",
-        "src/windows-upgrade.test.mjs"
+        "src/windows-upgrade.test.mjs",
+        "src/host-extended.test.mjs"
       ],
       "planned_test_paths": []
     },
@@ -305,17 +308,19 @@
       "code_paths": [
         "src/worker-client.mjs",
         "src/bridge.mjs",
-        "src/extension.mjs"
+        "src/extension.mjs",
+        "src/host-extended.mjs",
+        "src/worker-ping.mjs",
+        "src/failover.mjs"
       ],
-      "planned_code_paths": [
-        "src/worker-ping.mjs"
-      ],
+      "planned_code_paths": [],
       "test_paths": [
-        "src/bridge-contract.test.mjs"
+        "src/bridge-contract.test.mjs",
+        "src/worker-ping.test.mjs",
+        "src/status-bar.test.mjs",
+        "src/host-extended.test.mjs"
       ],
-      "planned_test_paths": [
-        "src/worker-ping.test.mjs"
-      ]
+      "planned_test_paths": []
     },
     {
       "id": "QUOTA-01",
@@ -345,21 +350,20 @@
         "src/antigravity.mjs",
         "src/first-run.mjs",
         "src/panel/styles.css",
-        "src/panel/formatters.mjs"
-      ],
-      "planned_code_paths": [
-        "src/panel/layout.mjs",
+        "src/panel/formatters.mjs",
         "src/panel/tabs.mjs",
-        "src/panel/onboarding.mjs"
+        "src/panel/onboarding.mjs",
+        "src/panel/view-model.mjs"
       ],
+      "planned_code_paths": [],
       "test_paths": [
         "src/antigravity.test.mjs",
         "src/quota-view.test.mjs",
-        "src/first-run.test.mjs"
+        "src/first-run.test.mjs",
+        "src/panel-ui.test.mjs",
+        "src/host-extended.test.mjs"
       ],
-      "planned_test_paths": [
-        "src/panel-layout.test.mjs"
-      ]
+      "planned_test_paths": []
     },
     {
       "id": "QUOTA-02",
@@ -383,21 +387,19 @@
         "quota.config.json",
         "src/deepseek.mjs",
         "src/cline.mjs",
-        "src/daily-cost.mjs"
-      ],
-      "planned_code_paths": [
+        "src/daily-cost.mjs",
         "src/panel/quota-tab.mjs",
-        "src/panel/cost-summary.mjs"
+        "src/panel/view-model.mjs"
       ],
+      "planned_code_paths": [],
       "test_paths": [
         "src/quota-view.test.mjs",
         "src/deepseek.test.mjs",
         "src/cline.test.mjs",
-        "src/aliases-and-cost.test.mjs"
+        "src/aliases-and-cost.test.mjs",
+        "src/panel-ui.test.mjs"
       ],
-      "planned_test_paths": [
-        "src/quota-tab.test.mjs"
-      ]
+      "planned_test_paths": []
     },
     {
       "id": "QUOTA-03",
@@ -417,17 +419,18 @@
       ],
       "code_paths": [
         "src/extension.mjs",
-        "package.json"
+        "package.json",
+        "src/status-bar.mjs",
+        "src/host-extended.mjs",
+        "src/host-lifecycle.mjs"
       ],
-      "planned_code_paths": [
-        "src/status-bar.mjs"
-      ],
+      "planned_code_paths": [],
       "test_paths": [
-        "src/extension-win.test.mjs"
+        "src/extension-win.test.mjs",
+        "src/status-bar.test.mjs",
+        "src/host-extended.test.mjs"
       ],
-      "planned_test_paths": [
-        "src/status-bar.test.mjs"
-      ]
+      "planned_test_paths": []
     },
     {
       "id": "ACCT-01",
@@ -450,20 +453,20 @@
         "src/priority.mjs",
         "src/panel.mjs",
         "src/extension.mjs",
-        "src/providers/catalog.mjs"
-      ],
-      "planned_code_paths": [
+        "src/host-extended.mjs",
+        "src/host-credentials.mjs",
+        "src/providers/catalog.mjs",
         "src/panel/accounts-tab.mjs",
         "src/panel/add-account-modal.mjs"
       ],
+      "planned_code_paths": [],
       "test_paths": [
         "src/pools.test.mjs",
         "src/priority.test.mjs",
-        "src/api-providers.test.mjs"
+        "src/api-providers.test.mjs",
+        "src/panel-ui.test.mjs"
       ],
-      "planned_test_paths": [
-        "src/accounts-tab.test.mjs"
-      ]
+      "planned_test_paths": []
     },
     {
       "id": "ACCT-02",
@@ -486,20 +489,21 @@
         "src/priority.mjs",
         "src/panel.mjs",
         "src/aliases.mjs",
-        "src/providers/catalog.mjs"
+        "src/providers/catalog.mjs",
+        "src/panel/accounts-tab.mjs",
+        "src/panel/view-model.mjs",
+        "src/host-extended.mjs"
       ],
-      "planned_code_paths": [
-        "src/panel/accounts-tab.mjs"
-      ],
+      "planned_code_paths": [],
       "test_paths": [
         "src/pools.test.mjs",
         "src/priority.test.mjs",
         "src/aliases-and-cost.test.mjs",
-        "src/api-providers.test.mjs"
+        "src/api-providers.test.mjs",
+        "src/panel-ui.test.mjs",
+        "src/host-extended.test.mjs"
       ],
-      "planned_test_paths": [
-        "src/accounts-tab.test.mjs"
-      ]
+      "planned_test_paths": []
     },
     {
       "id": "ACCT-03",
@@ -526,13 +530,17 @@
         "src/browsers.mjs",
         "src/platform.mjs",
         "package.json",
-        "src/duplicate-guard.mjs"
+        "src/duplicate-guard.mjs",
+        "src/host-extended.mjs",
+        "src/host-lifecycle.mjs",
+        "src/host-dialogs.mjs"
       ],
       "planned_code_paths": [],
       "test_paths": [
         "src/platform.test.mjs",
         "src/platform-win.test.mjs",
-        "src/duplicate-guard.test.mjs"
+        "src/duplicate-guard.test.mjs",
+        "src/host-extended.test.mjs"
       ],
       "planned_test_paths": []
     },
@@ -554,17 +562,17 @@
       ],
       "code_paths": [
         "src/panel.mjs",
-        "src/pools.mjs"
+        "src/pools.mjs",
+        "src/panel/accounts-tab.mjs",
+        "src/host-lifecycle.mjs"
       ],
-      "planned_code_paths": [
-        "src/panel/accounts-tab.mjs"
-      ],
+      "planned_code_paths": [],
       "test_paths": [
-        "src/pools.test.mjs"
+        "src/pools.test.mjs",
+        "src/panel-ui.test.mjs",
+        "src/host-extended.test.mjs"
       ],
-      "planned_test_paths": [
-        "src/accounts-tab.test.mjs"
-      ]
+      "planned_test_paths": []
     },
     {
       "id": "API-01",
@@ -586,18 +594,21 @@
         "src/pools.mjs",
         "src/deepseek.mjs",
         "src/extension.mjs",
+        "src/host-extended.mjs",
+        "src/host-credentials.mjs",
         "src/providers/catalog.mjs",
         "src/providers/normalize.mjs",
-        "src/secret-store.mjs"
-      ],
-      "planned_code_paths": [
+        "src/secret-store.mjs",
         "src/panel/api-form.mjs"
       ],
+      "planned_code_paths": [],
       "test_paths": [
         "src/pools.test.mjs",
         "src/deepseek.test.mjs",
         "src/api-providers.test.mjs",
-        "src/secret-store.test.mjs"
+        "src/secret-store.test.mjs",
+        "src/panel-ui.test.mjs",
+        "src/host-extended.test.mjs"
       ],
       "planned_test_paths": []
     },
@@ -620,13 +631,17 @@
       "code_paths": [
         "src/deepseek.mjs",
         "src/extension.mjs",
+        "src/host-extended.mjs",
         "src/providers/models.mjs",
-        "src/providers/normalize.mjs"
+        "src/providers/normalize.mjs",
+        "src/panel/api-form.mjs"
       ],
       "planned_code_paths": [],
       "test_paths": [
         "src/deepseek.test.mjs",
-        "src/api-discovery.test.mjs"
+        "src/api-discovery.test.mjs",
+        "src/panel-ui.test.mjs",
+        "src/host-extended.test.mjs"
       ],
       "planned_test_paths": []
     },
@@ -688,7 +703,9 @@
         "src/deepseek.mjs",
         "quota.config.json",
         "src/openrouter.mjs",
-        "src/openrouter-http.mjs"
+        "src/openrouter-http.mjs",
+        "src/host-extended.mjs",
+        "src/host-lifecycle.mjs"
       ],
       "planned_code_paths": [],
       "test_paths": [
@@ -717,12 +734,15 @@
         "src/deepseek.mjs",
         "src/bridge.mjs",
         "src/panel.mjs",
-        "src/providers/errors.mjs"
+        "src/providers/errors.mjs",
+        "src/panel/quota-tab.mjs",
+        "src/panel/api-form.mjs"
       ],
       "planned_code_paths": [],
       "test_paths": [
         "src/deepseek.test.mjs",
-        "src/api-providers.test.mjs"
+        "src/api-providers.test.mjs",
+        "src/panel-ui.test.mjs"
       ],
       "planned_test_paths": []
     },
@@ -845,17 +865,18 @@
       ],
       "code_paths": [
         "README.md",
-        "install.sh",
-        "install.ps1"
-      ],
-      "planned_code_paths": [
         "README.vi.md",
-        "src/panel/quick-guide.mjs"
+        "docs/specs/install-agent.md",
+        "install.sh",
+        "install.ps1",
+        "src/panel/onboarding.mjs"
       ],
-      "test_paths": [],
-      "planned_test_paths": [
-        "src/install-scripts.test.mjs"
-      ]
+      "planned_code_paths": [],
+      "test_paths": [
+        "src/install-scripts.test.mjs",
+        "src/panel-ui.test.mjs"
+      ],
+      "planned_test_paths": []
     },
     {
       "id": "SET-01",
@@ -877,17 +898,22 @@
         "src/rule.mjs",
         "src/uninstall-cleanup.mjs",
         "src/extension.mjs",
+        "src/host-extended.mjs",
+        "src/host-lifecycle.mjs",
+        "src/agent-prompts.mjs",
         "src/panel.mjs",
+        "src/panel/settings-tab.mjs",
         "src/path-guard.mjs",
         "src/skill-deploy.mjs",
         "worker-orchestrator/uninstall.sh"
       ],
-      "planned_code_paths": [
-        "src/panel/settings-tab.mjs"
-      ],
+      "planned_code_paths": [],
       "test_paths": [
         "src/rule-win.test.mjs",
-        "src/uninstall-cleanup.test.mjs"
+        "src/uninstall-cleanup.test.mjs",
+        "src/diagnostics.test.mjs",
+        "src/panel-ui.test.mjs",
+        "src/host-extended.test.mjs"
       ],
       "planned_test_paths": []
     },
@@ -905,15 +931,17 @@
       ],
       "code_paths": [
         "SECURITY.md",
-        "src/extension.mjs"
+        "src/extension.mjs",
+        "src/host-extended.mjs",
+        "src/diagnostics.mjs",
+        "src/agent-prompts.mjs"
       ],
-      "planned_code_paths": [
-        "src/diagnostics.mjs"
+      "planned_code_paths": [],
+      "test_paths": [
+        "src/diagnostics.test.mjs",
+        "src/host-extended.test.mjs"
       ],
-      "test_paths": [],
-      "planned_test_paths": [
-        "src/diagnostics.test.mjs"
-      ]
+      "planned_test_paths": []
     },
     {
       "id": "SET-03",
@@ -929,11 +957,11 @@
       ],
       "code_paths": [
         "src/extension.mjs",
-        "src/panel.mjs"
+        "src/panel.mjs",
+        "src/panel/settings-tab.mjs"
       ],
       "planned_code_paths": [
-        "src/alerts.mjs",
-        "src/panel/settings-tab.mjs"
+        "src/alerts.mjs"
       ],
       "test_paths": [],
       "planned_test_paths": [
@@ -1022,18 +1050,21 @@
       "code_paths": [
         "SECURITY.md",
         "src/extension.mjs",
+        "src/host-extended.mjs",
+        "src/host-credentials.mjs",
         "src/pools.mjs",
         "worker-orchestrator/windows/credentials.py",
         "src/secret-store.mjs",
-        "src/providers/errors.mjs"
-      ],
-      "planned_code_paths": [
+        "src/providers/errors.mjs",
         "src/diagnostics.mjs"
       ],
+      "planned_code_paths": [],
       "test_paths": [
         "src/pools.test.mjs",
         "src/secret-store.test.mjs",
-        "src/api-providers.test.mjs"
+        "src/api-providers.test.mjs",
+        "src/diagnostics.test.mjs",
+        "src/host-extended.test.mjs"
       ],
       "planned_test_paths": []
     },

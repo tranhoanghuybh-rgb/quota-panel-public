@@ -208,7 +208,7 @@ describe('VS Code NLS files and package.json manifest', () => {
     const nlsEn = readJsonRelative('../package.nls.json');
     const nlsVi = readJsonRelative('../package.nls.vi.json');
 
-    assert.equal(pkg.version, '1.0.3');
+    assert.equal(pkg.version, '1.1.0');
     assert.ok(Array.isArray(pkg.extensionKind));
     assert.ok(pkg.extensionKind.includes('ui'));
     assert.ok(pkg.extensionKind.includes('workspace'));

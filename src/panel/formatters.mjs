@@ -1,9 +1,15 @@
+const isEnLocale = locale => typeof locale === 'string' && /^en(?:$|[-_])/i.test(locale.trim());
 const compactFmt = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
-const numberFmt = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
-const dollarsFmt = new Intl.NumberFormat('vi-VN', {
+const numberFmtVi = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
+const numberFmtEn = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+const dollarsFmtVi = new Intl.NumberFormat('vi-VN', {
   style: 'currency', currency: 'USD', maximumFractionDigits: 8,
 });
-const resetDateFmt = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
+const dollarsFmtEn = new Intl.NumberFormat('en-US', {
+  style: 'currency', currency: 'USD', maximumFractionDigits: 8,
+});
+const resetDateFmtVi = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
+const resetDateFmtEn = new Intl.DateTimeFormat('en-US', { dateStyle: 'short', timeStyle: 'short' });
 
 const STATUS_LABELS = {
   READY: 'Sẵn sàng',
@@ -30,13 +36,16 @@ export const balanceStates = {
 export const isCline = engine => typeof engine === 'string' && /^cline(?:[-_]?[0-9]+)?$/i.test(engine);
 
 export const formatCompact = value => compactFmt.format(value);
-export const formatNumber = value => numberFmt.format(value);
-export const formatDollars = value => dollarsFmt.format(value);
-export const formatResetDate = value => resetDateFmt.format(value);
+export const formatNumber = (value, locale = 'vi') => (isEnLocale(locale) ? numberFmtEn : numberFmtVi).format(value);
+export const formatDollars = (value, locale = 'vi') => (isEnLocale(locale) ? dollarsFmtEn : dollarsFmtVi).format(value);
+export const formatResetDate = (value, locale = 'vi') => (isEnLocale(locale) ? resetDateFmtEn : resetDateFmtVi).format(value);
 
-export function balanceAmount(value) {
+export function balanceAmount(value, locale = 'vi') {
   const [whole, fraction] = String(value).split('.');
-  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (fraction ? ',' + fraction : '');
+  const isEn = isEnLocale(locale);
+  const thousands = isEn ? ',' : '.';
+  const decimal = isEn ? '.' : ',';
+  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, thousands) + (fraction ? decimal + fraction : '');
 }
 
 export function remainingForWindow(rows, minutes) {

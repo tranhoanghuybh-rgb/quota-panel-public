@@ -1,49 +1,130 @@
-# Quota Panel cho Antigravity
+English | [Tiếng Việt](README.vi.md)
 
-Gói [Worker Orchestrator](worker-orchestrator/README.md) gồm `bin/`,
-`rule/worker-orchestrator.md` và các script cài đặt, gỡ cài đặt, đồng bộ.
+# Quota Panel for Antigravity
 
-## Cài extension VSIX
+**Monitor AI quotas, switch between multiple accounts automatically, and manage Cloud API keys in one clean sidebar.** ([Sidebar gauge icon](src/activity.svg))
 
-Chạy `npm ci` rồi `npm run build:vsix` để tạo `dist/quota-panel.vsix`. Trong Antigravity hoặc VS Code, mở **Extensions → … → Install from VSIX...** và chọn file đó. Bản VSIX cần IDE tương thích VS Code 1.104 trở lên và chạy với Worker Bridge, Codex Bridge trong `~/.local/bin`.
+> **Where to find it after install:** Look for the **Quota Panel** gauge icon on the **left sidebar (Activity Bar)** or click the **Quota** item on the **bottom Status Bar** (`AI: 78% · Main`).
 
-## Quota Antigravity hiện tại
+---
 
-Sau khi cập nhật VSIX, chạy **Developer: Reload Window** để nạp đồng bộ mã extension và giao diện. Nếu chỉ mở lại panel, mã nền cũ có thể vẫn chạy và thiếu dữ liệu Antigravity.
+## Platform Compatibility
 
-Panel đọc các tệp `~/.gemini/antigravity/daemon/hub_*.json` và kiểm tra PID. Trên Linux, panel ưu tiên hub do extension host của cửa sổ hiện tại khởi chạy. Các hub còn lại được thử từ mới đến cũ nếu hub ưu tiên bị lỗi hoặc chưa có dữ liệu hạn mức. Mỗi lần gọi `RetrieveUserQuotaSummary` qua HTTP cục bộ có tối đa 3 giây. Như **View Usage**, panel hiển thị phần trăm còn lại và thời gian tới lần reset cho từng nhóm Gemini và Claude/GPT theo tuần và 5 giờ. Kỳ thiếu dữ liệu hiện N/A. Token chỉ dùng cho yêu cầu cục bộ, không chuyển tiếp qua redirect, gửi vào webview hay ghi log.
+| Target | Status | Notes |
+| --- | --- | --- |
+| **Antigravity IDE — Linux** | Supported | Ubuntu, Fedora, Arch, WSL. Full native + CLI + Cloud API support. |
+| **Antigravity IDE — Windows 10** | Supported | Compatible with PowerShell 5.1 (`install.ps1`), spaced & Unicode paths. |
+| **Antigravity IDE — Windows 11** | Supported | Compatible with PowerShell 7 & 5.1 (`install.ps1`), spaced & Unicode paths. |
+| **Antigravity IDE — macOS** | Supported | Apple Silicon & Intel. Auto-discovers Homebrew / local `PATH`. |
+| **Antigravity Web — Remote Workspace** | Supported | Runs via workspace host (`extensionKind: ["ui", "workspace"]`). |
+| **Antigravity Web — Cloud Workspace** | Supported | Runs via workspace host (`extensionKind: ["ui", "workspace"]`) with Copy Sign-in Link. |
+| **Antigravity Web — Pure Browser** *(no Remote/Cloud Workspace)* | **Not Supported** | Browser sandboxes cannot run local CLIs, access local daemon/rule files, or bypass CORS. |
 
-Chọn biểu tượng **Quota tài khoản** ở Activity Bar hoặc mục quota trên status bar để mở panel. Số liệu cập nhật mỗi 60 giây. Danh sách thẻ tài khoản theo đúng thứ tự ưu tiên đã lưu trong `~/.local/state/agent-bridge/priority.json`; kéo thả hoặc `Alt+↑/↓` để đổi thứ tự. Nút **＋ Thêm** giữ luồng đăng nhập Codex chính ngạch như cũ (chọn trình duyệt, hồ sơ và chế độ cửa sổ trên Linux rồi chạy Codex Bridge trong terminal tích hợp), không mở biểu mẫu kỹ thuật cho tài khoản native. Nếu trình duyệt chưa mở, dùng liên kết đăng nhập trong panel để mở đúng hồ sơ hoặc sao chép.
+> **Explicitly NOT supported:** Pure-browser Antigravity Web (without a Remote or Cloud Workspace) and Local LLMs (`Ollama`, `LM Studio`, `vLLM`, `localhost`).
 
-Mọi thẻ đều có nút **Xóa** kèm hộp xác nhận. Với thẻ native (`codexN`, `cline`, profile Cline), Xóa chỉ **ẩn khỏi danh sách** bằng cách ghi ID vào trường `hidden` của `priority.json` phiên bản 2, không xóa tệp xác thực hay thư mục `~/.codex*` / `~/.cline*`; nút **Hiện lại** hoặc đăng nhập lại bằng **＋ Thêm** đưa thẻ trở lại. Với thẻ API tùy chọn, Xóa gỡ tệp cấu hình trong `~/.config/agent-bridge/pools.d/` nhưng giữ bản sao lưu `.bak`. **Thêm API** mở biểu mẫu riêng cho thẻ API; khóa API nhập qua ô mật khẩu ở host và lưu trong kho bí mật gắn với ID và origin, không đi vào webview, JSON, argv hay log. Thẻ Cline có nút **Cài đặt** để tự chỉnh số song song tối đa, nhà cung cấp, model và URL; khóa API dùng ô mật khẩu/kho bí mật như trên. Codex không có biểu mẫu cấu hình kỹ thuật.
+---
 
-Khi gửi chat thuần tới API tùy chọn qua `worker-bridge`, truyền prompt trực tiếp làm đối số vị trí kèm `--chat --role fast` (không dùng `--file`, `--resume`, `--worktree` hay role khác); `--file` và tác vụ code/chỉnh sửa bị chặn khỏi API ngoài và chỉ chạy Codex/Cline. Sửa `quota.config.json` trước khi build VSIX để đóng gói giá tùy chỉnh.
+## Method 1 — Zero-Terminal Install (Recommended)
 
-## Cài plugin MCP
+No terminal commands required. Let Antigravity install it for you in 4 quick steps:
 
-Mở terminal ở thư mục repo rồi chạy:
+1. On GitHub, click **Code → Download ZIP** and unzip the folder anywhere on your computer.
+2. Open the unzipped folder in **Antigravity IDE**.
+3. Copy and paste this **1 single message** into Antigravity chat:
 
-```bash
-npm ci
-npm run build
-mkdir -p ~/.gemini/config/plugins
-ln -s "$(pwd -P)" ~/.gemini/config/plugins/quota-panel
-```
+   ```text
+   Read docs/specs/install-agent.md and install Quota Panel for me.
+   ```
 
-Trong Antigravity, vào **Customizations → Plugins → quota-panel** để bật nếu cần. Mở **+ → Quota tài khoản** ở khung bên. Nếu plugin chưa hiện, mở lại Antigravity. Yêu cầu Node.js 22+, Worker Bridge và Codex Bridge trong `~/.local/bin`. Nút **Thêm tài khoản** dùng `x-terminal-emulator` và `flock` trên Linux. Mở URL mà terminal hiển thị bằng profile hoặc cửa sổ trình duyệt riêng cho tài khoản mới.
+4. When Antigravity finishes, reload the window (**Developer: Reload Window**), then click the **Quota Panel** icon on the **left sidebar (Activity Bar)** or the **Quota** item on the **bottom Status Bar**.
 
-Panel đọc lại Worker Bridge mỗi 60 giây và dùng [Codex App Server](https://developers.openai.com/codex/app-server) để gọi `account/rateLimits/read` với hồ sơ đăng nhập tương ứng. Mỗi kỳ Codex hiển thị phần trăm còn lại và thời điểm reset theo giờ địa phương.
+See [docs/specs/install-agent.md](docs/specs/install-agent.md) for the exact automated steps the agent follows (Node.js 22+ check, automatic backup to `~/.agent-bridge-backups/`, local VSIX build, and safe install).
 
-Cline cộng token từ `~/.cline/data/sessions/*/*.messages.json` theo ngày địa phương và toàn bộ phiên còn lưu. Cột cache đọc và ghi hiển thị riêng theo số liệu Cline.
+---
 
-Chỉnh `quota.config.json` theo `modelInfo.provider` và `modelInfo.id`. Giá tính theo USD trên một triệu token. Dùng `cacheMiss`, `cacheHit`, `output` và `cacheWrite` nếu ghi cache có giá riêng. Đặt `inputIncludesCache` thành `true` nếu input đã bao gồm cache đọc và ghi. Bảng mẫu dùng [giá giờ cao điểm của DeepSeek trực tiếp](https://api-docs.deepseek.com/quick_start/pricing/). Để trống giá của model chưa xác minh. Nếu chỉ một phần lượt có giá, panel ghi rõ phần ước tính.
+## Method 2 — Terminal or Manual VSIX Install
 
-Số dư mặc định là `N/A`. Để đọc [số dư DeepSeek trực tiếp](https://api-docs.deepseek.com/api/get-user-balance/), đặt `deepSeekBalance` thành `true` và cấp biến môi trường `DEEPSEEK_API_KEY` cho tiến trình MCP. Nếu thiếu key hoặc API gặp lỗi, panel hiển thị `N/A`.
+Requires an Antigravity / VS Code compatible IDE (`>= 1.104.0`). Building from source requires **Node.js `>= 22`**.
 
-## Bridge và cấu hình global
-Xem [hướng dẫn cài đặt và gỡ Worker Orchestrator](worker-orchestrator/README.md).
+### Linux / macOS (`install.sh`)
 
-## Giấy phép
-Quota Panel là phần mềm **Source-Available**, miễn phí cho cá nhân, học tập và mục đích phi thương mại theo [PolyForm Noncommercial 1.0.0](LICENSE); đây không phải “Open Source” theo OSI.
-Nếu muốn sử dụng thương mại hoặc đóng gói lại thương mại, vui lòng liên hệ chủ dự án qua GitHub repository.
-Phần mềm được cung cấp nguyên trạng (as-is); người dùng tự chịu trách nhiệm tuân thủ điều khoản dịch vụ (ToS) của từng nhà cung cấp AI.
+- **From a local `.vsix` file** (after `npm ci && npm run build:vsix` or downloading a release):
+
+  ```sh
+  ./install.sh --vsix dist/quota-panel.vsix
+  ```
+
+- **From a GitHub Release** (mandatory SHA-256 verification; fails closed if `--sha256` is omitted):
+
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/tranhoanghuybh-rgb/quota-panel-public/main/install.sh | sh -s -- --version v1.1.0 --sha256 <SHA256_FROM_RELEASE>
+  ```
+
+### Windows 10 / 11 (`install.ps1` — PowerShell 5.1 & PowerShell 7)
+
+- **From a local `.vsix` file:**
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\install.ps1 -VsixPath dist\quota-panel.vsix
+  ```
+
+- **From a GitHub Release** (enforces TLS 1.2 on Windows 10 PowerShell 5.1 and verifies SHA-256):
+
+  ```powershell
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/tranhoanghuybh-rgb/quota-panel-public/main/install.ps1' -OutFile install.ps1
+  powershell -ExecutionPolicy Bypass -File .\install.ps1 -Version v1.1.0 -ExpectedSha256 '<SHA256_FROM_RELEASE>'
+  ```
+
+### Manual VSIX Install
+
+1. Download `quota-panel.vsix` from GitHub Releases (or build locally with `npm ci && npm run build:vsix` to create `dist/quota-panel.vsix`).
+2. In Antigravity IDE, open **Extensions (`Ctrl+Shift+X` / `Cmd+Shift+X`) → `…` → Install from VSIX...** and select the file.
+3. Run **Developer: Reload Window**.
+
+---
+
+## Quick Start
+
+### Clean First-Run Slate
+
+- On first launch with no external accounts added yet, Quota Panel displays only your built-in **Antigravity** quota and a clean empty state with two clear actions: **+ Add account / API** and **Quick Guide** — no fake placeholder cards.
+- Upgrading from `v1.0.3` preserves all existing accounts and settings in `pools.d/*.json` and `priority.json`.
+
+### 3 Simple Tabs
+
+1. **Quota** — Live Antigravity usage, active account cards (running tasks, remaining quota or live DeepSeek/OpenRouter balance, rest/reset timers, plain-language error guidance with 1-click fix), and a compact daily cost estimate using bundled pricing (`quota.config.json`).
+2. **Accounts** — Add accounts grouped by how you pay (**Monthly Plan** vs **API Key**), drag or click `↑ / ↓` to set failover priority, toggle accounts on/off, and manage cards via the menu (**Rename**, **Edit**, **Duplicate**, **Remove** — removing only unlinks from Quota Panel without affecting your real subscription).
+3. **Settings** — Switch language (**Auto / Tiếng Việt / English**), run a 1-click read-only connection check (**Test active accounts**), customize or reset the Nano orchestration rule (with automatic backup), ask Antigravity to install missing CLI/Python tools, copy redacted diagnostics, open the **Quick Guide**, or clean up orchestration rules before uninstalling.
+
+### Multi-Account Login Tip
+
+- Sign-in uses `vscode.env.openExternal` plus **Copy sign-in link** (works on desktop and Remote/Cloud Workspaces).
+- When adding a second account for the same provider, open an incognito/private window first:
+  - **macOS:** `Cmd+Shift+N`
+  - **Windows & Linux:** `Ctrl+Shift+N`
+- Built-in **Duplicate Guard** detects already connected identities and blocks accidental overwrites.
+
+### Cloud APIs & Third-Party Resellers
+
+- Supports **DeepSeek** (live balance), **OpenRouter** (live balance), **OpenAI**, **Claude (Anthropic)**, **Gemini API**, and **Reseller / Custom URL** gateways (such as `deploy.com`) with automatic Base URL normalization and `/models` auto-discovery.
+- Cloud APIs and OpenAI-compatible resellers execute **real code-editing tasks** via **Cline CLI** on Linux, macOS, and Windows.
+- **No Local LLM:** Local endpoints (`Ollama`, `LM Studio`, `vLLM`, `localhost`) are intentionally out of scope.
+
+---
+
+## Security (0% Key Leakage)
+
+- API keys are entered via password fields and stored **exclusively in IDE `SecretStorage` / OS Keyring** — never written in plaintext to `pools.d/*.json`, `priority.json`, webview state, diagnostics, or logs.
+- Strict nonce-based Webview CSP, zero external CDNs, and zero telemetry.
+- Never paste API keys in chat. See [SECURITY.md](SECURITY.md) for vulnerability reporting and [worker-orchestrator/README.md](worker-orchestrator/README.md) for bridge internals.
+
+---
+
+## License
+
+Quota Panel is **Source-Available** software, free for personal, educational, and noncommercial use under the [PolyForm Noncommercial 1.0.0](LICENSE) license (this is not an OSI "Open Source" license). For commercial use or redistribution, please contact the author via the GitHub repository. The software is provided as-is; users are responsible for complying with each AI provider's Terms of Service.
+
+## Support
+
+Quota Panel is free for personal and noncommercial use. If it saves you time, you can star the repository on GitHub, share feedback in Issues, or support development via the link in the **Settings** tab — completely optional, with zero nags.

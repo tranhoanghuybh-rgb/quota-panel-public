@@ -2,7 +2,7 @@
   "name": "quota-panel",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
   "publisher": "quota-panel",
@@ -43,7 +43,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/tranhoanghuybh-rgb/quota-panel.git"
+    "url": "https://github.com/tranhoanghuybh-rgb/quota-panel-public.git"
   },
   "files": [
     "LICENSE",

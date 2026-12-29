@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { constants, lstatSync, unwatchFile, watchFile } from 'node:fs';
+import { constants } from 'node:fs';
 import { access, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -11,16 +11,22 @@ import { readCline } from './cline.mjs';
 import { clearBalanceCache, createBalanceReader, readAccountBalance, readDirectBalance } from './deepseek.mjs';
 import { readAntigravityPools } from './antigravity.mjs';
 import { readSnapshot, savePriority } from './priority.mjs';
-import { apiCredentialOrigin, clineCredentialOrigin, configureCline, deletePool, restoreCard, savePool } from './pools.mjs';
+import { deletePool, restoreCard, savePool } from './pools.mjs';
 import { readRule, saveRule, setRuleEnabled } from './rule.mjs';
 import { createPlatform } from './platform.mjs';
 import { createWorkerClient } from './worker-client.mjs';
 import { buildReadOnlySnapshot } from './quota-view.mjs';
 import {
-  connectWindowsWorker, createActionRegistry, formatActionError, formatStatusSummary,
+  connectWindowsWorker, createActionRegistry, formatActionError,
   hasFields, prepareWindowsActionArgs, registryActions, renderWebviewHtml,
   resolveWindowsPython, validateActionMessage, windowsSnapshot, workerActions,
 } from './host-actions.mjs';
+import {
+  handleLoginLinkAction, runChooseBrowser, runConfigureClineCommand, runConfigureDeepSeek,
+  runEditCline, runPosixAddCodex, runSaveApiWithConfirmation,
+} from './host-dialogs.mjs';
+import { createPosixCredentialWatcher } from './host-credentials.mjs';
+import { createExtendedHost } from './host-extended.mjs';
 
 const viewId = 'quota-panel.accounts';
 const browserPreference = 'quota-panel.loginBrowser';
@@ -58,9 +64,9 @@ export function activate(context, {
   context.subscriptions.push(poolLog);
 
   let webview, activeView, quota, snapshot, phaseASnapshot, workerClient, workerDigest;
-  let balanceRequest = 0, balancesById = {}, bridgeStatusSequence = 0;
+  let balanceRequest = 0, balancesById = {}, credentialStates = {}, bridgeStatusSequence = 0, lastBridgeStatus;
   let sequence = 0, snapshotSequence = 0, registryMutationSequence = 0;
-  let refresh, terminal, browserLogin, loginUrl, loginChoice;
+  let refresh, terminal, browserLogin, loginUrl, loginChoice, timer, preLoginProfiles;
   let choosingBrowser = false, stopped = false, editingApi = false;
   const windowsReads = isWindows ? new AbortController() : undefined;
   const balanceReader = isWindows ? createBalanceReader({
@@ -72,154 +78,135 @@ export function activate(context, {
     }),
   }) : { readAccountBalance, clearBalanceCache };
 
-  async function configureDeepSeek() {
-    if (stopped || editingApi) return;
-    editingApi = true;
-    try {
-      const remove = 'Xóa khóa';
-      const save = 'Nhập khóa';
-      const hasKey = Boolean(await context.secrets.get(deepSeekSecret));
-      const choice = await vscode.window.showWarningMessage(
-        'Cấu hình khóa DeepSeek cho https://api.deepseek.com?', { modal: true },
-        save, ...(hasKey ? [remove] : []),
-      );
-      if (stopped) return;
-      if (choice === remove) {
-        await context.secrets.delete(deepSeekSecret);
-      } else if (choice === save) {
-        const key = await vscode.window.showInputBox({
-          title: 'Khóa API DeepSeek', password: true, ignoreFocusOut: true,
-          validateInput: value => /^\S+$/.test(value.trim()) ? undefined : 'Nhập khóa API hợp lệ.',
-        });
-        if (!stopped && key?.trim()) await context.secrets.store(deepSeekSecret, key.trim());
-      }
-    } catch {
-      void vscode.window.showErrorMessage('Không cập nhật được khóa DeepSeek trong kho bí mật của IDE.');
-    } finally {
-      editingApi = false;
-    }
+  function syncPolling() {
+    if (timer) { clearInterval(timer); timer = undefined; }
+    if (!stopped && activeView?.visible) timer = setInterval(update, 60_000);
   }
 
-  async function confirmAndPromptKey(confirmMessage, origin) {
-    const confirmed = await vscode.window.showWarningMessage(confirmMessage, { modal: true }, 'Lưu');
-    if (confirmed !== 'Lưu') return undefined;
-    if (!origin) return '';
-    return vscode.window.showInputBox({
-      title: 'Khóa API',
-      prompt: `Nhập khóa cho ${origin} hoặc để trống để giữ khóa đã lưu.`,
-      password: true,
-      ignoreFocusOut: true,
+  const enrichedQuota = () => (quota ? { ...quota, balancesById, credentialStates } : undefined);
+
+  function refreshStatusBar() {
+    const fullQuota = enrichedQuota();
+    const summary = extended.formatStatus({
+      accounts: fullQuota?.accounts, quota: fullQuota, snapshot, workerReady: !isWindows || Boolean(workerClient),
     });
+    status.text = summary.text;
+    status.tooltip = summary.tooltip;
   }
 
-  async function saveApiWithConfirmation(revision, pool, create) {
-    if (editingApi) return;
+  const extended = createExtendedHost({
+    vscode, context, platform, installer,
+    version: context.extension?.packageJSON?.version ?? '1.1.0',
+    getState: () => ({ snapshot, quota: enrichedQuota(), bridgeStatus: lastBridgeStatus }),
+    onLocaleChanged: () => refreshStatusBar(),
+    onRuleChanged: () => refreshStatusBar(),
+    onSnapshotUpdated: async next => {
+      registryMutationSequence = ++sequence;
+      setSnapshot(next);
+      await refresh;
+      await update();
+    },
+    readRuleAction: () => (isWindows ? executeWindowsAction('readRule', null, {}) : readRule()),
+    saveRuleAction: (rev, text) => (isWindows ? executeWindowsAction('saveRule', rev, { text }) : saveRule(rev, text)),
+    setRuleEnabledAction: (rev, enabled) => (isWindows
+      ? executeWindowsAction('setRuleEnabled', rev, { enabled })
+      : setRuleEnabled(rev, enabled)),
+    savePoolAction: (rev, pool, opts) => (isWindows
+      ? executeWindowsAction('savePool', rev, { pool, create: opts.create })
+      : savePool(rev, pool, opts)),
+  });
+
+  async function withApiLock(fn) {
+    if (stopped || editingApi) return undefined;
     editingApi = true;
     try {
-      const origin = await apiCredentialOrigin(pool);
-      const prompt = origin ? `Lưu cấu hình API ${pool.id} cho ${origin}?` : `Lưu cấu hình API ${pool.id}?`;
-      const key = await confirmAndPromptKey(prompt, origin);
-      if (key === undefined) return;
-      return await savePool(revision, pool, { create, credential: key, origin });
+      return await fn();
     } finally {
       editingApi = false;
     }
   }
 
-  async function editCline(revision, id) {
-    if (!snapshot?.canWrite || snapshot.revision !== revision) throw new Error('Registry revision conflict');
-    const row = snapshot.rows.find(item => item.id === id && item.engine === 'cline');
-    if (!row || editingApi) return;
-    editingApi = true;
-    try {
-      const fields = [
-        ['max_parallel', 'Tối đa song song', value => /^([1-9]|[1-5][0-9]|6[0-4])$/.test(value) ? undefined : 'Nhập số từ 1 đến 64.'],
-        ['provider', 'Nhà cung cấp', value => /^[a-z0-9][a-z0-9_-]*$/.test(value) ? undefined : 'Nhập ID nhà cung cấp.'],
-        ['model', 'Model'],
-        ['base_url', 'URL HTTPS'],
-      ];
-      const pool = { version: 1, id, name: row.name, engine: 'cline', enabled: row.enabled, key_env: null };
-      for (const [field, fieldTitle, validateInput] of fields) {
-        const value = await vscode.window.showInputBox({
-          title: `Cài đặt Cline · ${fieldTitle}`, value: String(row[field] ?? ''), validateInput,
-        });
-        if (value === undefined) return;
-        pool[field] = field === 'max_parallel' ? Number(value) : value.trim() || null;
-      }
-      const origin = await clineCredentialOrigin(pool);
-      const prompt = origin ? `Lưu cài đặt Cline ${id} cho ${origin}?` : `Lưu cài đặt Cline ${id}?`;
-      const key = await confirmAndPromptKey(prompt, origin);
-      if (key === undefined) return;
-      return await configureCline(revision, pool, key, origin);
-    } finally {
-      editingApi = false;
-    }
-  }
+  const configureDeepSeek = () => withApiLock(() => runConfigureDeepSeek({
+    vscode, secrets: context.secrets, secretKey: deepSeekSecret, isStopped: () => stopped,
+  }));
+  const saveApiWithConfirmation = (revision, pool, create) => withApiLock(() => runSaveApiWithConfirmation({
+    vscode, revision, pool, create,
+  }));
+  const editCline = (revision, id) => withApiLock(() => runEditCline({
+    vscode, snapshot, revision, id,
+  }));
 
   function publish() {
     if (webview && quota && Object.hasOwn(quota, 'accounts')) {
       void webview.postMessage({
-        type: 'quota', snapshot, sequence: snapshotSequence, quota: { ...quota, balancesById, credentialStates: isWindows
-          ? { 'deepseek-official': balancesById['deepseek-official']?.state === 'missing' ? false : null }
-          : Object.fromEntries((snapshot?.rows || []).filter(row => /^[a-z0-9][a-z0-9_-]*$/.test(row.id)).map(row => { try { lstatSync(join(homedir(), '.config', 'agent-bridge', 'secrets', `${row.id}.key`)); return [row.id, true]; } catch (error) { return [row.id, error.code === 'ENOENT' ? false : null]; } })) },
+        type: 'quota', snapshot, sequence: snapshotSequence, quota: enrichedQuota(),
       });
+    }
+  }
+
+  async function syncCredentials(shouldPublish = false) {
+    const next = await extended.resolveCredentialStates(snapshot, balancesById);
+    if (stopped || JSON.stringify(next) === JSON.stringify(credentialStates)) return;
+    credentialStates = next;
+    refreshStatusBar();
+    if (shouldPublish) {
+      snapshotSequence = ++sequence;
+      publish();
     }
   }
 
   function invalidateBalance() {
     ++balanceRequest;
     balanceReader.clearBalanceCache();
+    extended.clearOpenRouterCache();
     balancesById = {};
   }
 
   // Observe file metadata for credentials written by the registry.
-  const credentialPath = isWindows ? undefined : join(homedir(), '.config', 'agent-bridge', 'secrets', 'deepseek-official.key');
-  function credentialGeneration() {
-    try {
-      const { dev, ino, ctimeNs, mtimeNs, mode } = lstatSync(credentialPath, { bigint: true });
-      return [dev, ino, ctimeNs, mtimeNs, mode].join(':');
-    } catch {
-      return null;
-    }
-  }
-
-  let generation = isWindows ? 0 : credentialGeneration();
-  function checkCredential() {
-    const next = credentialGeneration();
-    if (next === generation) return false;
-    generation = next;
+  let generation = 0;
+  function onCredentialChanged() {
+    if (stopped) return;
     invalidateBalance();
-    return true;
-  }
-
-  function credentialChanged() {
-    if (stopped || !checkCredential()) return;
     snapshotSequence = ++sequence;
     publish();
     void update().then(updateBalance);
   }
+  const credWatcher = isWindows
+    ? null
+    : createPosixCredentialWatcher(join(homedir(), '.config', 'agent-bridge', 'secrets', 'deepseek-official.key'), onCredentialChanged);
 
   function updateBalance() {
+    if (stopped) return;
     const row = (snapshot?.canReadBalance || snapshot?.canWrite) &&
       snapshot.rows.find(card => card.metricKind === 'deepseekBalance');
-    if (stopped || !row) return;
-    if (!isWindows && checkCredential()) snapshotSequence = ++sequence;
-    const request = ++balanceRequest;
     const visible = Boolean(webview && activeView?.visible);
+    void extended.readOpenRouterBalances(snapshot, visible).then(orBalances => {
+      if (stopped || !Object.keys(orBalances).length) return;
+      balancesById = { ...balancesById, ...orBalances };
+      snapshotSequence = ++sequence;
+      publish();
+    });
+    if (!row) return;
+    if (credWatcher?.check()) {
+      invalidateBalance();
+      snapshotSequence = ++sequence;
+    }
+    const request = ++balanceRequest;
     if (visible && row.enabled && !balancesById[row.id]) {
-      balancesById = { [row.id]: { state: 'loading', asOf: null } };
+      balancesById = { ...balancesById, [row.id]: { state: 'loading', asOf: null } };
     }
     void balanceReader.readAccountBalance(row.id, snapshot.revision, {
       enabled: row.enabled, visible, ...(isWindows && { credentialGeneration: generation }),
     }).then(balance => {
       if (stopped || request !== balanceRequest) return;
-      if (!isWindows && credentialGeneration() !== generation) {
-        credentialChanged();
+      if (credWatcher?.hasChanged()) {
+        if (credWatcher.check()) onCredentialChanged();
         return;
       }
       if (JSON.stringify(balancesById[row.id]) === JSON.stringify(balance)) return;
-      balancesById = { [row.id]: balance };
+      balancesById = { ...balancesById, [row.id]: balance };
       snapshotSequence = ++sequence;
+      void syncCredentials(true);
       publish();
     });
   }
@@ -231,7 +218,9 @@ export function activate(context, {
     snapshot = registry;
     snapshotSequence = ++sequence;
     updateBalance();
+    refreshStatusBar();
     publish();
+    void syncCredentials(true);
   }
 
   async function refreshWindowsSnapshot(pollSequence = sequence) {
@@ -256,7 +245,8 @@ export function activate(context, {
     if (state.state !== 'installing') {
       workerClient = client;
       workerDigest = client ? digest : undefined;
-      status.text = client ? '$(dashboard) Quota' : '$(dashboard) Quota · Chỉ xem';
+      lastBridgeStatus = state;
+      refreshStatusBar();
     }
     await panel.postMessage({ ...state, type: 'bridgeStatus', sequence: request });
     if (activeView?.webview !== panel || stopped || request !== bridgeStatusSequence) return;
@@ -299,13 +289,15 @@ export function activate(context, {
     const accountsUpdate = Promise.all([
       (isWindows ? listAccounts({ signal: windowsReads.signal }) : listAccounts()).catch(() => isWindows ? [] : null),
       readAntigravityPools().catch(() => null),
-    ]).then(([accounts, antigravity]) => {
+      extended.refreshAliases().catch(() => ({})),
+    ]).then(async ([accounts, antigravity]) => {
       if (stopped) return;
       quota = { ...quota, accounts, antigravity };
+      await syncCredentials(false);
+      if (stopped) return;
       snapshotSequence = ++sequence;
-      const summary = formatStatusSummary(accounts, { isWindows, hasWorkerClient: Boolean(workerClient) });
-      status.text = summary.text;
-      status.tooltip = summary.tooltip;
+      refreshStatusBar();
+      extended.observeFailover({ accounts, snapshot });
       publish();
     });
     refresh = Promise.all([registryUpdate, clineUpdate, accountsUpdate]).finally(() => { refresh = undefined; });
@@ -316,46 +308,9 @@ export function activate(context, {
     if (!isWindows && webview) void webview.postMessage({ type: 'loginUrl', url: loginUrl });
   }
 
-  async function chooseBrowser(token) {
-    const saved = isWindows ? undefined : context.globalState.get(browserPreference);
-    const installed = isWindows || process.platform === 'linux' || process.platform === 'darwin' ? await discoverBrowsers() : [];
-    if (token?.isCancellationRequested) return {};
-    if (!installed.length) return { message: 'Không tìm thấy trình duyệt được hỗ trợ trên máy này.' };
-
-    const rememberedBrowser = installed.find(browser => browser.id === saved?.browser);
-    const browserOptions = rememberedBrowser
-      ? [rememberedBrowser, ...installed.filter(browser => browser !== rememberedBrowser)] : installed;
-    const choice = await vscode.window.showQuickPick(
-      browserOptions.map(browser => ({ label: browser.name, browser })),
-      { title: 'Thêm tài khoản · Trình duyệt', placeHolder: 'Chọn trình duyệt để đăng nhập' },
-      token,
-    );
-    if (!choice) return {};
-    const { browser } = choice;
-    if (isWindows && browser.id === 'system') return { browser };
-
-    const profiles = [{ label: 'Hồ sơ mặc định' }, ...browser.profiles.map(profile => ({
-      label: profile.name, description: profile.directory, profile,
-    }))];
-    const rememberedProfile = rememberedBrowser === browser && saved.profile
-      ? profiles.find(item => item.profile?.id === saved.profile) : undefined;
-    const profileChoice = await vscode.window.showQuickPick(
-      rememberedProfile ? [rememberedProfile, ...profiles.filter(item => item !== rememberedProfile)] : profiles,
-      { title: `Thêm tài khoản · ${browser.name}`, placeHolder: 'Chọn hồ sơ trình duyệt' },
-      token,
-    );
-    if (!profileChoice) return {};
-
-    const normal = { label: 'Cửa sổ thông thường', privateWindow: false };
-    const privateOption = { label: 'Cửa sổ ẩn danh/riêng tư', privateWindow: true };
-    const mode = await vscode.window.showQuickPick(
-      saved?.privateWindow ? [privateOption, normal] : [normal, privateOption],
-      { title: 'Thêm tài khoản · Chế độ cửa sổ', placeHolder: 'Chọn chế độ cửa sổ' },
-      token,
-    );
-    if (!mode) return {};
-    return { browser, profile: profileChoice.profile, privateWindow: mode.privateWindow };
-  }
+  const chooseBrowser = token => runChooseBrowser({
+    vscode, isWindows, saved: isWindows ? undefined : context.globalState?.get(browserPreference), token, discoverBrowsers,
+  });
 
   function disposeFailedTerminal() {
     const failedTerminal = terminal;
@@ -380,8 +335,12 @@ export function activate(context, {
             terminal.show();
           } else if (result === 'success') {
             await login.dispose({ keepProfile: true });
+            await checkNewCodexProfile();
             await refresh;
-            if (!stopped) await update();
+            if (!stopped) {
+              await update();
+              await extended.reconcileOrch(webview);
+            }
           } else if (result === 'failed') {
             void vscode.window.showErrorMessage('Đăng nhập Codex thất bại.');
           }
@@ -398,11 +357,21 @@ export function activate(context, {
     }
   }
 
+  async function checkNewCodexProfile() {
+    if (!preLoginProfiles || typeof codexProfiles !== 'function') return;
+    const before = new Set(preLoginProfiles.map(p => p.home));
+    preLoginProfiles = undefined;
+    for (const profile of codexProfiles()) {
+      if (!before.has(profile.home)) await extended.checkDuplicateCodex(profile.home);
+    }
+  }
+
   async function addAccount() {
     if (stopped || choosingBrowser) return '';
     if (terminal) { terminal.show(); return 'Terminal thêm tài khoản đang mở.'; }
     if (isWindows && browserLogin) return 'Phiên đăng nhập Codex đang chạy.';
     choosingBrowser = true;
+    preLoginProfiles = typeof codexProfiles === 'function' ? codexProfiles() : undefined;
     try {
       if (isWindows) {
         const binary = resolveCodexBinary();
@@ -446,32 +415,28 @@ export function activate(context, {
 
   context.subscriptions.push(
     status,
+    ...(typeof context.secrets?.onDidChange === 'function' ? [
+      context.secrets.onDidChange(({ key }) => {
+        if (stopped) return;
+        if (isWindows && key === deepSeekSecret) {
+          ++generation;
+          invalidateBalance();
+          updateBalance();
+        }
+        void syncCredentials(true);
+      }),
+    ] : []),
     ...(isWindows ? [
       vscode.commands.registerCommand(configureDeepSeekCommand, configureDeepSeek),
-      context.secrets.onDidChange(({ key }) => {
-        if (stopped || key !== deepSeekSecret) return;
-        ++generation;
-        invalidateBalance();
-        updateBalance();
-        snapshotSequence = ++sequence;
-        publish();
-      }),
-    ] : [vscode.commands.registerCommand('quota-panel.configureCline', async () => {
-      const current = snapshot;
-      const cards = current?.rows.filter(row => row.engine === 'cline') ?? [];
-      const choice = await vscode.window.showQuickPick(cards.map(row => ({ label: row.name, id: row.id })), {
-        title: 'Cài đặt Cline', placeHolder: 'Chọn thẻ Cline',
-      });
-      if (!choice) return;
-      try {
-        if (await editCline(current.revision, choice.id)) {
-          await refresh;
-          await update();
-        }
-      } catch (error) {
-        void vscode.window.showErrorMessage(error.message);
-      }
-    })]),
+    ] : [vscode.commands.registerCommand('quota-panel.configureCline', () => runConfigureClineCommand({
+      vscode,
+      snapshot,
+      editCline,
+      onUpdated: async () => {
+        await refresh;
+        await update();
+      },
+    }))]),
     vscode.window.onDidCloseTerminal(closed => {
       if (closed !== terminal) return;
       terminal = undefined;
@@ -480,8 +445,12 @@ export function activate(context, {
       if (isWindows) {
         const code = closed.exitStatus?.code;
         void login?.dispose({ keepProfile: code === 0 }).then(async () => {
+          if (code === 0) await checkNewCodexProfile();
           await refresh;
-          if (!stopped) await update();
+          if (!stopped) {
+            await update();
+            if (code === 0) await extended.reconcileOrch(webview);
+          }
         });
         if (code && closed.exitStatus.reason === vscode.TerminalExitReason.Process) {
           void vscode.window.showErrorMessage('Đăng nhập Codex thất bại. Kiểm tra terminal.');
@@ -494,7 +463,12 @@ export function activate(context, {
       if (closed.exitStatus?.code) {
         void vscode.window.showErrorMessage('Codex Bridge thêm tài khoản thất bại. Kiểm tra terminal.');
       }
-      update();
+      void checkNewCodexProfile().finally(async () => {
+        await refresh;
+        if (stopped) return;
+        await update();
+        if (!closed.exitStatus?.code) await extended.reconcileOrch(webview);
+      });
     }),
     vscode.window.registerWebviewViewProvider(viewId, {
       async resolveWebviewView(view) {
@@ -502,6 +476,7 @@ export function activate(context, {
         activeView = view;
         const visibility = view.onDidChangeVisibility(() => {
           if (activeView === view && webview === panel) {
+            syncPolling();
             if (view.visible) void update().then(updateBalance);
             else updateBalance();
           }
@@ -510,9 +485,13 @@ export function activate(context, {
         panel.options = { enableScripts: true, localResourceRoots: [],
           ...(isWindows && { enableCommandUris: [configureDeepSeekCommand] }) };
         const listener = panel.onDidReceiveMessage(async message => {
+          if (await extended.handleMessage(message, panel)) return;
           if (message?.type === 'bridgeStatus') {
             if (isWindows) await postWindowsBridgeStatus(panel);
-            else await panel.postMessage({ type: 'bridgeStatus', ...await installer.bridgeStatus() });
+            else {
+              lastBridgeStatus = await installer.bridgeStatus();
+              await panel.postMessage({ type: 'bridgeStatus', ...lastBridgeStatus });
+            }
             return;
           }
           if (message?.type === 'installBridge') {
@@ -551,7 +530,11 @@ export function activate(context, {
               void respond(formatActionError(error, { isWindows, readOnlyMessage }));
               return;
             }
-            if (type === 'deletePool') poolLog.appendLine(`${new Date().toISOString()} Đã xóa cấu hình pool.`);
+            const prevRow = type === 'deletePool' ? snapshot?.rows?.find(r => r.id === payload.id) : null;
+            if (type === 'deletePool') {
+              poolLog.appendLine(`${new Date().toISOString()} Đã xóa cấu hình pool.`);
+              if (prevRow && !(result?.hidden || []).includes(prevRow.id)) await extended.removeSecretForRow(prevRow);
+            }
             const registryChanged = registryActions.has(type);
             const ackSequence = registryChanged ? ++sequence : undefined;
             const response = respond({ status: 'ok', result, sequence: ackSequence });
@@ -561,69 +544,50 @@ export function activate(context, {
                   (type === 'deletePool' && payload.id === 'deepseek-official')) invalidateBalance();
               setSnapshot(result);
             }
+            if (['readRule', 'saveRule', 'setRuleEnabled'].includes(type)) {
+              extended.setRuleState(result);
+              refreshStatusBar();
+            }
+            if (type === 'setRuleEnabled') void extended.recordManualRuleToggle(payload.enabled);
             await response;
             if (registryChanged) {
               await refresh;
               await update();
+              void extended.reconcileOrch(panel);
             }
             return;
           }
           if (message?.type === 'ready') {
             if (activeView !== view) return;
             webview = panel;
+            syncPolling();
+            void extended.pushReadyMeta(panel);
             if (view.visible) void update().then(updateBalance);
             publish();
             publishLoginUrl();
           }
           if (message?.type === 'addAccount') {
-            if (isWindows) {
-              void panel.postMessage({ type: 'addResult', message: await addAccount() });
-              return;
-            }
-            let result;
-            try {
-              const current = snapshot;
-              const hiddenCodex = current?.hidden?.filter(id => /^codex(?:-acc)?[0-9]+$/.test(id)) ?? [];
-              const choice = hiddenCodex.length && current.canWrite
-                ? await vscode.window.showQuickPick([
-                  { label: 'Đăng nhập tài khoản mới' },
-                  ...hiddenCodex.map(id => ({ label: `Hiện lại ${id}`, id })),
-                ], { title: 'Thêm tài khoản Codex' })
-                : {};
-              if (choice?.id) {
-                const registry = await restoreCard(current.revision, choice.id);
-                registryMutationSequence = ++sequence;
-                setSnapshot(registry);
-                await refresh;
-                await update();
-                result = 'Đã hiện lại tài khoản.';
-              } else {
-                result = choice ? await addAccount() : '';
-              }
-            } catch {
-              result = 'Không hiện lại được tài khoản. Hãy tải lại dữ liệu và thử lại.';
-            }
+            const result = isWindows
+              ? await addAccount()
+              : await runPosixAddCodex({
+                vscode,
+                snapshot,
+                restoreCard,
+                addAccount,
+                onRestored: async registry => {
+                  registryMutationSequence = ++sequence;
+                  setSnapshot(registry);
+                  await refresh;
+                  await update();
+                  void extended.reconcileOrch(panel);
+                },
+              });
             void panel.postMessage({ type: 'addResult', message: result });
-          }
-          if (isWindows && ['openLoginUrl', 'copyLoginUrl'].includes(message?.type)) {
-            void panel.postMessage({ type: 'loginActionResult', message: readOnlyMessage });
             return;
           }
-          if (message?.type === 'openLoginUrl' && loginUrl && browserLogin) {
-            try {
-              await browserLogin.open(loginUrl);
-            } catch {
-              void panel.postMessage({ type: 'loginActionResult', message: 'Không mở được trình duyệt đã chọn.' });
-            }
-          }
-          if (message?.type === 'copyLoginUrl' && loginUrl) {
-            try {
-              await vscode.env.clipboard.writeText(loginUrl);
-              void panel.postMessage({ type: 'loginActionResult', message: 'Đã sao chép liên kết đăng nhập.' });
-            } catch {
-              void panel.postMessage({ type: 'loginActionResult', message: 'Không sao chép được liên kết.' });
-            }
-          }
+          await handleLoginLinkAction({
+            message, isWindows, readOnlyMessage, loginUrl, browserLogin, vscode, panel,
+          });
         });
         view.onDidDispose(() => {
           listener.dispose();
@@ -631,6 +595,7 @@ export function activate(context, {
           if (activeView === view) {
             activeView = undefined;
             webview = undefined;
+            syncPolling();
             updateBalance();
           }
         });
@@ -644,17 +609,16 @@ export function activate(context, {
     }),
   );
 
-  if (!isWindows) watchFile(credentialPath, { bigint: true, persistent: false, interval: 1_000 }, credentialChanged);
+  void extended.runAutoInstall();
   update();
-  const timer = setInterval(update, 60_000);
   context.subscriptions.push({ dispose() {
     stopped = true;
     loginChoice?.cancel();
     invalidateBalance();
     terminal?.dispose();
     void browserLogin?.dispose();
-    clearInterval(timer);
+    if (timer) clearInterval(timer);
     if (isWindows) windowsReads.abort();
-    else unwatchFile(credentialPath, credentialChanged);
+    else credWatcher?.dispose();
   } });
 }
