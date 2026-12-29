@@ -1,15 +1,25 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-function listTestFiles(rootDir) {
+function collectTestFiles(rootDir, dir, out) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === '.git') continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) collectTestFiles(rootDir, full, out);
+    else if (entry.isFile() && entry.name.endsWith('.test.mjs')) {
+      out.push(relative(rootDir, full).replace(/\\/g, '/'));
+    }
+  }
+}
+
+export function listTestFiles(rootDir) {
   const srcDir = resolve(rootDir, 'src');
   if (!existsSync(srcDir)) return [];
-  return readdirSync(srcDir)
-    .filter(name => name.endsWith('.test.mjs'))
-    .sort()
-    .map(name => join('src', name));
+  const files = [];
+  collectTestFiles(rootDir, srcDir, files);
+  return files.sort();
 }
 
 function resolveBuildCommand(rootDir) {

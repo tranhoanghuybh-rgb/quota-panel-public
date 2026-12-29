@@ -362,11 +362,14 @@ async function stageV110Payload(dstDir, { version = '1.1.0', arch = 'x64', overr
 // 1. Allowlist & Manifest strictness + windows-installer.mjs status/install
 // ---------------------------------------------------------------------------
 
-test('Allowlist counts, buildWindowsManifest, verifyWindowsManifest, and windows-installer status/install strictness for 23-file v1.0.3 vs 29-file v1.1.0', async t => {
+test('Allowlist counts, buildWindowsManifest, verifyWindowsManifest, and windows-installer status/install strictness for 23-file v1.0.3 vs 31-file v1.1.0', async t => {
   assert.equal(LEGACY_WINDOWS_ALLOWLIST_V103.length, 23);
-  assert.equal(WINDOWS_ALLOWLIST.length, 29);
+  assert.equal(WINDOWS_ALLOWLIST.length, 31);
 
-  const v110Only = ['SKILL.md', 'bridge_budget.py', 'bridge_events.py', 'orch.py', 'repo_map.py', 'skill_deploy.py'];
+  const v110Only = [
+    'SKILL.md', 'anthropic_adapter.py', 'bridge_budget.py', 'bridge_events.py',
+    'cline_profiles.py', 'orch.py', 'repo_map.py', 'skill_deploy.py',
+  ];
   for (const name of v110Only) {
     assert.ok(WINDOWS_ALLOWLIST.includes(name), `WINDOWS_ALLOWLIST must include ${name}`);
     assert.ok(!LEGACY_WINDOWS_ALLOWLIST_V103.includes(name), `LEGACY_WINDOWS_ALLOWLIST_V103 must exclude ${name}`);
@@ -383,12 +386,12 @@ test('Allowlist counts, buildWindowsManifest, verifyWindowsManifest, and windows
     /ENOENT|no such file/i,
   );
 
-  // verifyWindowsManifest default (allowLegacy: false) rejects 23-file v1.0.3, accepts 29-file v1.1.0
+  // verifyWindowsManifest default (allowLegacy: false) rejects 23-file v1.0.3, accepts 31-file v1.1.0
   assert.equal(verifyWindowsManifest(v103Flat.dir, v103Flat.manifest).ok, false);
   assert.equal(verifyWindowsManifest(v103Flat.dir, v103Flat.manifest, { allowLegacy: false }).ok, false);
   assert.equal(verifyWindowsManifest(v110.dir, v110.manifest).ok, true);
 
-  // verifyWindowsManifest({ allowLegacy: true }) accepts exact 23-file v1.0.3 and exact 29-file v1.1.0
+  // verifyWindowsManifest({ allowLegacy: true }) accepts exact 23-file v1.0.3 and exact 31-file v1.1.0
   assert.equal(
     verifyWindowsManifest(v103Flat.dir, v103Flat.manifest, {
       expectedDigest: v103Flat.digest,
@@ -517,11 +520,11 @@ test('Tampered 23-file v1.0.3 and arbitrary subsets/mixes fail windows-installer
 });
 
 // ---------------------------------------------------------------------------
-// 2. Real 23-file v1.0.3 -> 29-file v1.1.0 upgrade via setup.py install
+// 2. Real 23-file v1.0.3 -> 31-file v1.1.0 upgrade via setup.py install
 // ---------------------------------------------------------------------------
 
-test('Real 23-file v1.0.3 -> 29-file v1.1.0 upgrade via setup.py install preserves custom rule, retires legacy skill, and propagates backedUp', { skip: IS_WINDOWS }, async t => {
-  const box = await makeSandbox(t, 'quota-win-upgrade-23to29-');
+test('Real 23-file v1.0.3 -> 31-file v1.1.0 upgrade via setup.py install preserves custom rule, retires legacy skill, and propagates backedUp', { skip: IS_WINDOWS }, async t => {
+  const box = await makeSandbox(t, 'quota-win-upgrade-23to31-');
   const v103Staged = await stageV103Payload(join(box.root, 'payload-v103'));
   const v103Inst = await installFromStaged(box, v103Staged);
   const v110 = await stageV110Payload(join(box.root, 'payload-v110'), { version: '1.1.0' });
@@ -787,7 +790,7 @@ test('receipt.rollback restores active shim on current.json write failure and cl
 });
 
 // ---------------------------------------------------------------------------
-// 4. Clean setup.py uninstall of 23-file v1.0.3, 29-file v1.1.0, and 23->29
+// 4. Clean setup.py uninstall of 23-file v1.0.3, 31-file v1.1.0, and 23->31
 // ---------------------------------------------------------------------------
 
 test('setup.py uninstall cleanly removes standalone 23-file v1.0.3 including unmodified rule', { skip: IS_WINDOWS }, async t => {
@@ -818,7 +821,7 @@ test('setup.py uninstall cleanly removes standalone 23-file v1.0.3 including unm
   assert.equal(afterStatus.installed, false);
 });
 
-test('setup.py uninstall cleanly removes fresh 29-file v1.1.0 including SKILL.md and skill-receipt.json', { skip: IS_WINDOWS }, async t => {
+test('setup.py uninstall cleanly removes fresh 31-file v1.1.0 including SKILL.md and skill-receipt.json', { skip: IS_WINDOWS }, async t => {
   const box = await makeSandbox(t, 'quota-win-uninstall-v110-');
   const v110 = await stageV110Payload(join(box.root, 'payload-v110'), { version: '1.1.0' });
 
@@ -846,8 +849,8 @@ test('setup.py uninstall cleanly removes fresh 29-file v1.1.0 including SKILL.md
   assert.equal((await installer.status()).state, 'absent');
 });
 
-test('setup.py uninstall cleanly removes upgraded 23-file v1.0.3 -> 29-file v1.1.0 while preserving custom rule', { skip: IS_WINDOWS }, async t => {
-  const box = await makeSandbox(t, 'quota-win-uninstall-23to29-');
+test('setup.py uninstall cleanly removes upgraded 23-file v1.0.3 -> 31-file v1.1.0 while preserving custom rule', { skip: IS_WINDOWS }, async t => {
+  const box = await makeSandbox(t, 'quota-win-uninstall-23to31-');
   const v103Staged = await stageV103Payload(join(box.root, 'payload-v103'));
   const v103RuleBytes = await readFile(join(v103Staged.dir, 'worker-orchestrator.md'));
   const v103Inst = await installFromStaged(box, v103Staged, { ruleHash: sha256(v103RuleBytes) });
@@ -1324,17 +1327,17 @@ test('setup.py install directly rejects 23-file v1.0.3 incoming payload when all
   await assertDirectInstallRejected(box, v103Payload.dir);
 });
 
-test('setup.py install directly rejects 28-file incomplete incoming payloads', { skip: IS_WINDOWS }, async t => {
-  for (const omitted of ['SKILL.md', 'skill_deploy.py']) {
-    const box = await makeSandbox(t, `quota-win-py-reject-28-${omitted}-`);
+test('setup.py install directly rejects 30-file incomplete incoming payloads', { skip: IS_WINDOWS }, async t => {
+  for (const omitted of ['SKILL.md', 'skill_deploy.py', 'anthropic_adapter.py', 'cline_profiles.py']) {
+    const box = await makeSandbox(t, `quota-win-py-reject-30-${omitted}-`);
     const fileNames = WINDOWS_ALLOWLIST.filter(name => name !== omitted);
-    assert.equal(fileNames.length, 28);
+    assert.equal(fileNames.length, 30);
     const incomplete = await stageCustomPayload(join(box.root, `payload-no-${omitted}`), fileNames);
     await assertDirectInstallRejected(box, incomplete.dir);
   }
 });
 
-test('setup.py install directly rejects tampered 29-file v1.1.0 payload', { skip: IS_WINDOWS }, async t => {
+test('setup.py install directly rejects tampered 31-file v1.1.0 payload', { skip: IS_WINDOWS }, async t => {
   for (const target of ['orch.py', 'SKILL.md']) {
     const box = await makeSandbox(t, `quota-win-py-reject-tamper-${target}-`);
     const tampered = await stageV110Payload(join(box.root, 'payload-v110'), { version: '1.1.0' });
@@ -1343,4 +1346,48 @@ test('setup.py install directly rejects tampered 29-file v1.1.0 payload', { skip
     await writeFile(join(tampered.dir, target), mutated);
     await assertDirectInstallRejected(box, tampered.dir);
   }
+});
+
+test('verifyWindowsManifest preserves exact errors and return shape across decomposed validation stages', async t => {
+  const box = await makeSandbox(t, 'quota-win-verify-helpers-');
+  const v110 = await stageV110Payload(join(box.root, 'payload-v110'), { version: '1.1.0' });
+
+  const invalidObj = verifyWindowsManifest(v110.dir, null);
+  assert.deepEqual(invalidObj, { ok: false, errors: ['Invalid manifest'], digest: null, files: [] });
+
+  const badMeta = verifyWindowsManifest(v110.dir, { ...v110.manifest, extraField: true });
+  assert.deepEqual(badMeta, { ok: false, errors: ['Invalid manifest metadata'], digest: null, files: [] });
+
+  const badArch = verifyWindowsManifest(v110.dir, v110.manifest, { expectedArch: 'arm64' });
+  assert.equal(badArch.ok, false);
+  assert.ok(badArch.errors.includes('Unexpected manifest architecture'));
+  assert.equal(badArch.digest, v110.manifest.digest);
+  assert.equal(badArch.files.length, WINDOWS_ALLOWLIST.length);
+
+  const badDigest = verifyWindowsManifest(v110.dir, { ...v110.manifest, digest: '0'.repeat(64) });
+  assert.equal(badDigest.ok, false);
+  assert.ok(badDigest.errors.includes('Manifest digest mismatch'));
+  assert.ok(badDigest.errors.includes('On-disk manifest content mismatch'));
+
+  const unsortedEntries = [...v110.manifest.files];
+  [unsortedEntries[0], unsortedEntries[1]] = [unsortedEntries[1], unsortedEntries[0]];
+  const unsorted = verifyWindowsManifest(v110.dir, { ...v110.manifest, files: unsortedEntries });
+  assert.equal(unsorted.ok, false);
+  assert.ok(unsorted.errors.some(e => e.startsWith('Unexpected, duplicate or unsorted manifest path:')));
+
+  const badEntryMeta = v110.manifest.files.map((f, i) => (i === 0 ? { ...f, sha256: 'not-a-hash' } : f));
+  const invalidEntry = verifyWindowsManifest(v110.dir, { ...v110.manifest, files: badEntryMeta });
+  assert.equal(invalidEntry.ok, false);
+  assert.ok(invalidEntry.errors.some(e => e.startsWith('Invalid manifest file metadata:')));
+
+  const missingDir = verifyWindowsManifest(join(box.root, 'no-such-dir'), v110.manifest);
+  assert.equal(missingDir.ok, false);
+  assert.ok(missingDir.errors.includes('Cannot read payload directory or manifest.json'));
+
+  const noManifestDir = join(box.root, 'payload-no-manifest');
+  await cp(v110.dir, noManifestDir, { recursive: true });
+  await rm(join(noManifestDir, 'manifest.json'));
+  const missingManifest = verifyWindowsManifest(noManifestDir, v110.manifest, { expectedDigest: v110.digest });
+  assert.equal(missingManifest.ok, false);
+  assert.ok(missingManifest.errors.includes('Missing manifest.json'));
 });

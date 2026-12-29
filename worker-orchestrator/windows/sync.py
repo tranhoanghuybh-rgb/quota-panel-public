@@ -22,7 +22,8 @@ _LEGACY_MODULES_V103 = frozenset(name + ".py" for name in (
     "winfs worker_bridge"
 ).split()) | {"worker-orchestrator.md"}
 _MODULES = _LEGACY_MODULES_V103 | {
-    "SKILL.md", "bridge_budget.py", "bridge_events.py", "orch.py", "repo_map.py", "skill_deploy.py",
+    "SKILL.md", "anthropic_adapter.py", "bridge_budget.py", "bridge_events.py",
+    "cline_profiles.py", "orch.py", "repo_map.py", "skill_deploy.py",
 }
 
 

@@ -14,21 +14,14 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 
 if __package__:
-    from . import (
-        bridge_budget,
-        bridge_events,
-        bridge_slots,
-        bridge_state,
-        discovery,
-        paths,
-        process,
-        winfs,
-    )
+    from . import (bridge_budget, bridge_events, bridge_slots, bridge_state,
+                   cline_profiles, discovery, paths, process, winfs)
 else:
     import bridge_budget
     import bridge_events
     import bridge_slots
     import bridge_state
+    import cline_profiles
     import discovery
     import paths
     import process
@@ -39,7 +32,6 @@ _THINKING = ("none", "low", "medium", "high")
 _ACCOUNT = re.compile(r"cline([2-9]|[1-9][0-9]+)")
 _PROFILE = re.compile(r"cline-profile-([a-z0-9-]{1,34})")
 _BACKUP = re.compile(r"(?:^|-)(?:bak|backup|old|copy|archive)[0-9]*(?:-|$)")
-_SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 # Cline reports conversation IDs independently of its persisted session IDs.
 # Record the CLI PID within the same managed job for builds without a sessionId event.
@@ -54,8 +46,8 @@ _PID_LAUNCHER = (
 _SECRET = re.compile(
     r"""(?ix)-----BEGIN\ [^-\r\n]*PRIVATE\ KEY-----[\s\S]*?(?:-----END\ [^-\r\n]*PRIVATE\ KEY-----|\Z)
     | \b(?:bearer|basic)[ \t]+[\w.+/~=-]+ | \b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza)[\w-]{8,}
-    | (?<=://)[^\s/@]+@ | ["']?\b(?:[\w.-]*[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|
-      client[_-]?secret|authorization|set-cookie|cookie|token|password|secret)\b
+    | (?<=://)[^\s/@]+@ | ["']?\b(?:[\w.-]*(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret)
+      |(?:[\w.-]*[_-])?(?:authorization|set-cookie|cookie|token|password|secret))\b
       ["']?[ \t]*[:=][ \t]*(?:"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|[^\r\n]*)"""
 )
 
@@ -77,40 +69,27 @@ def _checked_dir(path):
     return path.resolve(strict=True)
 
 
-def _profile_dir(profile, home, override):
-    if profile == "cline":
-        expected = home / ".cline"
-    elif match := _ACCOUNT.fullmatch(profile):
-        expected = home / (".cline-acc" + match[1])
-    elif (match := _PROFILE.fullmatch(profile)) and not (_BACKUP.search(match[1]) or re.fullmatch(r"acc(?:[1-9][0-9]*)", match[1])):
-        expected = home / (".cline-" + match[1])
-    else:
-        raise ValueError("ID profile Cline không hợp lệ.")
-    selected = _checked_dir(override if override is not None else expected)
-    if profile != "cline" and selected != _checked_dir(expected):
-        raise ValueError("CLINE_DIR không khớp profile đã chọn.")
-    if profile == "cline" and selected != expected and selected.name.casefold().startswith(".cline-"):
-        raise ValueError("Hãy chọn ID riêng cho profile Cline này.")
-    _checked_dir(selected / "data")
-    return selected
+def _profile_dir(profile, home, override, roots=None, deadline=None, write=True):
+    return cline_profiles.resolve_native_or_cloud(profile, home, override, _checked_dir, _ACCOUNT, _PROFILE, _BACKUP,
+                                                  roots=roots, deadline=deadline, write=write)
 
 
-def _resolve_profile(profile, home, env, cline_dir):
+def _resolve_profile(profile, home, env, cline_dir, roots=None, deadline=None, write=True):
     extra = {"CLINE_DIR": os.fspath(cline_dir)} if cline_dir is not None else None
     child_env = process.safe_env(base=env, extra=extra)
     if extra is not None and child_env.get("CLINE_DIR") != extra["CLINE_DIR"]:
         raise ValueError("CLINE_DIR không hợp lệ.")
     override = child_env.get("CLINE_DIR") if extra is not None or profile == "cline" else None
-    selected = _profile_dir(profile, _checked_dir(home), override)
+    selected = _profile_dir(profile, _checked_dir(home), override, roots=roots, deadline=deadline, write=write)
     child_env.pop("CODEX_HOME", None)
     return selected, process.safe_env(base=child_env, extra={"CLINE_DIR": str(selected)})
 
 
-def check_cline_status(profile="cline", *, home=None, cline_dir=None, env=None):
+def check_cline_status(profile="cline", *, home=None, cline_dir=None, env=None, roots=None):
     """Report whether CLI discovery and profile directory checks pass."""
     try:
         home = Path.home() if home is None else Path(home)
-        _resolve_profile(profile, home, env, cline_dir)
+        _resolve_profile(profile, home, env, cline_dir, roots=roots, write=False)
         if discovery.find_cline_cli(home=home):
             return {"status": "ready", "engine": "cline", "account": profile}
     except (OSError, RuntimeError, TypeError, ValueError):
@@ -159,10 +138,13 @@ def _read_session(profile_dir, scratch, deadline, *, session=None, pid=None, sta
     return session, _checked_dir(cwd)
 
 
-def _redact(text, prompt):
-    for original in {prompt, prompt.replace("\r\n", "\n")}:
-        if original:
-            text = text.replace(original, "[REDACTED]")
+def _redact(text, prompt, secrets=()):
+    tokens = {v for s in secrets if isinstance(s, str) and s
+              for e in (s, json.dumps(s)[1:-1]) for v in (e, e.replace("/", r"\/"))}
+    if isinstance(prompt, str) and prompt:
+        tokens.update((prompt, prompt.replace("\r\n", "\n")))
+    for token in sorted(tokens, key=len, reverse=True):
+        text = text.replace(token, "[REDACTED]")
     return _SECRET.sub("[REDACTED]", _CONTROL.sub("", text))
 
 
@@ -174,7 +156,8 @@ def _result(profile, cwd, attempt):
 
 def run_cline(prompt, *, cwd=None, profile="cline", home=None, cline_dir=None, env=None,
               timeout_s=600.0, deadline=None, thinking="low", plan=False, worktree=False,
-              raw=False, resume=None, attempt=None, sandbox=None, max_tool_tokens=None):
+              raw=False, resume=None, attempt=None, sandbox=None, max_tool_tokens=None,
+              roots=None):
     """Run Cline and return a bridge result with sanitized final_text on success."""
     cwd = Path.cwd() if cwd is None else Path(cwd).absolute()
     home = Path.home() if home is None else Path(home)
@@ -205,10 +188,14 @@ def run_cline(prompt, *, cwd=None, profile="cline", home=None, cline_dir=None, e
         if not cwd.is_dir():
             raise ValueError("CWD không hợp lệ.")
         result["run_cwd"] = str(cwd)
-        profile_dir, child_env = _resolve_profile(profile, home, env, cline_dir)
+        profile_dir, child_env = _resolve_profile(profile, home, env, cline_dir, roots=roots, deadline=deadline)
         command = discovery.find_cline_cli(home=home)
         if command is None:
             result.update(exit_code=75, reason="UNAVAILABLE", safe_retry=True)
+            return result
+        is_cloud = cline_profiles.is_cloud_profile(profile)
+        secrets = tuple(cline_profiles.profile_secrets(profile_dir)) if is_cloud else ()
+        if is_cloud and not secrets:
             return result
 
         with TemporaryDirectory(prefix="cline-", dir=attempt) as directory:
@@ -232,11 +219,9 @@ def run_cline(prompt, *, cwd=None, profile="cline", home=None, cline_dir=None, e
             pid_file = scratch / "cli.pid"
             managed = [sys.executable, "-I", "-B", "-c", _PID_LAUNCHER, str(pid_file), str(tool_limit), *argv]
             started = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-            child = process.run_managed(
-                managed, cwd=cwd, env=child_env,
-                stdin_bytes=bridge_events.wrap_prompt(prompt, raw=raw),
-                timeout_s=_remaining(deadline),
-            )
+            child = process.run_managed(managed, cwd=cwd, env=child_env,
+                                        stdin_bytes=bridge_events.wrap_prompt(prompt, raw=raw),
+                                        timeout_s=_remaining(deadline))
             result["cli_rc"] = child.returncode
             if child.timed_out or child.returncode == 124:
                 raise TimeoutError
@@ -246,13 +231,19 @@ def run_cline(prompt, *, cwd=None, profile="cline", home=None, cline_dir=None, e
             parsed_session, final, err, has_iteration, usage = bridge_events.parse_cline_events(child.stdout)
             result["usage"] = {**usage, "thinking": thinking}
             if child.returncode != 0 or child.truncated_stdout or err:
+                if (child.returncode not in cline_profiles.NON_QUOTA_RCS
+                        and not child.truncated_stdout and not child.truncated_stderr):
+                    is_quota, safe = cline_profiles.classify_cline_quota(
+                        child.stdout, child.stderr, out_tok=usage["out_tok"], has_iteration=has_iteration)
+                    if is_quota:
+                        result.update(exit_code=75, reason="QUOTA",
+                                      effects="none" if safe else "unknown", safe_retry=safe)
                 return result
             if parsed_session:
                 session, run_cwd = _read_session(profile_dir, scratch, deadline, session=parsed_session)
             elif has_iteration:
                 pid = int(winfs.read_bytes_safe(pid_file, max_bytes=32))
-                session, run_cwd = _read_session(profile_dir, scratch, deadline,
-                                                 session=resume, pid=pid, started=started)
+                session, run_cwd = _read_session(profile_dir, scratch, deadline, session=resume, pid=pid, started=started)
             else:
                 return result
             if resume is not None and resume != session:
@@ -261,14 +252,15 @@ def run_cline(prompt, *, cwd=None, profile="cline", home=None, cline_dir=None, e
                 return result
             if worktree and not run_cwd.is_relative_to(worktrees):
                 return result
-            answer = _redact(final, prompt_text) if final is not None else None
+            answer = _redact(final, prompt_text, secrets) if final is not None else None
             _remaining(deadline)
-            result.update(exit_code=0, reason=None, session=session, run_cwd=str(run_cwd),
-                          final_text=answer)
+            result.update(exit_code=0, reason=None, session=session, run_cwd=str(run_cwd), final_text=answer)
     except KeyboardInterrupt:
         result.update(exit_code=130, reason="CANCELLED")
     except TimeoutError:
         result.update(exit_code=124, reason="TIMEOUT")
+    except cline_profiles.ProfileUnavailableError:
+        result.update(exit_code=75, reason="UNAVAILABLE", safe_retry=True)
     except (OSError, RuntimeError, OverflowError, TypeError, ValueError, sqlite3.Error):
         if isinstance(deadline, (int, float)) and monotonic() >= deadline:
             result.update(exit_code=124, reason="TIMEOUT")
@@ -298,14 +290,16 @@ def execute(ctx):
                 return result
         # Reserve part of the shared deadline for binding and publishing the attempt.
         remaining = _remaining(ctx.deadline)
-        result = run_cline(ctx.prompt, cwd=cwd, profile=account, home=ctx.roots.home,
+        result = run_cline(ctx.prompt, cwd=cwd, profile=account, home=ctx.roots.home, roots=ctx.roots,
                            deadline=ctx.deadline - min(0.25, remaining / 10), timeout_s=options.get("timeout", remaining),
                            thinking=options.get("thinking", "low"), resume=resume, sandbox=options.get("sandbox"),
                            raw=options.get("raw", False), worktree=options.get("worktree", False), attempt=ctx.attempt,
                            max_tool_tokens=options.get("max_tool_tokens"))
+        if result["reason"] == "QUOTA" and ctx.lease is not None:
+            bridge_slots.cooldown(ctx.roots, ctx.lease.pool, 1800, ctx.deadline)
         if result["exit_code"] == 0:
-            run = ctx.attempt.parent.parent
-            bridge_state.bind_session(run, result["session"], account, ctx.deadline)
+            if not cline_profiles.is_cloud_profile(account):
+                bridge_state.bind_session(ctx.attempt.parent.parent, result["session"], account, ctx.deadline)
             if result["final_text"] is not None:
                 answer = ctx.attempt / "answer.json"
                 payload = json.dumps({"final_text": result["final_text"]}).encode("ascii")
@@ -358,16 +352,14 @@ def main(argv):
                 return 1
             if args.timeout <= 0 or not math.isfinite(args.timeout):
                 return 1
-            bound = bridge_state.check_resume(
-                roots, args.cwd, "cline", args.resume, monotonic() + args.timeout
-            )
+            bound = bridge_state.check_resume(roots, args.cwd, "cline", args.resume, monotonic() + args.timeout)
             if bound != args.profile:
                 print("[cline-bridge] SESSION_ACCOUNT_MISMATCH", file=sys.stderr)
                 return 1
             if code := _check_budget(roots.state, args.cwd, args.resume):
                 print("[cline-bridge] BUDGET_EXCEEDED", file=sys.stderr)
                 return code
-        status = check_cline_status(args.profile, home=roots.home)
+        status = check_cline_status(args.profile, home=roots.home, roots=roots)
         if args.status:
             print(json.dumps(status))
         if status["status"] != "ready":

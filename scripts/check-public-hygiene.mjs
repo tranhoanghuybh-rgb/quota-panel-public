@@ -102,22 +102,26 @@ function collectStagedEntries(rootDir) {
   return { files, distErrors };
 }
 
+function splitNullPaths(buf) {
+  return buf.toString('utf8').split('\0').filter(Boolean).map(toPosix);
+}
+
 function collectTrackedEntries(rootDir) {
   let paths;
-  let fromGit = false;
+  const distErrors = [];
   try {
-    paths = runGit(rootDir, ['ls-files', '-z']).toString('utf8').split('\0').filter(Boolean).map(toPosix);
-    fromGit = true;
+    for (const rel of splitNullPaths(runGit(rootDir, ['ls-files', '-z']))) {
+      if (rel === 'dist' || rel.startsWith('dist/')) {
+        distErrors.push(`Tracked file under dist/ is forbidden: ${rel}`);
+      }
+    }
+    paths = [...new Set(splitNullPaths(runGit(rootDir, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'])))];
   } catch {
     paths = walkFiles(rootDir);
   }
   const files = [];
-  const distErrors = [];
   for (const rel of paths) {
-    if (rel === 'dist' || rel.startsWith('dist/')) {
-      if (fromGit) distErrors.push(`Tracked file under dist/ is forbidden: ${rel}`);
-      continue;
-    }
+    if (rel === 'dist' || rel.startsWith('dist/')) continue;
     const full = resolve(rootDir, rel);
     if (!existsSync(full) || !statSync(full).isFile()) continue;
     const buf = readFileSync(full);

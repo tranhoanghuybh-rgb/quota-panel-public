@@ -1,4 +1,5 @@
 """HTTPS-only transport for API balance and stateless chat."""
+from __future__ import annotations
 
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -21,7 +22,7 @@ else:
 _MAX_CHAT_BODY = 2 * 1024 * 1024
 _MAX_BALANCE_BODY = 32 * 1024
 _DEEPSEEK_ORIGIN = "https://api.deepseek.com"
-_BEARER = re.compile(r"[A-Za-z0-9._~+/-]+={0,2}")
+_BEARER = re.compile(r"[\x21-\x7e]{1,4096}")
 _BALANCE_AMOUNT = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
 _COOLDOWN_S = 1800
 _CHAT_OPTIONS = {"engine", "account", "role", "cwd", "timeout", "chat", "requires", "raw", "json"}
@@ -35,7 +36,7 @@ def _bearer(api_key):
     return api_key
 
 
-def _https_request(origin, method, path, key, timeout, limit, body=None):
+def _https_request(origin, method, path, key, timeout, limit, body=None, headers=None):
     """Return a single bounded response and never follow redirects."""
     if type(timeout) not in (float, int) or not isfinite(timeout) or timeout <= 0:
         raise TimeoutError
@@ -50,16 +51,15 @@ def _https_request(origin, method, path, key, timeout, limit, body=None):
             connection.set_debuglevel(0)
             try:
                 connection.connect()
-                sock = connection.sock
-                sockets.append(sock)
+                sockets.append(connection.sock)
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     raise TimeoutError
-                sock.settimeout(remaining)
-                headers = {"Authorization": "Bearer " + key}
-                if body is not None:
-                    headers["Content-Type"] = "application/json"
-                connection.request(method, path, body=body, headers=headers)
+                connection.sock.settimeout(remaining)
+                req_headers = dict(headers) if headers is not None else {"Authorization": "Bearer " + key}
+                if headers is None and body is not None:
+                    req_headers["Content-Type"] = "application/json"
+                connection.request(method, path, body=body, headers=req_headers)
                 with connection.getresponse() as response:
                     status = response.status
                     retry_after = response.getheader("Retry-After") if status == 429 else None
@@ -100,10 +100,8 @@ def _decode(payload, limit):
         if len(obj) != len(pairs):
             raise ValueError("Duplicate API response field.")
         return obj
-
     def reject_constant(_value):
         raise ValueError("Invalid API response constant.")
-
     return json.loads(payload, object_pairs_hook=unique_object, parse_constant=reject_constant)
 
 
@@ -134,9 +132,7 @@ def check_balance(endpoint, api_key, timeout_s=15.0):
     except (CredentialError, ValueError):
         return _balance_result("invalid")
     try:
-        status, retry_after, payload = _https_request(
-            origin, "GET", "/user/balance", key, timeout_s, _MAX_BALANCE_BODY,
-        )
+        status, retry_after, payload = _https_request(origin, "GET", "/user/balance", key, timeout_s, _MAX_BALANCE_BODY)
     except (OSError, OverflowError):
         return _balance_result("offline")
     if status == 429:
@@ -168,10 +164,13 @@ def check_balance(endpoint, api_key, timeout_s=15.0):
                 isAvailable=available, balances=balances)
 
 
-def run_chat(endpoint, api_key, model, prompt, timeout_s=120.0):
+def run_chat(endpoint, api_key, model, prompt, timeout_s=120.0, provider=None):
     """Send a single user message and return (exit_code, reason, answer)."""
     if not isinstance(model, str) or not model.strip() or not isinstance(prompt, str):
         return 1, "ERROR", None
+    adapter = _sibling("anthropic_adapter")
+    if adapter.is_anthropic_pool(endpoint, provider):
+        return adapter.run_anthropic_chat(endpoint, api_key, model, prompt, timeout_s, _https_request, _MAX_CHAT_BODY)
     try:
         origin, path = parse_https_endpoint(endpoint)
         key = _bearer(api_key)
@@ -223,7 +222,7 @@ def execute(ctx):
         prompt = ctx.prompt.decode("utf-8")
         with open_secret(ctx.roots, pool["id"], origin, ctx.deadline) as secret:
             rc, reason, answer = run_chat(pool["base_url"], secret, pool["model"], prompt,
-                                          ctx.deadline - monotonic())
+                                          ctx.deadline - monotonic(), provider=pool.get("provider"))
     except CredentialError as exc:
         rc, reason, answer = (124, "TIMEOUT", None) if exc.code == "TIMEOUT" else (75, "UNAVAILABLE", None)
     except UnicodeError:

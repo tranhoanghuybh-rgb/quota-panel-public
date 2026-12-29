@@ -85,6 +85,7 @@ for receipt in "$receipt_root"/.local/bin/* \
   relative=${receipt#"$receipt_root/"}
   case $relative in
     .local/bin/worker-bridge|.local/bin/codex-bridge|.local/bin/cline-bridge|.local/bin/api-bridge|\
+    .local/bin/anthropic_adapter.py|.local/bin/cline_profiles.py|\
     .local/bin/repo-map|.local/bin/repo_map.mjs|.local/bin/orch|\
     .local/bin/bridge_budget.py|.local/bin/bridge_platform.py|.local/bin/bridge_*.py|\
     .gemini/config/rules/worker-orchestrator.md|\

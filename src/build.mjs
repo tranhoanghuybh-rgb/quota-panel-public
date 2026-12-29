@@ -56,10 +56,10 @@ async function buildOrchestrator() {
   const target = new URL('../resources/worker-orchestrator/', import.meta.url);
   await Promise.all(['bin/', 'rule/', 'skill/worker-orchestrator-playbook/'].map(dir => mkdir(new URL(dir, target), { recursive: true })));
   const files = [
-    'bin/api-bridge', 'bin/bridge_budget.py', 'bin/bridge_platform.py', 'bin/bridge_pools.py',
-    'bin/bridge_slots.py', 'bin/bridge_state.py', 'bin/cline-bridge', 'bin/codex-bridge',
-    'bin/orch', 'bin/repo-map', 'bin/repo_map.mjs', 'bin/worker-bridge',
-    'rule/worker-orchestrator.md', 'skill/worker-orchestrator-playbook/SKILL.md',
+    'bin/anthropic_adapter.py', 'bin/api-bridge', 'bin/bridge_budget.py', 'bin/bridge_platform.py',
+    'bin/bridge_pools.py', 'bin/bridge_slots.py', 'bin/bridge_state.py', 'bin/cline-bridge',
+    'bin/cline_profiles.py', 'bin/codex-bridge', 'bin/orch', 'bin/repo-map', 'bin/repo_map.mjs',
+    'bin/worker-bridge', 'rule/worker-orchestrator.md', 'skill/worker-orchestrator-playbook/SKILL.md',
   ];
   await Promise.all(files.map(async file => {
     const destination = new URL(file, target);
@@ -78,6 +78,7 @@ async function buildOrchestrator() {
     /^sha256_file\(\) \{\n[\s\S]*?^ensure_private_dir\(\) \{\n[\s\S]*?^\}\n\n/m,
     / receipt="\$receipt_root\/\$2"/,
     /^  check_path "\$receipt"\n/m,
+    /^      if \(\( ! dry_run \)\) && declare -F write_receipt >\/dev\/null && \[\[ -f \$receipt \]\] && ! is_unmodified_managed "\$source" "\$receipt"; then write_receipt "\$source" "\$receipt"; fi\n/m,
     /^      if \(\( ! dry_run \)\) && \[\[ ! -f \$receipt \]\]; then write_receipt "\$source" "\$receipt"; fi\n/m,
     / && ! is_unmodified_managed "\$destination" "\$receipt"/,
     /^    write_receipt "\$source" "\$receipt"\n/m,

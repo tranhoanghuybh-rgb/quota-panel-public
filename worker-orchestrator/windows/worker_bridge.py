@@ -11,7 +11,7 @@ from time import monotonic, sleep
 
 if __package__:
     from . import (api_bridge, bridge_budget, bridge_events, bridge_pools, bridge_slots,
-                   bridge_state, cline_bridge, codex_bridge, paths, routing, winfs)
+                   bridge_state, cline_bridge, cline_profiles, codex_bridge, paths, routing, winfs)
 else:
     import api_bridge
     import bridge_budget
@@ -20,6 +20,7 @@ else:
     import bridge_slots
     import bridge_state
     import cline_bridge
+    import cline_profiles
     import codex_bridge
     import paths
     import routing
@@ -30,7 +31,6 @@ _ADAPTERS = {"codex": codex_bridge, "cline": cline_bridge, "openai-compatible": 
 _MAX_PROMPT = 2 * 1024 * 1024
 _RUNTIME_FIELDS = ("id", "pool", "engine", "status", "reason", "capabilities",
                    "capacity", "load", "cooldown_remaining_seconds")
-_CHAT_FLAGS = {"engine", "account", "role", "cwd", "timeout", "chat", "requires", "raw", "json"}
 _ROLES = ("arch", "code", "ui", "fast")
 
 
@@ -109,32 +109,9 @@ def _resume_targets(r, opts, d):
     return targets
 
 
-def _rank(snapshot, table, opts, resume_targets, excluded):
+def _rank(snapshot, table, opts, resume_targets, excluded, r=None):
     role = opts["role"]
-    cwd = Path(opts["cwd"])
-    in_repo = any((parent / ".git").exists() for parent in (cwd, *cwd.parents))
-    chat_only = (not in_repo and opts.keys() <= _CHAT_FLAGS and opts["account"] == "auto"
-                 and (opts.get("chat") is True or opts["engine"] != "auto"))
-    live = {row["id"]: row for row in snapshot["rows"]}
-    entries = {(entry["id"], entry["model"]): entry for entry in table["entries"]}
-    rows = []
-    for card_id, model in table["routes"][role]:
-        row = live.get(card_id)
-        entry = entries[card_id, model]
-        if row is None or opts["engine"] not in ("auto", card_id, row["pool"], row["engine"]):
-            continue
-        if opts["account"] not in ("auto", _account(row)):
-            continue
-        if row["engine"] == "codex" and opts.get("model") not in (None, model):
-            continue
-        if resume_targets is not None and resume_targets.get(row["engine"]) != _account(row):
-            continue
-        if row["engine"] == "openai-compatible" and not chat_only:
-            continue
-        caps = dict(entry["caps"])
-        if opts.get("plan") or opts.get("sandbox") == "read-only":
-            caps["file_edit"] = False
-        rows.append({**row, "model": model, "tier": entry["tier"], "caps": caps})
+    rows, chat_only = cline_profiles.prepare_worker_rows(snapshot, table, opts, resume_targets, r)
 
     required = opts["requires"]
     if opts.get("image"):
@@ -163,7 +140,7 @@ def _rank(snapshot, table, opts, resume_targets, excluded):
 def _choose(r, table, opts, targets, excluded, deadline):
     while True:
         ranked, waiting = _rank(bridge_pools.status_snapshot(r, deadline), table,
-                                opts, targets, excluded)
+                                opts, targets, excluded, r)
         if ranked or not waiting:
             return ranked
         remaining = deadline - monotonic()
@@ -179,7 +156,9 @@ def _result(opts, code, reason, *, engine=None, account=None):
 
 
 def _execute(r, opts, prompt, row, lease, run, seq, work_deadline, d):
-    engine, account = row["engine"], _account(row)
+    cloud_cline = row.get("runner") == "cline"
+    engine = "cline" if cloud_cline else row["engine"]
+    account = row["id"] if cloud_cline else _account(row)
     # The adapters bind sessions using the engine stored in the run record.
     with bridge_state._project_lock(run.parent.parent, d):
         record_path = run / "result.json"
@@ -194,6 +173,8 @@ def _execute(r, opts, prompt, row, lease, run, seq, work_deadline, d):
     if engine == "codex":
         adapter_opts["model"] = row["model"]
         adapter_opts["persist"] = True
+    elif cloud_cline:
+        adapter_opts["profile"] = row["id"]
     context = routing.Context(r, adapter_opts, prompt, row, lease, attempt, work_deadline)
     try:
         result = _ADAPTERS[engine].execute(context)

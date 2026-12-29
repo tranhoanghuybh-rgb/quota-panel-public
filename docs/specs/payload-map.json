@@ -2,6 +2,10 @@
   "version": 1,
   "pairs": [
     {
+      "source": "worker-orchestrator/bin/anthropic_adapter.py",
+      "target": "resources/worker-orchestrator/bin/anthropic_adapter.py"
+    },
+    {
       "source": "worker-orchestrator/bin/api-bridge",
       "target": "resources/worker-orchestrator/bin/api-bridge"
     },
@@ -28,6 +32,10 @@
     {
       "source": "worker-orchestrator/bin/cline-bridge",
       "target": "resources/worker-orchestrator/bin/cline-bridge"
+    },
+    {
+      "source": "worker-orchestrator/bin/cline_profiles.py",
+      "target": "resources/worker-orchestrator/bin/cline_profiles.py"
     },
     {
       "source": "worker-orchestrator/bin/codex-bridge",
@@ -62,6 +70,10 @@
       "target": "resources/worker-orchestrator/windows/SKILL.md"
     },
     {
+      "source": "worker-orchestrator/windows/anthropic_adapter.py",
+      "target": "resources/worker-orchestrator/windows/anthropic_adapter.py"
+    },
+    {
       "source": "worker-orchestrator/windows/api_bridge.py",
       "target": "resources/worker-orchestrator/windows/api_bridge.py"
     },
@@ -88,6 +100,10 @@
     {
       "source": "worker-orchestrator/windows/cline_bridge.py",
       "target": "resources/worker-orchestrator/windows/cline_bridge.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/cline_profiles.py",
+      "target": "resources/worker-orchestrator/windows/cline_profiles.py"
     },
     {
       "source": "worker-orchestrator/windows/codex_bridge.py",

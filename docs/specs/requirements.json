@@ -171,6 +171,7 @@
         "worker-orchestrator/skill/worker-orchestrator-playbook/SKILL.md",
         "worker-orchestrator/windows/SKILL.md",
         "worker-orchestrator/install.sh",
+        "worker-orchestrator/sync-from-global.sh",
         "resources/worker-orchestrator/rule/worker-orchestrator.md",
         "resources/worker-orchestrator/windows/worker-orchestrator.md",
         "resources/worker-orchestrator/skill/worker-orchestrator-playbook/SKILL.md",
@@ -381,7 +382,8 @@
         "src/quota-view.mjs",
         "quota.config.json",
         "src/deepseek.mjs",
-        "src/cline.mjs"
+        "src/cline.mjs",
+        "src/daily-cost.mjs"
       ],
       "planned_code_paths": [
         "src/panel/quota-tab.mjs",
@@ -390,7 +392,8 @@
       "test_paths": [
         "src/quota-view.test.mjs",
         "src/deepseek.test.mjs",
-        "src/cline.test.mjs"
+        "src/cline.test.mjs",
+        "src/aliases-and-cost.test.mjs"
       ],
       "planned_test_paths": [
         "src/quota-tab.test.mjs"
@@ -446,7 +449,8 @@
         "src/pools.mjs",
         "src/priority.mjs",
         "src/panel.mjs",
-        "src/extension.mjs"
+        "src/extension.mjs",
+        "src/providers/catalog.mjs"
       ],
       "planned_code_paths": [
         "src/panel/accounts-tab.mjs",
@@ -454,7 +458,8 @@
       ],
       "test_paths": [
         "src/pools.test.mjs",
-        "src/priority.test.mjs"
+        "src/priority.test.mjs",
+        "src/api-providers.test.mjs"
       ],
       "planned_test_paths": [
         "src/accounts-tab.test.mjs"
@@ -479,14 +484,18 @@
       "code_paths": [
         "src/pools.mjs",
         "src/priority.mjs",
-        "src/panel.mjs"
+        "src/panel.mjs",
+        "src/aliases.mjs",
+        "src/providers/catalog.mjs"
       ],
       "planned_code_paths": [
         "src/panel/accounts-tab.mjs"
       ],
       "test_paths": [
         "src/pools.test.mjs",
-        "src/priority.test.mjs"
+        "src/priority.test.mjs",
+        "src/aliases-and-cost.test.mjs",
+        "src/api-providers.test.mjs"
       ],
       "planned_test_paths": [
         "src/accounts-tab.test.mjs"
@@ -516,18 +525,16 @@
         "src/browser-login.mjs",
         "src/browsers.mjs",
         "src/platform.mjs",
-        "package.json"
-      ],
-      "planned_code_paths": [
+        "package.json",
         "src/duplicate-guard.mjs"
       ],
+      "planned_code_paths": [],
       "test_paths": [
         "src/platform.test.mjs",
-        "src/platform-win.test.mjs"
-      ],
-      "planned_test_paths": [
+        "src/platform-win.test.mjs",
         "src/duplicate-guard.test.mjs"
-      ]
+      ],
+      "planned_test_paths": []
     },
     {
       "id": "ACCT-04",
@@ -578,19 +585,21 @@
       "code_paths": [
         "src/pools.mjs",
         "src/deepseek.mjs",
-        "src/extension.mjs"
+        "src/extension.mjs",
+        "src/providers/catalog.mjs",
+        "src/providers/normalize.mjs",
+        "src/secret-store.mjs"
       ],
       "planned_code_paths": [
-        "src/api-providers.mjs",
         "src/panel/api-form.mjs"
       ],
       "test_paths": [
         "src/pools.test.mjs",
-        "src/deepseek.test.mjs"
+        "src/deepseek.test.mjs",
+        "src/api-providers.test.mjs",
+        "src/secret-store.test.mjs"
       ],
-      "planned_test_paths": [
-        "src/api-providers.test.mjs"
-      ]
+      "planned_test_paths": []
     },
     {
       "id": "API-02",
@@ -610,17 +619,16 @@
       ],
       "code_paths": [
         "src/deepseek.mjs",
-        "src/extension.mjs"
+        "src/extension.mjs",
+        "src/providers/models.mjs",
+        "src/providers/normalize.mjs"
       ],
-      "planned_code_paths": [
-        "src/api-discovery.mjs"
-      ],
+      "planned_code_paths": [],
       "test_paths": [
-        "src/deepseek.test.mjs"
-      ],
-      "planned_test_paths": [
+        "src/deepseek.test.mjs",
         "src/api-discovery.test.mjs"
-      ]
+      ],
+      "planned_test_paths": []
     },
     {
       "id": "API-03",
@@ -640,21 +648,25 @@
       ],
       "code_paths": [
         "src/cline.mjs",
+        "src/providers/catalog.mjs",
         "worker-orchestrator/bin/cline-bridge",
         "worker-orchestrator/bin/api-bridge",
+        "worker-orchestrator/bin/anthropic_adapter.py",
+        "worker-orchestrator/bin/cline_profiles.py",
+        "worker-orchestrator/bin/worker-bridge",
         "worker-orchestrator/windows/cline_bridge.py",
-        "worker-orchestrator/windows/api_bridge.py"
+        "worker-orchestrator/windows/api_bridge.py",
+        "worker-orchestrator/windows/anthropic_adapter.py",
+        "worker-orchestrator/windows/cline_profiles.py",
+        "worker-orchestrator/windows/worker_bridge.py"
       ],
-      "planned_code_paths": [
-        "src/api-providers.mjs"
-      ],
+      "planned_code_paths": [],
       "test_paths": [
         "src/cline.test.mjs",
-        "src/bridge-contract.test.mjs"
-      ],
-      "planned_test_paths": [
+        "src/bridge-contract.test.mjs",
         "src/anthropic-adapter.test.mjs"
-      ]
+      ],
+      "planned_test_paths": []
     },
     {
       "id": "API-04",
@@ -674,17 +686,16 @@
       ],
       "code_paths": [
         "src/deepseek.mjs",
-        "quota.config.json"
+        "quota.config.json",
+        "src/openrouter.mjs",
+        "src/openrouter-http.mjs"
       ],
-      "planned_code_paths": [
-        "src/openrouter.mjs"
-      ],
+      "planned_code_paths": [],
       "test_paths": [
-        "src/deepseek.test.mjs"
-      ],
-      "planned_test_paths": [
+        "src/deepseek.test.mjs",
         "src/openrouter.test.mjs"
-      ]
+      ],
+      "planned_test_paths": []
     },
     {
       "id": "API-05",
@@ -705,17 +716,15 @@
       "code_paths": [
         "src/deepseek.mjs",
         "src/bridge.mjs",
-        "src/panel.mjs"
+        "src/panel.mjs",
+        "src/providers/errors.mjs"
       ],
-      "planned_code_paths": [
-        "src/errors.mjs"
-      ],
+      "planned_code_paths": [],
       "test_paths": [
-        "src/deepseek.test.mjs"
+        "src/deepseek.test.mjs",
+        "src/api-providers.test.mjs"
       ],
-      "planned_test_paths": [
-        "src/errors.test.mjs"
-      ]
+      "planned_test_paths": []
     },
     {
       "id": "CLI-01",
@@ -1014,18 +1023,19 @@
         "SECURITY.md",
         "src/extension.mjs",
         "src/pools.mjs",
-        "worker-orchestrator/windows/credentials.py"
+        "worker-orchestrator/windows/credentials.py",
+        "src/secret-store.mjs",
+        "src/providers/errors.mjs"
       ],
       "planned_code_paths": [
-        "src/secret-store.mjs",
         "src/diagnostics.mjs"
       ],
       "test_paths": [
-        "src/pools.test.mjs"
+        "src/pools.test.mjs",
+        "src/secret-store.test.mjs",
+        "src/api-providers.test.mjs"
       ],
-      "planned_test_paths": [
-        "src/secret-store.test.mjs"
-      ]
+      "planned_test_paths": []
     },
     {
       "id": "SEC-03",

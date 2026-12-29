@@ -1,5 +1,7 @@
 #!/usr/bin/env -S python3 -B
 """HTTPS chat adapter for a registry-approved API pool."""
+from __future__ import annotations
+
 import datetime
 from http.client import HTTPSConnection, HTTPException
 import json
@@ -10,6 +12,7 @@ import sys
 import time
 from urllib.parse import urlsplit
 
+from anthropic_adapter import build_request, is_anthropic_pool, messages_path, parse_response
 from bridge_pools import api_credential, load_snapshot, validate_pool
 from bridge_slots import ROOT
 from bridge_state import atomic, new_attempt
@@ -42,10 +45,22 @@ def request(pool, prompt, seconds):
     if credential is None:
         return 75, "UNAVAILABLE", None
     url = urlsplit(pool["base_url"])
-    endpoint = url.path.rstrip("/")
-    if not endpoint.endswith("/chat/completions"):
-        endpoint += "/chat/completions"
-    body = json.dumps({"model": pool["model"], "messages": [{"role": "user", "content": prompt}]})
+    anthropic = is_anthropic_pool(pool)
+    if anthropic:
+        endpoint = messages_path(pool["base_url"])
+        try:
+            headers, body = build_request(pool["model"], prompt, credential)
+        except ValueError:
+            return 1, "ERROR", None
+    else:
+        endpoint = url.path.rstrip("/")
+        if not endpoint.endswith("/chat/completions"):
+            endpoint += "/chat/completions"
+        body = json.dumps({"model": pool["model"], "messages": [{"role": "user", "content": prompt}]})
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + credential,
+        }
     connection = HTTPSConnection(url.hostname, url.port or 443, timeout=seconds)
 
     def expired(_signum, _frame):
@@ -55,13 +70,14 @@ def request(pool, prompt, seconds):
     try:
         if seconds is not None:
             signal.setitimer(signal.ITIMER_REAL, seconds)
-        connection.request("POST", endpoint, body, {
-            "Content-Type": "application/json",
-            "Authorization": "Bearer " + credential,
-        })
+        connection.request("POST", endpoint, body, headers)
         with connection.getresponse() as response:
             status = response.status
             payload = response.read(MAX_RESPONSE + 1)
+        if anthropic:
+            if len(payload) > MAX_RESPONSE:
+                return 1, "ERROR", None
+            return parse_response(status, payload, credential)
         try:
             data = json.loads(payload) if len(payload) <= MAX_RESPONSE else None
         except (ValueError, RecursionError):
@@ -72,7 +88,7 @@ def request(pool, prompt, seconds):
         answer = data["choices"][0]["message"]["content"]
         if not isinstance(answer, str):
             return 1, "ERROR", None
-        return 0, "OK", answer
+        return 0, "OK", answer.replace(credential, "[REDACTED]") if credential else answer
     except TimeoutError:
         return 124, "TIMEOUT", None
     except (OSError, HTTPException, ValueError, KeyError, IndexError, TypeError):
@@ -134,4 +150,4 @@ if __name__ == "__main__":
         print("[api-bridge] UNAVAILABLE", file=sys.stderr)
         sys.exit(75)
     worker = str(Path(__file__).with_name("worker-bridge"))
-    os.execv(worker, [worker, "--engine", sys.argv[1]])
+    os.execv(worker, [worker, "--engine", sys.argv[1], "--role", "fast", "--chat"])

@@ -13,6 +13,7 @@ if [[ ! -e $rule && ! -L $rule ]]; then
   fi
 fi
 bins=(
+  anthropic_adapter.py
   api-bridge
   bridge_budget.py
   bridge_platform.py
@@ -20,6 +21,7 @@ bins=(
   bridge_slots.py
   bridge_state.py
   cline-bridge
+  cline_profiles.py
   codex-bridge
   orch
   repo-map

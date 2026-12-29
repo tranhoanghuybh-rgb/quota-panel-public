@@ -121,7 +121,6 @@ install_file() {
       else
         skipped=$((skipped + 1))
       fi
-      if (( ! dry_run )) && declare -F write_receipt >/dev/null && [[ -f $receipt ]] && ! is_unmodified_managed "$source" "$receipt"; then write_receipt "$source" "$receipt"; fi
       return
     fi
     if [[ $mode == 644 && $force == 0 ]]; then

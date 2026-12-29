@@ -162,7 +162,7 @@ def _secret_service(pool_id, origin, credential=None, *, presence_only=False):
 
 def _valid_credential(credential):
     return (isinstance(credential, str) and len(credential) <= 4096
-            and re.fullmatch(r"[A-Za-z0-9._~+/-]+={0,2}", credential))
+            and re.fullmatch(r"[\x21-\x7e]{1,4096}", credential))
 
 
 def _credential_dir(home, create=False):
