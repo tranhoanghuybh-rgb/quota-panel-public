@@ -158,9 +158,9 @@ async function buildV103LaunchPy() {
   const raw = await readFile(join(WIN_SRC_DIR, 'launch.py'), 'utf8');
   const lines = raw.split('\n');
   const filtered = lines.filter(line =>
-    !/^\s*"(?:orch|repo-map)":\s*"(?:orch|repo_map)",\s*$/.test(line),
+    !/^\s*"(?:orch|repo-map|claude-bridge|gemini-bridge)":\s*"(?:orch|repo_map|claude_bridge|gemini_bridge)",\s*$/.test(line),
   );
-  assert.equal(lines.length - filtered.length, 2, 'Expected launch.py to contain orch and repo-map commands');
+  assert.equal(lines.length - filtered.length, 4, 'Expected launch.py to contain orch, repo-map, claude-bridge, and gemini-bridge commands');
   return filtered.join('\n');
 }
 
@@ -362,13 +362,14 @@ async function stageV110Payload(dstDir, { version = '1.1.0', arch = 'x64', overr
 // 1. Allowlist & Manifest strictness + windows-installer.mjs status/install
 // ---------------------------------------------------------------------------
 
-test('Allowlist counts, buildWindowsManifest, verifyWindowsManifest, and windows-installer status/install strictness for 23-file v1.0.3 vs 31-file v1.1.0', async t => {
+test('Allowlist counts, buildWindowsManifest, verifyWindowsManifest, and windows-installer status/install strictness for 23-file v1.0.3 vs 34-file v1.1+', async t => {
   assert.equal(LEGACY_WINDOWS_ALLOWLIST_V103.length, 23);
-  assert.equal(WINDOWS_ALLOWLIST.length, 31);
+  assert.equal(WINDOWS_ALLOWLIST.length, 34);
 
   const v110Only = [
     'SKILL.md', 'anthropic_adapter.py', 'bridge_budget.py', 'bridge_events.py',
-    'cline_profiles.py', 'orch.py', 'repo_map.py', 'skill_deploy.py',
+    'claude_bridge.py', 'cline_profiles.py', 'gemini_bridge.py', 'native_profiles.py',
+    'orch.py', 'repo_map.py', 'skill_deploy.py',
   ];
   for (const name of v110Only) {
     assert.ok(WINDOWS_ALLOWLIST.includes(name), `WINDOWS_ALLOWLIST must include ${name}`);
@@ -520,10 +521,10 @@ test('Tampered 23-file v1.0.3 and arbitrary subsets/mixes fail windows-installer
 });
 
 // ---------------------------------------------------------------------------
-// 2. Real 23-file v1.0.3 -> 31-file v1.1.0 upgrade via setup.py install
+// 2. Real 23-file v1.0.3 -> 34-file v1.1+ upgrade via setup.py install
 // ---------------------------------------------------------------------------
 
-test('Real 23-file v1.0.3 -> 31-file v1.1.0 upgrade via setup.py install preserves custom rule, retires legacy skill, and propagates backedUp', { skip: IS_WINDOWS }, async t => {
+test('Real 23-file v1.0.3 -> 34-file v1.1+ upgrade via setup.py install preserves custom rule, retires legacy skill, and propagates backedUp', { skip: IS_WINDOWS }, async t => {
   const box = await makeSandbox(t, 'quota-win-upgrade-23to31-');
   const v103Staged = await stageV103Payload(join(box.root, 'payload-v103'));
   const v103Inst = await installFromStaged(box, v103Staged);
@@ -821,7 +822,7 @@ test('setup.py uninstall cleanly removes standalone 23-file v1.0.3 including unm
   assert.equal(afterStatus.installed, false);
 });
 
-test('setup.py uninstall cleanly removes fresh 31-file v1.1.0 including SKILL.md and skill-receipt.json', { skip: IS_WINDOWS }, async t => {
+test('setup.py uninstall cleanly removes fresh 34-file v1.1+ including SKILL.md and skill-receipt.json', { skip: IS_WINDOWS }, async t => {
   const box = await makeSandbox(t, 'quota-win-uninstall-v110-');
   const v110 = await stageV110Payload(join(box.root, 'payload-v110'), { version: '1.1.0' });
 
@@ -849,7 +850,7 @@ test('setup.py uninstall cleanly removes fresh 31-file v1.1.0 including SKILL.md
   assert.equal((await installer.status()).state, 'absent');
 });
 
-test('setup.py uninstall cleanly removes upgraded 23-file v1.0.3 -> 31-file v1.1.0 while preserving custom rule', { skip: IS_WINDOWS }, async t => {
+test('setup.py uninstall cleanly removes upgraded 23-file v1.0.3 -> 34-file v1.1+ while preserving custom rule', { skip: IS_WINDOWS }, async t => {
   const box = await makeSandbox(t, 'quota-win-uninstall-23to31-');
   const v103Staged = await stageV103Payload(join(box.root, 'payload-v103'));
   const v103RuleBytes = await readFile(join(v103Staged.dir, 'worker-orchestrator.md'));
@@ -1327,17 +1328,17 @@ test('setup.py install directly rejects 23-file v1.0.3 incoming payload when all
   await assertDirectInstallRejected(box, v103Payload.dir);
 });
 
-test('setup.py install directly rejects 30-file incomplete incoming payloads', { skip: IS_WINDOWS }, async t => {
-  for (const omitted of ['SKILL.md', 'skill_deploy.py', 'anthropic_adapter.py', 'cline_profiles.py']) {
-    const box = await makeSandbox(t, `quota-win-py-reject-30-${omitted}-`);
+test('setup.py install directly rejects 33-file incomplete incoming payloads', { skip: IS_WINDOWS }, async t => {
+  for (const omitted of ['SKILL.md', 'skill_deploy.py', 'anthropic_adapter.py', 'cline_profiles.py', 'claude_bridge.py', 'gemini_bridge.py', 'native_profiles.py']) {
+    const box = await makeSandbox(t, `quota-win-py-reject-33-${omitted}-`);
     const fileNames = WINDOWS_ALLOWLIST.filter(name => name !== omitted);
-    assert.equal(fileNames.length, 30);
+    assert.equal(fileNames.length, 33);
     const incomplete = await stageCustomPayload(join(box.root, `payload-no-${omitted}`), fileNames);
     await assertDirectInstallRejected(box, incomplete.dir);
   }
 });
 
-test('setup.py install directly rejects tampered 31-file v1.1.0 payload', { skip: IS_WINDOWS }, async t => {
+test('setup.py install directly rejects tampered 34-file v1.1+ payload', { skip: IS_WINDOWS }, async t => {
   for (const target of ['orch.py', 'SKILL.md']) {
     const box = await makeSandbox(t, `quota-win-py-reject-tamper-${target}-`);
     const tampered = await stageV110Payload(join(box.root, 'payload-v110'), { version: '1.1.0' });

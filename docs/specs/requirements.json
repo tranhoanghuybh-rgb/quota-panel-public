@@ -764,20 +764,23 @@
       ],
       "code_paths": [
         "src/pools.mjs",
-        "worker-orchestrator/bin/worker-bridge",
-        "worker-orchestrator/windows/worker_bridge.py"
-      ],
-      "planned_code_paths": [
+        "src/claude-cli.mjs",
+        "worker-orchestrator/bin/native_profiles.py",
         "worker-orchestrator/bin/claude-bridge",
+        "worker-orchestrator/bin/bridge_pools.py",
+        "worker-orchestrator/bin/worker-bridge",
+        "worker-orchestrator/windows/native_profiles.py",
         "worker-orchestrator/windows/claude_bridge.py",
-        "src/claude-cli.mjs"
+        "worker-orchestrator/windows/bridge_pools.py",
+        "worker-orchestrator/windows/worker_bridge.py",
+        "worker-orchestrator/windows/launch.py"
       ],
+      "planned_code_paths": [],
       "test_paths": [
-        "src/pools.test.mjs"
-      ],
-      "planned_test_paths": [
+        "src/pools.test.mjs",
         "src/claude-cli.test.mjs"
-      ]
+      ],
+      "planned_test_paths": []
     },
     {
       "id": "CLI-02",
@@ -797,20 +800,23 @@
       ],
       "code_paths": [
         "src/pools.mjs",
-        "worker-orchestrator/bin/worker-bridge",
-        "worker-orchestrator/windows/worker_bridge.py"
-      ],
-      "planned_code_paths": [
+        "src/gemini-cli.mjs",
+        "worker-orchestrator/bin/native_profiles.py",
         "worker-orchestrator/bin/gemini-bridge",
+        "worker-orchestrator/bin/bridge_pools.py",
+        "worker-orchestrator/bin/worker-bridge",
+        "worker-orchestrator/windows/native_profiles.py",
         "worker-orchestrator/windows/gemini_bridge.py",
-        "src/gemini-cli.mjs"
+        "worker-orchestrator/windows/bridge_pools.py",
+        "worker-orchestrator/windows/worker_bridge.py",
+        "worker-orchestrator/windows/launch.py"
       ],
+      "planned_code_paths": [],
       "test_paths": [
-        "src/pools.test.mjs"
-      ],
-      "planned_test_paths": [
+        "src/pools.test.mjs",
         "src/gemini-cli.test.mjs"
-      ]
+      ],
+      "planned_test_paths": []
     },
     {
       "id": "I18N-01",
@@ -958,15 +964,14 @@
       "code_paths": [
         "src/extension.mjs",
         "src/panel.mjs",
-        "src/panel/settings-tab.mjs"
-      ],
-      "planned_code_paths": [
+        "src/panel/settings-tab.mjs",
         "src/alerts.mjs"
       ],
-      "test_paths": [],
-      "planned_test_paths": [
+      "planned_code_paths": [],
+      "test_paths": [
         "src/alerts.test.mjs"
-      ]
+      ],
+      "planned_test_paths": []
     },
     {
       "id": "SET-04",
@@ -987,20 +992,18 @@
       "code_paths": [
         "src/pools.mjs",
         "src/priority.mjs",
-        "src/extension.mjs"
-      ],
-      "planned_code_paths": [
+        "src/extension.mjs",
         "src/config-backup.mjs",
         "src/release-check.mjs"
       ],
+      "planned_code_paths": [],
       "test_paths": [
         "src/pools.test.mjs",
-        "src/priority.test.mjs"
-      ],
-      "planned_test_paths": [
+        "src/priority.test.mjs",
         "src/config-backup.test.mjs",
         "src/release-check.test.mjs"
-      ]
+      ],
+      "planned_test_paths": []
     },
     {
       "id": "SEC-01",

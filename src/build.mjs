@@ -57,9 +57,10 @@ async function buildOrchestrator() {
   await Promise.all(['bin/', 'rule/', 'skill/worker-orchestrator-playbook/'].map(dir => mkdir(new URL(dir, target), { recursive: true })));
   const files = [
     'bin/anthropic_adapter.py', 'bin/api-bridge', 'bin/bridge_budget.py', 'bin/bridge_platform.py',
-    'bin/bridge_pools.py', 'bin/bridge_slots.py', 'bin/bridge_state.py', 'bin/cline-bridge',
-    'bin/cline_profiles.py', 'bin/codex-bridge', 'bin/orch', 'bin/repo-map', 'bin/repo_map.mjs',
-    'bin/worker-bridge', 'rule/worker-orchestrator.md', 'skill/worker-orchestrator-playbook/SKILL.md',
+    'bin/bridge_pools.py', 'bin/bridge_slots.py', 'bin/bridge_state.py', 'bin/claude-bridge',
+    'bin/cline-bridge', 'bin/cline_profiles.py', 'bin/codex-bridge', 'bin/gemini-bridge',
+    'bin/native_profiles.py', 'bin/orch', 'bin/repo-map', 'bin/repo_map.mjs', 'bin/worker-bridge',
+    'rule/worker-orchestrator.md', 'skill/worker-orchestrator-playbook/SKILL.md',
   ];
   await Promise.all(files.map(async file => {
     const destination = new URL(file, target);

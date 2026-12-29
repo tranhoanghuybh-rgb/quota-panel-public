@@ -1,6 +1,7 @@
 """Route Windows worker tasks through the shared pool, slot and run APIs."""
 
 import argparse
+from importlib import import_module
 import json
 import math
 from pathlib import Path
@@ -9,25 +10,29 @@ import sqlite3
 import sys
 from time import monotonic, sleep
 
-if __package__:
-    from . import (api_bridge, bridge_budget, bridge_events, bridge_pools, bridge_slots,
-                   bridge_state, cline_bridge, cline_profiles, codex_bridge, paths, routing, winfs)
-else:
-    import api_bridge
-    import bridge_budget
-    import bridge_events
-    import bridge_pools
-    import bridge_slots
-    import bridge_state
-    import cline_bridge
-    import cline_profiles
-    import codex_bridge
-    import paths
-    import routing
-    import winfs
 
+def _mod(name):
+    return import_module(f".{name}", __package__) if __package__ else import_module(name)
 
-_ADAPTERS = {"codex": codex_bridge, "cline": cline_bridge, "openai-compatible": api_bridge}
+api_bridge = _mod("api_bridge")
+bridge_budget = _mod("bridge_budget")
+bridge_events = _mod("bridge_events")
+bridge_pools = _mod("bridge_pools")
+bridge_slots = _mod("bridge_slots")
+bridge_state = _mod("bridge_state")
+claude_bridge = _mod("claude_bridge")
+cline_bridge = _mod("cline_bridge")
+cline_profiles = _mod("cline_profiles")
+codex_bridge = _mod("codex_bridge")
+gemini_bridge = _mod("gemini_bridge")
+native_profiles = _mod("native_profiles")
+paths = _mod("paths")
+routing = _mod("routing")
+winfs = _mod("winfs")
+
+_ADAPTERS = {"codex": codex_bridge, "cline": cline_bridge, "claude": claude_bridge,
+             "gemini": gemini_bridge, "openai-compatible": api_bridge}
+_NATIVE_CLI = ("claude", "gemini")
 _MAX_PROMPT = 2 * 1024 * 1024
 _RUNTIME_FIELDS = ("id", "pool", "engine", "status", "reason", "capabilities",
                    "capacity", "load", "cooldown_remaining_seconds")
@@ -41,24 +46,14 @@ class _Parser(argparse.ArgumentParser):
 
 def status(r, d):
     """Return the installation status used by RPC."""
-    if __package__:
-        from . import setup
-    else:
-        import setup
-    return setup.request(r, "setup.status", {}, d)
-
+    return _mod("setup").request(r, "setup.status", {}, d)
 
 def _runtime_row(row):
     return dict({"capacity": row.get("max_parallel", 0), "load": 0, "cooldown_remaining_seconds": 0},
                 **{key: row[key] for key in _RUNTIME_FIELDS if key in row})
 
-
 def _options(options):
-    opts = dict(options)
-    opts.setdefault("role", "fast")
-    opts.setdefault("account", "auto")
-    opts.setdefault("engine", "auto")
-    opts.setdefault("timeout", 1800.0)
+    opts = {"role": "fast", "account": "auto", "engine": "auto", "timeout": 1800.0, **options}
     if not math.isfinite(opts["timeout"]) or opts["timeout"] <= 0:
         raise ValueError("INVALID_TIMEOUT")
     cwd = Path(opts.get("cwd", Path.cwd())).resolve(strict=True)
@@ -67,6 +62,13 @@ def _options(options):
     opts["cwd"] = str(cwd)
     if opts["role"] not in _ROLES:
         raise ValueError("INVALID_ROLE")
+    if opts["engine"] in _NATIVE_CLI and (acc := re.fullmatch(r"acc([1-9][0-9]*)", opts["account"])):
+        opts["engine"] = f"{opts['engine']}{acc.group(1)}"
+        opts["account"] = "auto"
+    elif (card := re.fullmatch(r"(claude|gemini)([1-9][0-9]*)", opts["engine"])) and opts["account"] != "auto":
+        if opts["account"] != f"acc{card.group(2)}":
+            raise ValueError("INVALID_OPTIONS")
+        opts["account"] = "auto"
     resume = opts.get("resume")
     if resume is not None:
         if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", resume)
@@ -90,10 +92,10 @@ def _options(options):
 
 
 def _account(row):
-    if row["engine"] == "codex":
-        return "acc" + row["id"].removeprefix("codex")
-    return row["id"] if row["engine"] == "cline" else "default"
-
+    engine = row["engine"]
+    if engine in ("codex", "claude", "gemini"):
+        return "acc" + row["id"].removeprefix(engine)
+    return row["id"] if engine == "cline" else "default"
 
 def _resume_targets(r, opts, d):
     if "resume" not in opts:
@@ -112,12 +114,8 @@ def _resume_targets(r, opts, d):
 def _rank(snapshot, table, opts, resume_targets, excluded, r=None):
     role = opts["role"]
     rows, chat_only = cline_profiles.prepare_worker_rows(snapshot, table, opts, resume_targets, r)
-
-    required = opts["requires"]
-    if opts.get("image"):
-        required = (*required, "view_image")
+    required = (*opts["requires"], "view_image") if opts.get("image") else opts["requires"]
     eligible = {**snapshot, "rows": rows}
-    # Check requirements against eligible pools before excluding failed attempts.
     routing.select_candidates(eligible, role, required, chat_only)
     eligible["rows"] = [row for row in rows if row["id"] not in excluded]
     if not eligible["rows"]:
@@ -128,19 +126,14 @@ def _rank(snapshot, table, opts, resume_targets, excluded, r=None):
         return [], False
     if ready:
         return ready, False
-
-    # Determine whether waiting can help. Re-read live state while slots are busy.
     waiting = [{**row, "status": "READY", "cooldown_remaining_seconds": 0}
-               if row["status"] in ("BUSY", "COOLDOWN") else row
-               for row in eligible["rows"]]
-    return [], bool(routing.select_candidates({**eligible, "rows": waiting}, role,
-                                               required, chat_only))
+               if row["status"] in ("BUSY", "COOLDOWN") else row for row in eligible["rows"]]
+    return [], bool(routing.select_candidates({**eligible, "rows": waiting}, role, required, chat_only))
 
 
 def _choose(r, table, opts, targets, excluded, deadline):
     while True:
-        ranked, waiting = _rank(bridge_pools.status_snapshot(r, deadline), table,
-                                opts, targets, excluded, r)
+        ranked, waiting = _rank(bridge_pools.status_snapshot(r, deadline), table, opts, targets, excluded, r)
         if ranked or not waiting:
             return ranked
         remaining = deadline - monotonic()
@@ -148,12 +141,10 @@ def _choose(r, table, opts, targets, excluded, deadline):
             raise TimeoutError
         sleep(min(0.2, remaining))
 
-
 def _result(opts, code, reason, *, engine=None, account=None):
     return dict(status="done", exit_code=code, cli_rc=None, reason=reason,
                 engine=engine or opts["engine"], account=account or opts["account"],
                 run_cwd=opts["cwd"], effects="none", safe_retry=False)
-
 
 def _execute(r, opts, prompt, row, lease, run, seq, work_deadline, d):
     cloud_cline = row.get("runner") == "cline"
@@ -175,9 +166,12 @@ def _execute(r, opts, prompt, row, lease, run, seq, work_deadline, d):
         adapter_opts["persist"] = True
     elif cloud_cline:
         adapter_opts["profile"] = row["id"]
-    context = routing.Context(r, adapter_opts, prompt, row, lease, attempt, work_deadline)
     try:
-        result = _ADAPTERS[engine].execute(context)
+        if engine in _NATIVE_CLI:
+            result = _ADAPTERS[engine].execute(r, {**adapter_opts, "account": account, "prompt": prompt, "file": None}, work_deadline)
+            result.setdefault("effects", "none" if result.get("safe_retry") else "unknown")
+        else:
+            result = _ADAPTERS[engine].execute(routing.Context(r, adapter_opts, prompt, row, lease, attempt, work_deadline))
     except KeyboardInterrupt:
         result = _result(opts, 130, "CANCELLED", engine=engine, account=account)
     except TimeoutError:
@@ -259,26 +253,24 @@ def dispatch(r, options, prompt, d):
 
 
 def _parser():
-    parser = _Parser(prog="worker-bridge", allow_abbrev=False,
-                     argument_default=argparse.SUPPRESS)
+    parser = _Parser(prog="worker-bridge", allow_abbrev=False, argument_default=argparse.SUPPRESS)
     parser.add_argument("--cwd", type=Path)
     parser.add_argument("--role", choices=_ROLES)
     parser.add_argument("--timeout", type=float)
     parser.add_argument("--thinking", choices=("low", "medium", "high"))
-    for flag in ("engine", "account", "requires", "resume", "model", "login"):
-        parser.add_argument(f"--{flag}")
     parser.add_argument("--sandbox", choices=("read-only", "workspace-write"))
     parser.add_argument("--max-tool-tokens", type=int)
     parser.add_argument("-i", "--image", action="append")
+    for flag in ("engine", "account", "requires", "resume", "model", "login"):
+        parser.add_argument(f"--{flag}")
     sources = parser.add_mutually_exclusive_group()
     sources.add_argument("--file", type=Path)
     sources.add_argument("--chat", nargs="?", const=True, metavar="PROMPT")
     docs = parser.add_mutually_exclusive_group()
     docs.add_argument("--with-agents-md", action="store_true")
     docs.add_argument("--no-agents-md", dest="with_agents_md", action="store_false")
-    for flag in ("plan", "worktree", "json", "status", "capabilities", "usage", "last",
-                 "list-engines", "reset-cooldown", "raw", "allow-high", "with-user-config",
-                 "persist", "add-account"):
+    for flag in ("plan", "worktree", "json", "status", "capabilities", "usage", "last", "list-engines",
+                 "reset-cooldown", "raw", "allow-high", "with-user-config", "persist", "add-account"):
         parser.add_argument(f"--{flag}", action="store_true")
     parser.add_argument("prompt", nargs="?")
     return parser
@@ -288,54 +280,55 @@ def _show(r, opts, d):
     if opts.get("status") or opts.get("capabilities") or opts.get("list_engines"):
         snapshot = bridge_pools.status_snapshot(r, d)
         rows = [_runtime_row(row) for row in snapshot["rows"]]
-        if opts.get("list_engines") and not any(opts.get(flag) for flag in ("json", "status", "capabilities")):
+        if opts.get("list_engines") and not any(opts.get(f) for f in ("json", "status", "capabilities")):
             for row in rows:
                 print("{id} {status} {load}/{capacity} cooldown={cooldown_remaining_seconds}s".format(**row))
             return 0
         table = {"version": snapshot["version"], "order": snapshot["order"], "rows": rows}
         if opts.get("capabilities"):
             caps = bridge_pools.load_capabilities(r, d)
-            table.update({key: caps[key] for key in ("entries", "routes", "fingerprint")})
+            table.update({k: caps[k] for k in ("entries", "routes", "fingerprint")})
         print(json.dumps(table, ensure_ascii=True))
         return 0
     if opts.get("usage") or opts.get("last"):
         print(bridge_state.view(r, opts["cwd"], "usage" if opts.get("usage") else "last"), end="")
         return 0
     if opts.get("reset_cooldown"):
-        for pool in bridge_pools.load_snapshot(r, d)["pools"]:
-            bridge_slots.reset(r, pool, d)
+        eng = opts["engine"]
+        cd = r.state / "cooldowns"
+        if parsed := native_profiles.parse_native_cli_id(eng):
+            native_profiles.reset_cooldown(cd, parsed[0], eng)
+        elif eng in _NATIVE_CLI:
+            native_profiles.reset_cooldown(cd, eng, "" if opts["account"] == "auto" else opts["account"])
+        else:
+            pools = bridge_pools.load_snapshot(r, d)["pools"]
+            for pool in (pools if eng == "auto" else (eng,) if eng in pools else ()):
+                bridge_slots.reset(r, pool, d)
+            for kind in (_NATIVE_CLI if eng == "auto" else ()):
+                native_profiles.reset_cooldown(cd, kind)
         return 0
     return None
-
 
 def _read_prompt(opts):
     prompt = opts.pop("prompt", None)
     if "file" in opts:
         if prompt is not None:
             raise ValueError("INCOMPATIBLE_OPTIONS")
-        source = opts["file"]
-        if not source.is_absolute():
-            source = Path(opts["cwd"]) / source
+        source = opts["file"] if opts["file"].is_absolute() else Path(opts["cwd"]) / opts["file"]
         return winfs.read_bytes_safe(source.absolute(), _MAX_PROMPT)
-    chat = opts.get("chat")
-    if isinstance(chat, str):
+    if isinstance(opts.get("chat"), str):
         if prompt is not None:
             raise ValueError("INCOMPATIBLE_OPTIONS")
-        prompt, opts["chat"] = chat, True
-    if prompt is not None:
-        return prompt.encode("utf-8")
-    return sys.stdin.buffer.read(_MAX_PROMPT + 1)
-
+        prompt = opts["chat"]
+        opts["chat"] = True
+    return prompt.encode("utf-8") if prompt is not None else sys.stdin.buffer.read(_MAX_PROMPT + 1)
 
 def _print_result(result, json_output):
     answer = result.get("output") or result.get("final_text")
     if answer is None and "final_text_file" in result:
-        data = winfs.read_bytes_safe(Path(result["final_text_file"]), 12 * _MAX_PROMPT)
-        answer = json.loads(data)["final_text"]
+        answer = json.loads(winfs.read_bytes_safe(Path(result["final_text_file"]), 12 * _MAX_PROMPT))["final_text"]
     if answer is not None:
-        if json_output and result["engine"] != "codex":
-            answer = json.dumps({"final_text": answer}, ensure_ascii=True)
-        print(answer)
+        print(json.dumps({"final_text": answer}, ensure_ascii=True) if json_output and result["engine"] != "codex" else answer)
     if result.get("stderr"):
         print(result["stderr"], file=sys.stderr, end="")
     if result.get("reason") not in (None, "OK"):
@@ -349,11 +342,11 @@ def main(argv):
         opts = _options(vars(_parser().parse_args(argv)))
         d = monotonic() + opts["timeout"]
         if opts.get("login") or opts.get("add_account"):
-            if opts["engine"] not in ("auto", "codex") or (opts.get("login") and opts.get("add_account")):
+            if opts["engine"] not in ("auto", "codex", *_NATIVE_CLI) or (opts.get("login") and opts.get("add_account")):
                 raise ValueError("INCOMPATIBLE_OPTIONS")
             args = ["--cwd", opts["cwd"], "--timeout", str(opts["timeout"])]
             args += ["--login", opts["login"]] if opts.get("login") else ["--add-account"]
-            return codex_bridge.main(args)
+            return (_ADAPTERS[opts["engine"]] if opts["engine"] in _NATIVE_CLI else codex_bridge).main(args)
         r = paths.roots()
         if (code := _show(r, opts, d)) is not None:
             return code

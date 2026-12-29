@@ -30,6 +30,10 @@
       "target": "resources/worker-orchestrator/bin/bridge_state.py"
     },
     {
+      "source": "worker-orchestrator/bin/claude-bridge",
+      "target": "resources/worker-orchestrator/bin/claude-bridge"
+    },
+    {
       "source": "worker-orchestrator/bin/cline-bridge",
       "target": "resources/worker-orchestrator/bin/cline-bridge"
     },
@@ -40,6 +44,14 @@
     {
       "source": "worker-orchestrator/bin/codex-bridge",
       "target": "resources/worker-orchestrator/bin/codex-bridge"
+    },
+    {
+      "source": "worker-orchestrator/bin/gemini-bridge",
+      "target": "resources/worker-orchestrator/bin/gemini-bridge"
+    },
+    {
+      "source": "worker-orchestrator/bin/native_profiles.py",
+      "target": "resources/worker-orchestrator/bin/native_profiles.py"
     },
     {
       "source": "worker-orchestrator/bin/orch",
@@ -98,6 +110,10 @@
       "target": "resources/worker-orchestrator/windows/bridge_state.py"
     },
     {
+      "source": "worker-orchestrator/windows/claude_bridge.py",
+      "target": "resources/worker-orchestrator/windows/claude_bridge.py"
+    },
+    {
       "source": "worker-orchestrator/windows/cline_bridge.py",
       "target": "resources/worker-orchestrator/windows/cline_bridge.py"
     },
@@ -118,6 +134,10 @@
       "target": "resources/worker-orchestrator/windows/discovery.py"
     },
     {
+      "source": "worker-orchestrator/windows/gemini_bridge.py",
+      "target": "resources/worker-orchestrator/windows/gemini_bridge.py"
+    },
+    {
       "source": "worker-orchestrator/windows/launch.py",
       "target": "resources/worker-orchestrator/windows/launch.py"
     },
@@ -128,6 +148,10 @@
     {
       "source": "worker-orchestrator/windows/locks.py",
       "target": "resources/worker-orchestrator/windows/locks.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/native_profiles.py",
+      "target": "resources/worker-orchestrator/windows/native_profiles.py"
     },
     {
       "source": "worker-orchestrator/windows/orch.py",

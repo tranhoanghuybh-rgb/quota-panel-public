@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+for _d in /opt/homebrew/bin /usr/local/bin "${HOME}/.local/bin"; do
+  [[ ":${PATH:-}:" == *":${_d}:"* ]] || PATH="${PATH:+${PATH}:}${_d}"
+done
+export PATH
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+PLATFORM_HELPER="${SCRIPT_DIR}/bridge_platform.py"
+[[ -f "${PLATFORM_HELPER}" ]] || PLATFORM_HELPER="${HOME}/.local/bin/bridge_platform.py"
+PROFILES_HELPER="${SCRIPT_DIR}/native_profiles.py"
+[[ -f "${PROFILES_HELPER}" ]] || PROFILES_HELPER="${HOME}/.local/bin/native_profiles.py"
+STATE_BASE="${HOME}/.local/state"
+if [[ -n "${XDG_STATE_HOME:-}" && "${XDG_STATE_HOME}" == /* ]]; then
+  STATE_BASE="${XDG_STATE_HOME}"
+fi
+COOLDOWN_DIR="${STATE_BASE}/agent-bridge/cooldowns"
+COOLDOWN_SEC="${BRIDGE_COOLDOWN_SEC:-1800}"
+
+ACCOUNT="auto"
+ROLE="code"
+PLAN_MODE=0
+CWD="${PWD}"
+PROMPT_FILE=""
+TIMEOUT="600"
+RAW_PROMPT=0
+JSON_MODE=0
+ACTION=""
+TARGET_ARG=""
+EXTRA_ARGS=()
+
+die() {
+  printf '[gemini-bridge] ERROR: %s\n' "$1" >&2
+  exit "${2:-1}"
+}
+
+np() {
+  python3 -B "${PROFILES_HELPER}" ${@+"$@"}
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --account|--role|--cwd|--file|--timeout|--login)
+      [[ $# -ge 2 && -n "$2" ]] || die "Missing value for $1"
+      [[ "$1" == "--account" ]] && ACCOUNT="$2"
+      [[ "$1" == "--role" ]] && ROLE="$2"
+      [[ "$1" == "--cwd" ]] && CWD="$2"
+      [[ "$1" == "--file" ]] && PROMPT_FILE="$2"
+      [[ "$1" == "--timeout" ]] && TIMEOUT="$2"
+      if [[ "$1" == "--login" ]]; then
+        ACTION="login"
+        TARGET_ARG="$2"
+      fi
+      shift
+      ;;
+    --plan) PLAN_MODE=1 ;;
+    --raw) RAW_PROMPT=1 ;;
+    --json) JSON_MODE=1 ;;
+    --status) ACTION="status" ;;
+    --add-account) ACTION="add-account" ;;
+    --reset-cooldown)
+      ACTION="reset-cooldown"
+      if [[ $# -ge 2 && "$2" != -* ]]; then
+        TARGET_ARG="$2"
+        shift
+      fi
+      ;;
+    -h|--help)
+      printf '%s\n' "Usage: gemini-bridge [--account auto|accN] [--role arch|code|ui|fast] [--plan] [--cwd DIR] [--file PATH] [--timeout SEC] [--raw] [--json] [--status] [--login accN] [--add-account] [--reset-cooldown [accN]] [-h|--help] [prompt]"
+      exit 0
+      ;;
+    --)
+      shift
+      if (( $# )); then
+        EXTRA_ARGS+=("$@")
+      fi
+      break
+      ;;
+    -*)
+      die "Unknown option: $1"
+      ;;
+    *) EXTRA_ARGS+=("$1") ;;
+  esac
+  shift
+done
+
+case "${ACTION}" in
+  status)
+    STATUS_CMD=(status gemini --home "${HOME}" --cooldown-dir "${COOLDOWN_DIR}")
+    [[ "${JSON_MODE}" != 1 ]] || STATUS_CMD+=(--json)
+    np ${STATUS_CMD[@]+"${STATUS_CMD[@]}"}
+    exit $?
+    ;;
+  add-account|login)
+    ACC="${TARGET_ARG}"
+    [[ "${ACTION}" != "login" || "${ACC}" =~ ^acc[1-9][0-9]*$ ]] || die "Expected account like accN."
+    CLI_BIN="$(np find gemini --home "${HOME}" || true)"
+    [[ -x "${CLI_BIN}" ]] || die "Gemini CLI binary not found." 75
+    [[ "${ACTION}" != "add-account" ]] || ACC="$(np reserve gemini --home "${HOME}")"
+    [[ "${ACC}" =~ ^acc[1-9][0-9]*$ ]] || die "Expected account like accN."
+    TARGET_HOME="$(np prepare gemini "${ACC}" --home "${HOME}")" || die "Unsafe profile path."
+    python3 -B "${PLATFORM_HELPER}" check-path "${TARGET_HOME}" || die "Unsafe profile path."
+    (
+      unset CLAUDE_CONFIG_DIR CODEX_HOME CLINE_DIR
+      export GEMINI_CLI_HOME="${TARGET_HOME}"
+      exec "${CLI_BIN}"
+    )
+    exit $?
+    ;;
+  reset-cooldown)
+    if [[ -n "${TARGET_ARG}" ]]; then
+      np reset-cooldown gemini --cooldown-dir "${COOLDOWN_DIR}" "${TARGET_ARG}" || exit 1
+    else
+      np reset-cooldown gemini --cooldown-dir "${COOLDOWN_DIR}" || exit 1
+    fi
+    echo "[gemini-bridge] Cleared cooldown."
+    exit 0
+    ;;
+esac
+
+case "${ROLE}" in
+  arch|code|ui) MODEL="gemini-2.5-pro" ;;
+  fast) MODEL="gemini-2.5-flash" ;;
+  *) die "Unknown --role '${ROLE}'." ;;
+esac
+
+CLI_BIN="$(np find gemini --home "${HOME}" || true)"
+[[ -x "${CLI_BIN}" ]] || die "Gemini CLI binary not found." 75
+
+PROMPT=""
+if [[ -n "${PROMPT_FILE}" ]]; then
+  PROMPT="$(cat -- "${PROMPT_FILE}" && printf .)"
+  PROMPT="${PROMPT%.}"
+elif [[ ${#EXTRA_ARGS[@]} -gt 0 ]]; then
+  PROMPT="${EXTRA_ARGS[*]+"${EXTRA_ARGS[*]}"}"
+elif [[ ! -t 0 ]]; then
+  PROMPT="$(cat && printf .)"
+  PROMPT="${PROMPT%.}"
+fi
+[[ -n "${PROMPT}" ]] || die "Prompt is empty."
+[[ "${RAW_PROMPT}" == 1 ]] || PROMPT="[LEAN WORKER] Keep edits focused and concise.
+---
+${PROMPT}"
+
+RUN_CWD="$(python3 -B "${PLATFORM_HELPER}" realpath-e "${CWD}")" || exit 1
+[[ -d "${RUN_CWD}" ]] || die "Invalid --cwd."
+
+CANDIDATES=()
+if [[ "${ACCOUNT}" == "auto" ]]; then
+  while IFS= read -r acc; do
+    [[ -z "${acc}" ]] || CANDIDATES+=("${acc}")
+  done < <(np ready gemini --home "${HOME}" --cooldown-dir "${COOLDOWN_DIR}")
+else
+  [[ "${ACCOUNT}" =~ ^acc[1-9][0-9]*$ ]] || die "Expected --account auto or accN."
+  CANDIDATES+=("${ACCOUNT}")
+fi
+[[ ${#CANDIDATES[@]} -gt 0 ]] || die "QUOTA_EXHAUSTED: No ready Gemini account available." 75
+
+TMP_RUN="$(mktemp -d "${TMPDIR:-/tmp}/gemini-bridge.XXXXXX")"
+trap 'rm -rf "${TMP_RUN}"' EXIT
+
+for ACC in ${CANDIDATES[@]+"${CANDIDATES[@]}"}; do
+  PROFILE_HOME="$(np home gemini "${ACC}" --home "${HOME}")"
+  [[ -d "${PROFILE_HOME}" ]] && python3 -B "${PLATFORM_HELPER}" check-path "${PROFILE_HOME}" || die "Unsafe or missing profile ${ACC}."
+  if [[ "${ACCOUNT}" != "auto" ]]; then
+    CD_LEFT="$(np cooldown gemini "${ACC}" --cooldown-dir "${COOLDOWN_DIR}")"
+    [[ "${CD_LEFT}" == "0" ]] || die "COOLDOWN: gemini-${ACC} (${CD_LEFT}s left)." 75
+  fi
+  CMD=("${CLI_BIN}" -p "${PROMPT}" --model "${MODEL}")
+  [[ "${PLAN_MODE}" != 1 ]] || CMD+=(--approval-mode plan)
+  [[ "${JSON_MODE}" != 1 ]] || CMD+=(--output-format json)
+  set +e
+  (
+    cd "${RUN_CWD}"
+    unset CLAUDE_CONFIG_DIR CODEX_HOME CLINE_DIR
+    export GEMINI_CLI_HOME="${PROFILE_HOME}"
+    exec python3 -B "${PLATFORM_HELPER}" run-timeout "${TIMEOUT}" -- ${CMD[@]+"${CMD[@]}"}
+  ) >"${TMP_RUN}/out" 2>"${TMP_RUN}/err"
+  RC=$?
+  set -e
+  QUOTA_CLASS="$(np classify-quota gemini "${RC}" "${TMP_RUN}/out" "${TMP_RUN}/err")"
+  if [[ "${QUOTA_CLASS}" == "safe" || "${QUOTA_CLASS}" == "unsafe" ]]; then
+    np cooldown gemini "${ACC}" "${COOLDOWN_SEC}" --cooldown-dir "${COOLDOWN_DIR}"
+    if [[ "${QUOTA_CLASS}" == "safe" && "${ACCOUNT}" == "auto" ]]; then
+      continue
+    fi
+    [[ ! -s "${TMP_RUN}/out" ]] || cat "${TMP_RUN}/out"
+    [[ ! -s "${TMP_RUN}/err" ]] || cat "${TMP_RUN}/err" >&2
+    exit 75
+  fi
+  cat "${TMP_RUN}/out"
+  [[ ! -s "${TMP_RUN}/err" ]] || cat "${TMP_RUN}/err" >&2
+  exit "${RC}"
+done
+die "QUOTA_EXHAUSTED: All ready Gemini accounts hit quota." 75

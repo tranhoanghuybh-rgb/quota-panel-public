@@ -5,10 +5,11 @@ import { join } from 'node:path';
 
 export const WINDOWS_ALLOWLIST = Object.freeze([
   'SKILL.md', 'anthropic_adapter.py', 'api_bridge.py', 'bridge_budget.py', 'bridge_events.py', 'bridge_pools.py',
-  'bridge_slots.py', 'bridge_state.py', 'cline_bridge.py', 'cline_profiles.py', 'codex_bridge.py', 'credentials.py',
-  'discovery.py', 'launch.py', 'lease.py', 'locks.py', 'orch.py', 'paths.py', 'process.py', 'receipt.py',
-  'registry.py', 'repo_map.py', 'routing.py', 'rpc.py', 'rule.py', 'setup.py', 'skill_deploy.py', 'sync.py',
-  'winfs.py', 'worker-orchestrator.md', 'worker_bridge.py',
+  'bridge_slots.py', 'bridge_state.py', 'claude_bridge.py', 'cline_bridge.py', 'cline_profiles.py',
+  'codex_bridge.py', 'credentials.py', 'discovery.py', 'gemini_bridge.py', 'launch.py', 'lease.py', 'locks.py',
+  'native_profiles.py', 'orch.py', 'paths.py', 'process.py', 'receipt.py', 'registry.py', 'repo_map.py',
+  'routing.py', 'rpc.py', 'rule.py', 'setup.py', 'skill_deploy.py', 'sync.py', 'winfs.py',
+  'worker-orchestrator.md', 'worker_bridge.py',
 ]);
 
 export const LEGACY_WINDOWS_ALLOWLIST_V103 = Object.freeze([

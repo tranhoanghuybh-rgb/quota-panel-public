@@ -71,7 +71,7 @@ platform_helper="$package/bin/bridge_platform.py"
 prefix=$(python3 -B "$platform_helper" realpath-m "$prefix")
 user_home=$(python3 -B "$platform_helper" realpath-m "$HOME")
 case "$prefix/" in
-  "$user_home"/.local/state/agent-bridge/*|"$user_home"/.config/agent-bridge/*|"$user_home"/.codex*/*|"$user_home"/.cline*/*)
+  "$user_home"/.local/state/agent-bridge/*|"$user_home"/.config/agent-bridge/*|"$user_home"/.codex*/*|"$user_home"/.cline*/*|"$user_home"/.claude*/*)
     echo "Prefix nằm trong vùng dữ liệu được bảo vệ." >&2
     exit 1 ;;
 esac

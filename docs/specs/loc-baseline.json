@@ -28,18 +28,18 @@
     "src/windows-payload.mjs": 163,
     "src/worker-client.mjs": 223,
     "worker-orchestrator/bin/api-bridge": 137,
-    "worker-orchestrator/bin/bridge_pools.py": 1074,
+    "worker-orchestrator/bin/bridge_pools.py": 1068,
     "worker-orchestrator/bin/bridge_slots.py": 289,
     "worker-orchestrator/bin/bridge_state.py": 281,
     "worker-orchestrator/bin/cline-bridge": 280,
     "worker-orchestrator/bin/codex-bridge": 690,
-    "worker-orchestrator/bin/worker-bridge": 571,
+    "worker-orchestrator/bin/worker-bridge": 570,
     "worker-orchestrator/fixtures.py": 35,
     "worker-orchestrator/install.sh": 226,
     "worker-orchestrator/sync-from-global.sh": 21,
     "worker-orchestrator/uninstall.sh": 62,
     "worker-orchestrator/windows/api_bridge.py": 286,
-    "worker-orchestrator/windows/bridge_pools.py": 471,
+    "worker-orchestrator/windows/bridge_pools.py": 470,
     "worker-orchestrator/windows/bridge_slots.py": 171,
     "worker-orchestrator/windows/bridge_state.py": 258,
     "worker-orchestrator/windows/cline_bridge.py": 413,
@@ -59,6 +59,6 @@
     "worker-orchestrator/windows/setup.py": 544,
     "worker-orchestrator/windows/sync.py": 294,
     "worker-orchestrator/windows/winfs.py": 432,
-    "worker-orchestrator/windows/worker_bridge.py": 380
+    "worker-orchestrator/windows/worker_bridge.py": 375
   }
 }

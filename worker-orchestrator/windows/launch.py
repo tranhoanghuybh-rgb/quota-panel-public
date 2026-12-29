@@ -12,6 +12,8 @@ _COMMANDS = {
     "worker-bridge": "worker_bridge",
     "codex-bridge": "codex_bridge",
     "cline-bridge": "cline_bridge",
+    "claude-bridge": "claude_bridge",
+    "gemini-bridge": "gemini_bridge",
     "api-bridge": "api_bridge",
     "orch": "orch",
     "repo-map": "repo_map",

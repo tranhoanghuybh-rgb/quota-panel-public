@@ -20,9 +20,12 @@ bins=(
   bridge_pools.py
   bridge_slots.py
   bridge_state.py
+  claude-bridge
   cline-bridge
   cline_profiles.py
   codex-bridge
+  gemini-bridge
+  native_profiles.py
   orch
   repo-map
   repo_map.mjs
