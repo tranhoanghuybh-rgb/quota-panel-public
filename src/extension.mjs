@@ -1,11 +1,8 @@
 import * as vscode from 'vscode';
-import { execFile } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
 import { constants, lstatSync, unwatchFile, watchFile } from 'node:fs';
-import { access, lstat, readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 import { browserArguments, discoverBrowsers, windowsBrowserArguments } from './browsers.mjs';
 import { createBrowserLogin, createWindowsBrowserLogin } from './browser-login.mjs';
 import { listAccounts } from './bridge.mjs';
@@ -19,6 +16,11 @@ import { readRule, saveRule, setRuleEnabled } from './rule.mjs';
 import { createPlatform } from './platform.mjs';
 import { createWorkerClient } from './worker-client.mjs';
 import { buildReadOnlySnapshot } from './quota-view.mjs';
+import {
+  connectWindowsWorker, createActionRegistry, formatActionError, formatStatusSummary,
+  hasFields, prepareWindowsActionArgs, registryActions, renderWebviewHtml,
+  resolveWindowsPython, validateActionMessage, windowsSnapshot, workerActions,
+} from './host-actions.mjs';
 
 const viewId = 'quota-panel.accounts';
 const browserPreference = 'quota-panel.loginBrowser';
@@ -26,90 +28,10 @@ const title = 'Quota tài khoản';
 const configureDeepSeekCommand = 'quota-panel.configureDeepSeek';
 const deepSeekSecret = 'deepseek-official@https://api.deepseek.com';
 const readOnlyMessage = 'Thao tác này chưa được hỗ trợ trong chế độ xem quota trên Windows.';
-const number = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
 
-const actions = new Map([
-  ['readRule', [[], () => true, () => readRule()]],
-  ['saveRule', [['text'], ({ text }) => typeof text === 'string' &&
-    Buffer.byteLength(text) <= 1024 * 1024, (revision, { text }) => saveRule(revision, text)]],
-  ['setRuleEnabled', [['enabled'], ({ enabled }) => typeof enabled === 'boolean',
-    (revision, { enabled }) => setRuleEnabled(revision, enabled)]],
-  ['savePriority', [['order'], ({ order }) => Array.isArray(order) &&
-    order.every(id => typeof id === 'string'), (revision, { order }) => savePriority(revision, order)]],
-  ['savePool', [['pool', 'create'], ({ pool, create }) => pool !== null &&
-    typeof pool === 'object' && !Array.isArray(pool) && typeof create === 'boolean',
-    (revision, { pool, create }) => savePool(revision, pool, { create })]],
-  ['configureCline', [['id'], ({ id }) => typeof id === 'string', null]],
-  ['restoreCard', [['id'], ({ id }) => typeof id === 'string', (revision, { id }) => restoreCard(revision, id)]],
-  ['deletePool', [['id'], ({ id }) => typeof id === 'string', (revision, { id }) => deletePool(revision, id)]],
-]);
-
-function hasFields(value, fields) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
-    Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));
-}
-
-const workerActions = new Map([
-  ['readRule', 'rule.read'],
-  ['saveRule', 'rule.save'],
-  ['setRuleEnabled', 'rule.enable'],
-  ['savePriority', 'priority.save'],
-  ['savePool', 'pools.save'],
-  ['restoreCard', 'pools.restore'],
-  ['deletePool', 'pools.delete'],
-]);
-const registryActions = new Set(['savePriority', 'savePool', 'deletePool', 'restoreCard', 'configureCline']);
-const poolFields = ['id', 'name', 'engine', 'provider', 'model', 'base_url', 'key_env', 'max_parallel', 'enabled'];
-const runExecutable = promisify(execFile);
-
-async function* windowsPythonCandidates(platform, env, run) {
-  const { pathApi } = platform;
-  if (/^[a-z]:[\\/]/i.test(env.SYSTEMROOT ?? '')) {
-    const reg = pathApi.join(env.SYSTEMROOT, 'System32', 'reg.exe');
-    for (const hive of ['HKCU', 'HKLM']) {
-      const output = await run(reg, ['query', hive + '\\Software\\Python', '/s', '/v', 'ExecutablePath']);
-      for (const match of output.matchAll(/^\s*ExecutablePath[ \t]+REG_SZ[ \t]+(.+?)\s*$/gm)) yield match[1];
-    }
-  }
-  for (const directory of (env.PATH ?? '').split(';')) {
-    if (/^[a-z]:[\\/]/i.test(directory)) yield pathApi.join(directory, 'python.exe');
-  }
-}
-
-async function resolveWindowsPython(platform, versionDir, manifest, signal) {
-  const { pathApi } = platform;
-  const env = platform.safeEnv();
-  const run = async (file, args) => {
-    try {
-      const { stdout } = await runExecutable(file, args, {
-        cwd: versionDir, env, signal, windowsHide: true, timeout: 5000, maxBuffer: 256 * 1024,
-      });
-      return stdout;
-    } catch { return ''; }
-  };
-  const candidates = manifest.runtime
-    ? [pathApi.join(versionDir, 'runtime', 'python.exe')]
-    : windowsPythonCandidates(platform, env, run);
-  const arch = { x64: 'win-amd64', arm64: 'win-arm64' }[manifest.arch];
-  if (!arch) return null;
-  const probe = [
-    'import sys, sysconfig, ssl, sqlite3, ctypes, msvcrt, encodings',
-    'assert sys.version_info[:2] >= (3, 11) and sys.flags.isolated and sys.dont_write_bytecode',
-    `assert sysconfig.get_platform() == '${arch}'`,
-    'print("quota-panel-python-ok")',
-  ].join('; ');
-  const seen = new Set();
-  for await (const file of candidates) {
-    if (signal.aborted) return null;
-    if (!/^[a-z]:[\\/]/i.test(file) || pathApi.basename(file).toLowerCase() !== 'python.exe' ||
-        /[\\/]WindowsApps[\\/]/i.test(file) || seen.has(file.toLowerCase()) ||
-        (!manifest.runtime && pathApi.dirname(pathApi.resolve(file)).toLowerCase() === versionDir.toLowerCase())) continue;
-    seen.add(file.toLowerCase());
-    if (!(await lstat(file).catch(() => null))?.isFile()) continue;
-    if ((await run(file, ['-I', '-B', '-X', 'utf8', '-c', probe])).trim() === 'quota-panel-python-ok') return file;
-  }
-  return null;
-}
+const actions = createActionRegistry({
+  readRule, saveRule, setRuleEnabled, savePriority, savePool, restoreCard, deletePool,
+});
 
 export function activate(context, {
   platform = createPlatform(), makeInstaller = createBridgeInstaller,
@@ -128,34 +50,18 @@ export function activate(context, {
       { modal: true }, 'Cài đặt',
     )) === 'Cài đặt',
   });
-  const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left);
-  status.name = title;
-  status.command = `${viewId}.focus`;
-  status.text = '$(dashboard) Quota…';
+  const status = Object.assign(vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left), {
+    name: title, command: `${viewId}.focus`, text: '$(dashboard) Quota…',
+  });
   status.show();
   const poolLog = vscode.window.createOutputChannel('Quota Panel');
   context.subscriptions.push(poolLog);
 
-  let webview;
-  let activeView;
-  let balanceRequest = 0;
-  let balancesById = {};
-  let quota;
-  let snapshot;
-  let phaseASnapshot;
-  let workerClient;
-  let workerDigest;
-  let bridgeStatusSequence = 0;
+  let webview, activeView, quota, snapshot, phaseASnapshot, workerClient, workerDigest;
+  let balanceRequest = 0, balancesById = {}, bridgeStatusSequence = 0;
   let sequence = 0, snapshotSequence = 0, registryMutationSequence = 0;
-  let refresh;
-  let terminal;
-  let browserLogin;
-  let loginUrl;
-  let choosingBrowser = false;
-  let loginChoice;
-  let stopped = false;
-
-  let editingApi = false;
+  let refresh, terminal, browserLogin, loginUrl, loginChoice;
+  let choosingBrowser = false, stopped = false, editingApi = false;
   const windowsReads = isWindows ? new AbortController() : undefined;
   const balanceReader = isWindows ? createBalanceReader({
     bridge: () => readDirectBalance({
@@ -194,22 +100,25 @@ export function activate(context, {
     }
   }
 
+  async function confirmAndPromptKey(confirmMessage, origin) {
+    const confirmed = await vscode.window.showWarningMessage(confirmMessage, { modal: true }, 'Lưu');
+    if (confirmed !== 'Lưu') return undefined;
+    if (!origin) return '';
+    return vscode.window.showInputBox({
+      title: 'Khóa API',
+      prompt: `Nhập khóa cho ${origin} hoặc để trống để giữ khóa đã lưu.`,
+      password: true,
+      ignoreFocusOut: true,
+    });
+  }
+
   async function saveApiWithConfirmation(revision, pool, create) {
     if (editingApi) return;
     editingApi = true;
     try {
       const origin = await apiCredentialOrigin(pool);
-      const confirmed = await vscode.window.showWarningMessage(
-        origin ? `Lưu cấu hình API ${pool.id} cho ${origin}?` : `Lưu cấu hình API ${pool.id}?`,
-        { modal: true }, 'Lưu',
-      );
-      if (confirmed !== 'Lưu') return;
-      const key = origin ? await vscode.window.showInputBox({
-        title: 'Khóa API',
-        prompt: `Nhập khóa cho ${origin} hoặc để trống để giữ khóa đã lưu.`,
-        password: true,
-        ignoreFocusOut: true,
-      }) : '';
+      const prompt = origin ? `Lưu cấu hình API ${pool.id} cho ${origin}?` : `Lưu cấu hình API ${pool.id}?`;
+      const key = await confirmAndPromptKey(prompt, origin);
       if (key === undefined) return;
       return await savePool(revision, pool, { create, credential: key, origin });
     } finally {
@@ -230,22 +139,16 @@ export function activate(context, {
         ['base_url', 'URL HTTPS'],
       ];
       const pool = { version: 1, id, name: row.name, engine: 'cline', enabled: row.enabled, key_env: null };
-      for (const [field, title, validateInput] of fields) {
+      for (const [field, fieldTitle, validateInput] of fields) {
         const value = await vscode.window.showInputBox({
-          title: `Cài đặt Cline · ${title}`, value: String(row[field] ?? ''), validateInput,
+          title: `Cài đặt Cline · ${fieldTitle}`, value: String(row[field] ?? ''), validateInput,
         });
         if (value === undefined) return;
         pool[field] = field === 'max_parallel' ? Number(value) : value.trim() || null;
       }
       const origin = await clineCredentialOrigin(pool);
-      const confirmed = await vscode.window.showWarningMessage(
-        origin ? `Lưu cài đặt Cline ${id} cho ${origin}?` : `Lưu cài đặt Cline ${id}?`, { modal: true }, 'Lưu',
-      );
-      if (confirmed !== 'Lưu') return;
-      const key = origin ? await vscode.window.showInputBox({
-        title: 'Khóa API', prompt: `Nhập khóa cho ${origin} hoặc để trống để giữ khóa đã lưu.`,
-        password: true, ignoreFocusOut: true,
-      }) : '';
+      const prompt = origin ? `Lưu cài đặt Cline ${id} cho ${origin}?` : `Lưu cài đặt Cline ${id}?`;
+      const key = await confirmAndPromptKey(prompt, origin);
       if (key === undefined) return;
       return await configureCline(revision, pool, key, origin);
     } finally {
@@ -331,11 +234,6 @@ export function activate(context, {
     publish();
   }
 
-  function windowsSnapshot(registry) {
-    return { ...registry, canReadQuota: true, canReadBalance: true, canLogin: true,
-      canInstall: undefined, canOrchestrate: true, canToggleRule: true };
-  }
-
   async function refreshWindowsSnapshot(pollSequence = sequence) {
     const client = workerClient;
     let registry;
@@ -350,37 +248,10 @@ export function activate(context, {
 
   async function postWindowsBridgeStatus(panel, result, reconnect = false) {
     const request = ++bridgeStatusSequence;
-    const pointer = platform.agentBridgeCurrentJson();
-    const readPointer = async () => JSON.parse(await readFile(pointer, 'utf8')).digest;
-    const digest = await readPointer().catch(() => undefined);
-    let state = result?.installed === false ? result : await installer.bridgeStatus();
-    let client;
-    if (state.installed) {
-      try {
-        if (await readPointer() !== digest) throw new Error('Worker pointer changed');
-        if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error('Invalid worker pointer');
-        if (!reconnect && digest === workerDigest) {
-          client = workerClient;
-        } else {
-          const versionDir = platform.pathApi.join(platform.agentBridgeVersionsDir(), digest);
-          const bytes = await readFile(platform.pathApi.join(versionDir, 'manifest.json'));
-          if (createHash('sha256').update(bytes).digest('hex') !== digest) throw new Error('Invalid worker manifest');
-          const pythonExe = await resolvePython(platform, versionDir, JSON.parse(bytes), windowsReads.signal);
-          if (!pythonExe) {
-            state = { ...state, installed: false, state: 'damaged', reason: 'PYTHON_MISSING' };
-          } else if (await readPointer() === digest) {
-            const candidate = makeWorkerClient({
-              pythonExe, launchPy: platform.agentBridgeLaunchPy(), env: platform.safeEnv(),
-            });
-            const checked = await candidate.call('bridge.status', {}, { signal: windowsReads.signal });
-            if (checked.installed === true && checked.state === 'ready' && await readPointer() === digest) {
-              client = candidate;
-            }
-          }
-        }
-      } catch { /* Keep quota available if the installation cannot be opened. */ }
-      if (!client && state.installed) state = { ...state, installed: false, state: 'damaged', reason: 'INTEGRITY' };
-    }
+    const { state, client, digest } = await connectWindowsWorker({
+      platform, installer, result, reconnect, currentDigest: workerDigest, currentClient: workerClient,
+      resolvePython, makeWorkerClient, signal: windowsReads.signal,
+    });
     if (stopped || request !== bridgeStatusSequence) return;
     if (state.state !== 'installing') {
       workerClient = client;
@@ -397,17 +268,7 @@ export function activate(context, {
     if (!client || !workerActions.has(type) || (registryActions.has(type) && !snapshot?.canWrite)) {
       throw new Error(readOnlyMessage);
     }
-    const args = type === 'readRule' ? {} : { ...payload, revision };
-    if (type === 'savePool') {
-      let pool = payload.pool;
-      if (!payload.create && hasFields(pool, ['id', 'enabled'])) {
-        if (snapshot.revision !== revision) throw Object.assign(new Error(), { code: 'CONFLICT' });
-        const row = snapshot.rows.find(item => item.id === pool.id);
-        if (!row || typeof pool.enabled !== 'boolean') throw new Error('Yêu cầu không hợp lệ.');
-        pool = { ...row, enabled: pool.enabled };
-      }
-      args.pool = { version: 1, ...Object.fromEntries(poolFields.map(field => [field, pool[field]])) };
-    }
+    const args = prepareWindowsActionArgs(type, revision, payload, snapshot);
     const result = await client.call(workerActions.get(type), args, { signal: windowsReads.signal });
     if (client !== workerClient || stopped) throw Object.assign(new Error(), { code: 'CONFLICT' });
     return registryActions.has(type) ? windowsSnapshot(result) : result;
@@ -442,19 +303,9 @@ export function activate(context, {
       if (stopped) return;
       quota = { ...quota, accounts, antigravity };
       snapshotSequence = ++sequence;
-      if (isWindows) {
-        status.text = workerClient ? '$(dashboard) Quota' : '$(dashboard) Quota · Chỉ xem';
-        status.tooltip = 'Quota tài khoản trên Windows';
-      } else if (accounts) {
-        const ready = accounts.filter(account => account.status === 'READY').length;
-        const remaining = accounts.flatMap(account => account.quota.map(window => 100 - window.usedPercent));
-        const minimum = remaining.length ? `${number.format(Math.min(...remaining))}%` : 'N/A';
-        status.text = `$(dashboard) ${ready} READY · ${minimum}`;
-        status.tooltip = 'Quota tài khoản · Mức còn lại thấp nhất của Codex';
-      } else {
-        status.text = '$(warning) Quota lỗi';
-        status.tooltip = 'Không đọc được Worker Bridge. Tự thử lại sau 60 giây.';
-      }
+      const summary = formatStatusSummary(accounts, { isWindows, hasWorkerClient: Boolean(workerClient) });
+      status.text = summary.text;
+      status.tooltip = summary.tooltip;
       publish();
     });
     refresh = Promise.all([registryUpdate, clineUpdate, accountsUpdate]).finally(() => { refresh = undefined; });
@@ -467,9 +318,9 @@ export function activate(context, {
 
   async function chooseBrowser(token) {
     const saved = isWindows ? undefined : context.globalState.get(browserPreference);
-    const installed = isWindows || process.platform === 'linux' ? await discoverBrowsers() : [];
+    const installed = isWindows || process.platform === 'linux' || process.platform === 'darwin' ? await discoverBrowsers() : [];
     if (token?.isCancellationRequested) return {};
-    if (!installed.length) return { message: 'Không tìm thấy trình duyệt được hỗ trợ trên Linux.' };
+    if (!installed.length) return { message: 'Không tìm thấy trình duyệt được hỗ trợ trên máy này.' };
 
     const rememberedBrowser = installed.find(browser => browser.id === saved?.browser);
     const browserOptions = rememberedBrowser
@@ -506,6 +357,12 @@ export function activate(context, {
     return { browser, profile: profileChoice.profile, privateWindow: mode.privateWindow };
   }
 
+  function disposeFailedTerminal() {
+    const failedTerminal = terminal;
+    terminal = undefined;
+    failedTerminal?.dispose();
+  }
+
   async function runWindowsLogin(login, args) {
     try {
       await vscode.window.withProgress({
@@ -528,15 +385,11 @@ export function activate(context, {
           } else if (result === 'failed') {
             void vscode.window.showErrorMessage('Đăng nhập Codex thất bại.');
           }
-        } finally {
-          cancellation.dispose();
-        }
+        } finally { cancellation.dispose(); }
       });
     } catch {
       if (!stopped) void vscode.window.showErrorMessage('Không mở được phiên đăng nhập Codex.');
-      const failedTerminal = terminal;
-      terminal = undefined;
-      failedTerminal?.dispose();
+      disposeFailedTerminal();
     } finally {
       if (!terminal && browserLogin === login) {
         await login.dispose();
@@ -546,12 +399,8 @@ export function activate(context, {
   }
 
   async function addAccount() {
-    if (stopped) return '';
-    if (terminal) {
-      terminal.show();
-      return 'Terminal thêm tài khoản đang mở.';
-    }
-    if (choosingBrowser) return '';
+    if (stopped || choosingBrowser) return '';
+    if (terminal) { terminal.show(); return 'Terminal thêm tài khoản đang mở.'; }
     if (isWindows && browserLogin) return 'Phiên đăng nhập Codex đang chạy.';
     choosingBrowser = true;
     try {
@@ -578,20 +427,12 @@ export function activate(context, {
           publishLoginUrl();
         });
       }
-      if (stopped) {
-        await browserLogin.dispose();
-        browserLogin = undefined;
-        return '';
-      }
+      if (stopped) { await browserLogin.dispose(); browserLogin = undefined; return ''; }
       terminal = vscode.window.createTerminal(browserLogin.options);
       terminal.show();
       return 'Hoàn tất đăng nhập trong trình duyệt. Tài khoản sẽ xuất hiện ở lần cập nhật tiếp theo.';
     } catch {
-      if (isWindows) {
-        const failedTerminal = terminal;
-        terminal = undefined;
-        failedTerminal?.dispose();
-      }
+      if (isWindows) disposeFailedTerminal();
       await browserLogin?.dispose();
       browserLogin = undefined;
       return isWindows ? 'Không mở được terminal đăng nhập Codex.'
@@ -685,17 +526,13 @@ export function activate(context, {
             }
             return;
           }
-          const action = actions.get(message?.type);
-          if (action) {
-            const { type, requestId, revision, payload } = message;
-            if (typeof requestId !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(requestId)) return;
-            const [fields, validate, execute] = action;
+          const checked = validateActionMessage(message, actions);
+          if (checked) {
+            if (checked.drop) return;
+            const { type, requestId, revision, payload, execute } = checked;
             const respond = data => panel.postMessage({ type: 'hostResponse', action: type, requestId, ...data });
-            if (!hasFields(message, ['type', 'requestId', 'revision', 'payload']) ||
-                !(type === 'readRule' ? revision === null :
-                  typeof revision === 'string' && /^[a-f0-9]{64}$/.test(revision)) ||
-                !hasFields(payload, fields) || !validate(payload)) {
-              void respond({ status: 'error', message: 'Yêu cầu không hợp lệ.' });
+            if (!checked.valid) {
+              void respond({ status: 'error', message: checked.message });
               return;
             }
             let result;
@@ -711,13 +548,7 @@ export function activate(context, {
                 return;
               }
             } catch (error) {
-              const conflict = isWindows ? error.code === 'CONFLICT' : /conflict|revision|already exists/i.test(error.message);
-              void respond({
-                status: conflict ? 'conflict' : 'error',
-                message: conflict ? 'Dữ liệu đã thay đổi. Hãy tải lại.' : isWindows
-                  ? (error.message === readOnlyMessage ? readOnlyMessage : 'Không thực hiện được thao tác. Hãy thử lại.')
-                  : error.message,
-              });
+              void respond(formatActionError(error, { isWindows, readOnlyMessage }));
               return;
             }
             if (type === 'deletePool') poolLog.appendLine(`${new Date().toISOString()} Đã xóa cấu hình pool.`);
@@ -805,13 +636,7 @@ export function activate(context, {
         });
         try {
           const html = await readFile(join(context.extensionPath, 'dist', 'panel-vscode.html'), 'utf8');
-          const page = isWindows ? html
-            .replace('</style>', `
-              #configure-deepseek { display: inline-flex; align-items: center; min-height: 24px; padding: 0 4px; }
-              </style>`)
-            .replace('<button id="add"', `<a id="configure-deepseek" href="command:${configureDeepSeekCommand}">Cấu hình DeepSeek</a><button id="add"`)
-            : html;
-          panel.html = page.replace("default-src 'none';", "default-src 'none'; img-src data:;").replaceAll('__QUOTA_NONCE__', randomBytes(18).toString('base64'));
+          panel.html = renderWebviewHtml(html, { isWindows, configureDeepSeekCommand });
         } catch {
           panel.html = '<p>Không tải được giao diện Quota tài khoản.</p>';
         }

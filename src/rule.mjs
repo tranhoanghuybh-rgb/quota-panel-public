@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { augmentPosixPath } from './platform-paths.mjs';
 
 const worker = String.raw`
 import ctypes, errno, fcntl, hashlib, json, os, secrets, stat, sys
@@ -70,16 +71,21 @@ def read_rule(rule_dir, group_dir):
     return result, data
 
 def rename_exclusive(source_dir, source, target_dir, target):
-    rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
-    if rename is None:
-        raise ValueError("Exclusive rule rename unavailable")
-    if rename(source_dir, os.fsencode(source), target_dir, os.fsencode(target), 1):
+    rename = None if sys.platform == "darwin" else getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if rename is not None:
+        if not rename(source_dir, os.fsencode(source), target_dir, os.fsencode(target), 1): return
         code = ctypes.get_errno()
-        if code == errno.EXDEV:
-            raise ValueError("Rule paths are on different devices")
-        if code == errno.EEXIST:
-            raise ValueError("Rule conflict")
-        raise OSError(code, "Rule rename failed")
+        if code == errno.EXDEV: raise ValueError("Rule paths are on different devices")
+        if code == errno.EEXIST: raise ValueError("Rule conflict")
+        if code not in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP): raise OSError(code, "Rule rename failed")
+    try:
+        os.link(source, target, src_dir_fd=source_dir, dst_dir_fd=target_dir, follow_symlinks=False)
+    except FileExistsError:
+        raise ValueError("Rule conflict")
+    except OSError as err:
+        if err.errno == errno.EXDEV: raise ValueError("Rule paths are on different devices")
+        raise
+    os.unlink(source, dir_fd=source_dir)
 
 def write_atomic(parent, name, data, exclusive=False):
     temporary = ".rule-" + secrets.token_hex(16)
@@ -172,7 +178,8 @@ except OSError:
 
 function requestRule(request) {
   return new Promise((resolve, reject) => {
-    const child = spawn('python3', ['-B', '-c', worker], { stdio: ['pipe', 'pipe', 'ignore'] });
+    const env = { ...process.env, PATH: augmentPosixPath(process.env) };
+    const child = spawn('python3', ['-B', '-c', worker], { stdio: ['pipe', 'pipe', 'ignore'], env });
     let output = '';
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', chunk => { output += chunk; });
@@ -182,10 +189,7 @@ function requestRule(request) {
       try {
         if (code !== 0) throw new Error();
         const response = JSON.parse(output);
-        if (response.error) {
-          reject(new Error(response.error));
-          return;
-        }
+        if (response.error) { reject(new Error(response.error)); return; }
         resolve(response.result);
       } catch {
         reject(new Error('Rule operation unavailable'));
@@ -195,28 +199,19 @@ function requestRule(request) {
   });
 }
 
-async function requestWindowsRule(workerClient, action, args) {
-  const unavailable = () => Object.assign(new Error('ORCHESTRATOR_UNAVAILABLE'), {
-    code: 'ORCHESTRATOR_UNAVAILABLE',
-  });
-  if (typeof workerClient?.call !== 'function') throw unavailable();
+const conflictCodes = new Set(['CONFLICT', 'REVISION_MISMATCH']);
+const unavailCodes = new Set(['ORCHESTRATOR_UNAVAILABLE', 'UNAVAILABLE', 'PYTHON_MISSING', 'RPC_SPAWN_ERROR']);
 
+async function requestWindowsRule(workerClient, action, args) {
+  const unavailable = () => Object.assign(new Error('ORCHESTRATOR_UNAVAILABLE'), { code: 'ORCHESTRATOR_UNAVAILABLE' });
+  if (typeof workerClient?.call !== 'function') throw unavailable();
   let result;
   try {
     result = await workerClient.call(action, args);
   } catch (error) {
-    switch (error?.code) {
-      case 'CONFLICT':
-      case 'REVISION_MISMATCH':
-        throw new Error('Rule conflict');
-      case 'ORCHESTRATOR_UNAVAILABLE':
-      case 'UNAVAILABLE':
-      case 'PYTHON_MISSING':
-      case 'RPC_SPAWN_ERROR':
-        throw unavailable();
-      default:
-        throw error;
-    }
+    if (conflictCodes.has(error?.code)) throw new Error('Rule conflict');
+    if (unavailCodes.has(error?.code)) throw unavailable();
+    throw error;
   }
   const { state, revision, text } = result;
   return { state, revision, text };

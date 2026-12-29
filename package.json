@@ -1,7 +1,7 @@
 {
   "name": "quota-panel",
-  "displayName": "Quota tài khoản",
-  "description": "Theo dõi trạng thái Worker Bridge, quota Codex và mức sử dụng Cline.",
+  "displayName": "%displayName%",
+  "description": "%description%",
   "version": "1.0.3",
   "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
@@ -11,7 +11,8 @@
     "vscode": "^1.104.0"
   },
   "extensionKind": [
-    "ui"
+    "ui",
+    "workspace"
   ],
   "main": "./dist/extension.cjs",
   "activationEvents": [
@@ -25,7 +26,7 @@
       "activitybar": [
         {
           "id": "quota-panel",
-          "title": "Quota tài khoản",
+          "title": "%viewContainer.title%",
           "icon": "src/activity.svg"
         }
       ]
@@ -34,7 +35,7 @@
       "quota-panel": [
         {
           "id": "quota-panel.accounts",
-          "name": "Quota tài khoản",
+          "name": "%view.accounts.name%",
           "type": "webview"
         }
       ]
@@ -46,6 +47,8 @@
   },
   "files": [
     "LICENSE",
+    "package.nls.json",
+    "package.nls.vi.json",
     "dist/extension.cjs",
     "dist/panel-vscode.html",
     "src/activity.svg",

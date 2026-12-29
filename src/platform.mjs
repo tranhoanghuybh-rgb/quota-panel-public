@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import { homedir } from 'node:os';
 import { posix, win32 } from 'node:path';
+import { augmentPosixPath, resolvePosixCodexBinary } from './platform-paths.mjs';
 
 export function codexProfileNumber(id) {
   const match = typeof id === 'string' && /^codex([1-9]\d*)$/.exec(id);
@@ -42,7 +43,7 @@ export function createPlatform({ platform = process.platform, arch = process.arc
     try {
       if (isWindows) return filesystem.statSync(file).isFile();
       filesystem.accessSync(file, fs.constants.X_OK);
-      return true;
+      return typeof filesystem.statSync === 'function' ? filesystem.statSync(file).isFile() : true;
     } catch {
       return false;
     }
@@ -57,11 +58,7 @@ export function createPlatform({ platform = process.platform, arch = process.arc
   function resolveCodexBinary() {
     const home = homeDir();
     if (!isWindows) {
-      if (executable(env.CODEX_BIN_OVERRIDE)) return { command: env.CODEX_BIN_OVERRIDE, args: [] };
-      const extensions = editors.flatMap(directory => filesystem.globSync(join(home, directory,
-        'extensions', 'openai.chatgpt-*', 'bin', 'linux-x86_64', 'codex')))
-        .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
-      return { command: extensions.reverse().find(executable) ?? 'codex', args: [] };
+      return resolvePosixCodexBinary({ platform, arch, home, env, editors, filesystem, executable });
     }
 
     const paths = pathDirectories();
@@ -104,7 +101,9 @@ export function createPlatform({ platform = process.platform, arch = process.arc
   }
 
   function safeEnv() {
-    if (!isWindows) return { ...env };
+    if (!isWindows) {
+      return { ...env, PATH: augmentPosixPath(env, { platform, home: homeDir(), filesystem }) };
+    }
     const allowed = ['SYSTEMROOT', 'WINDIR', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH',
       'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'TEMP', 'TMP', 'LANG'];
     const selected = allowed.flatMap(name => {

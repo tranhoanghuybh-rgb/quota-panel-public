@@ -10,7 +10,7 @@ Thư mục `docs/specs/` là nguồn chân lý duy nhất (Single Source of Trut
 | `docs/specs/requirements.json` | Danh mục 31 yêu cầu chuẩn hóa (9 mảng lõi, AC, `code_paths`, `planned_code_paths`, `test_paths`, `planned_test_paths`). |
 | `docs/specs/traceability.md` | Ma trận truy vết 1:1 giữa Yêu cầu ↔ Mã nguồn ↔ Kiểm thử ↔ Đợt phát hành / Bằng chứng. |
 | `docs/specs/baseline-v1.0.3.json` | Mốc bất biến khóa SHA-256 của 13 tệp test `v1.0.3` tại commit `9c35885a0267098f91b8aa70614ebd94a5c398d5`. |
-| `docs/specs/loc-baseline.json` | Ngưỡng kích thước file (`200/300` dòng, hàm `40/80` dòng) và baseline ratchet cho 56 tệp nghiệp vụ hiện hữu (trong đó 17 tệp legacy `> 300` dòng). |
+| `docs/specs/loc-baseline.json` | Ngưỡng kích thước file (`200/300` dòng, hàm `40/80` dòng) và baseline ratchet cho 56 tệp nghiệp vụ hiện hữu (trong đó 16 tệp legacy `> 300` dòng). |
 | `docs/specs/exceptions.json` | Sổ đăng ký ngoại lệ có thời hạn (`review_date`); hiện chứa 4 ngoại lệ `public-hygiene` có hạn (`2027-01-15`) cho bộ rule legacy `v1.0.3` chờ làm sạch ở Đợt 1 (`ORCH-01`). File legacy `> 300` dòng đi theo ratchet trong `loc-baseline.json`. |
 | `docs/specs/payload-map.json` | Bản đồ đồng bộ `worker-orchestrator/` ↔ `resources/worker-orchestrator/` (31 cặp sao chép nguyên vẹn, 1 tệp `install.sh` dẫn xuất qua `src/build.mjs` khóa bởi `manifest.json`, và 2 tệp manifest). |
 
@@ -62,7 +62,7 @@ Thư mục `docs/specs/` là nguồn chân lý duy nhất (Single Source of Trut
 1. **Change/Sync Gate bắt buộc:** Mọi thay đổi chức năng phải gắn Requirement ID hợp lệ trong tin nhắn commit theo mẫu `<type>(<scope>): <mô tả> [<REQ-ID>]` (hoặc `[NO-SPEC-CHANGE]` cho refactor nội bộ không đổi hành vi). Khi tệp mới hoàn thành và có kiểm thử xanh, nâng đường dẫn từ `planned_code_paths`/`planned_test_paths` lên `code_paths`/`test_paths` trong `requirements.json` và đồng bộ `traceability.md`.
 2. **Cấm sửa ngược đặc tả:** Agent tuyệt đối không được tự ý sửa mô tả yêu cầu hoặc Acceptance Criteria để hợp thức hóa mã nguồn sai/thiếu khi chưa có phê duyệt của chủ dự án.
 3. **Ratchet kích thước file & Ngoại lệ (`exceptions.json`):**
-   - 17 tệp legacy hiện lớn hơn `300` dòng được quản lý bằng cơ chế ratchet trong `docs/specs/loc-baseline.json` (không được tăng dòng; chỉ được giữ nguyên hoặc giảm khi tách module).
+   - 16 tệp legacy hiện lớn hơn `300` dòng được quản lý bằng cơ chế ratchet trong `docs/specs/loc-baseline.json` (không được tăng dòng; chỉ được giữ nguyên hoặc giảm khi tách module).
    - Mọi ngoại lệ mới vượt giới hạn cứng (`> 300` dòng) bắt buộc phải đăng ký trong `docs/specs/exceptions.json` theo cấu trúc:
      `{ "path": "...", "rule": "...", "reason": "...", "owner": "...", "approved_by": "...", "review_date": "YYYY-MM-DD" }`.
    - Ngoại lệ quá hạn `review_date` sẽ bị chặn tự động ở `pre-commit`.

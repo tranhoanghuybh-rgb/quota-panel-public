@@ -1,16 +1,18 @@
 import { setupPanel, showQuota, setupManagement } from './panel.mjs';
+import { createHostIpc } from './panel/ipc.mjs';
 
 const host = acquireVsCodeApi();
+const ipc = createHostIpc(host, window);
 let finishLogin;
 const loginLink = document.querySelector('#login-link');
 const loginUrl = document.querySelector('#login-url');
 const loginMessage = document.querySelector('#login-message');
 
 document.querySelector('#open-login').addEventListener('click', () => {
-  host.postMessage({ type: 'openLoginUrl' });
+  ipc.post({ type: 'openLoginUrl' });
 });
 document.querySelector('#copy-login').addEventListener('click', () => {
-  host.postMessage({ type: 'copyLoginUrl' });
+  ipc.post({ type: 'copyLoginUrl' });
 });
 
 const restoreList = document.createElement('div');
@@ -36,30 +38,11 @@ function showHiddenCards(snapshot) {
   }
 }
 
-const pending = new Map();
-let nextRequestId = 0;
-
 export function requestHost(type, revision = null, payload = {}) {
-  const channel = type.endsWith('Rule') || type === 'setRuleEnabled' ? 'rule' : 'registry';
-  pending.get(channel)?.resolve({ status: 'superseded' });
-  const requestId = String(++nextRequestId);
-  return new Promise(resolve => {
-    pending.set(channel, { requestId, type, resolve });
-    host.postMessage({ type, requestId, revision, payload });
-  });
+  return ipc.requestHost(type, revision, payload);
 }
 
-window.addEventListener('message', ({ data }) => {
-  if (data?.type === 'hostResponse') {
-    for (const [channel, request] of pending) {
-      if (request.requestId === data.requestId && request.type === data.action) {
-        pending.delete(channel);
-        request.resolve(data);
-        break;
-      }
-    }
-    return;
-  }
+ipc.onMessage(data => {
   if (data.type === 'quota') {
     const capabilities = data.snapshot ?? {};
     const { canLogin = true } = capabilities;
@@ -91,6 +74,6 @@ window.addEventListener('message', ({ data }) => {
 const management = setupManagement(requestHost);
 setupPanel(() => new Promise(resolve => {
   finishLogin = resolve;
-  host.postMessage({ type: 'addAccount' });
+  ipc.post({ type: 'addAccount' });
 }), 'Đang chọn trình duyệt…');
-host.postMessage({ type: 'ready' });
+ipc.post({ type: 'ready' });

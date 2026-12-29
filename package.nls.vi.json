@@ -1,0 +1,9 @@
+{
+  "displayName": "Quota tài khoản",
+  "description": "Theo dõi hạn mức AI, tự động chuyển đổi giữa nhiều tài khoản và quản lý API Key ngay trong thanh bên.",
+  "viewContainer.title": "Quota tài khoản",
+  "view.accounts.name": "Quota tài khoản",
+  "command.configureDeepSeek.title": "Quota tài khoản: Cấu hình API Key DeepSeek",
+  "command.configureCline.title": "Quota tài khoản: Cấu hình tài khoản API Key",
+  "command.openQuickGuide.title": "Quota tài khoản: Hướng dẫn nhanh"
+}

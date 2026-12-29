@@ -4,7 +4,8 @@ import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { WINDOWS_ALLOWLIST, buildWindowsManifest } from './windows-payload.mjs';
 
-const html = await readFile(new URL('./panel.html', import.meta.url), 'utf8');
+const styles = await readFile(new URL('./panel/styles.css', import.meta.url), 'utf8');
+const html = (await readFile(new URL('./panel.html', import.meta.url), 'utf8')).replace('/* panel-styles */', () => `\n${styles}\n`);
 const dist = new URL('../dist/', import.meta.url);
 
 async function buildPanel(entry, output, nonce = '') {
@@ -103,7 +104,6 @@ async function buildWindowsOrchestrator() {
   const target = new URL('../resources/worker-orchestrator/windows/', import.meta.url);
   const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const manifest = buildWindowsManifest(fileURLToPath(source), { version });
-
   await mkdir(target, { recursive: true });
   await Promise.all(WINDOWS_ALLOWLIST.map(file =>
     copyFile(new URL(file, source), new URL(file, target))));

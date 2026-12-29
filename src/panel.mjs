@@ -86,6 +86,10 @@ if (typeof window.acquireVsCodeApi === 'function') {
 }
 
 const accounts = document.querySelector('#accounts');
+import {
+  balanceAmount, balanceStates, formatCompact, formatDollars, formatNumber, formatResetDate,
+  isCline, node, remainingForWindow, resetCountdown, statusSummary, syncNode,
+} from './panel/formatters.mjs';
 const state = document.querySelector('#state');
 const add = document.querySelector('#add');
 const loginMessage = document.querySelector('#login-message');
@@ -98,29 +102,6 @@ function updateStale() {
   if (staleMessage.textContent !== message) staleMessage.textContent = message;
 }
 const countdowns = new Map();
-const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
-const number = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
-function remainingForWindow(rows, minutes) {
-  const values = rows.filter(row => row.status === 'READY').flatMap(row => row.quota || []).filter(q => q.windowMinutes === minutes && Number.isFinite(q.usedPercent)).map(q => Math.max(0, Math.min(100, 100 - q.usedPercent)));
-  return values.length ? Math.min(...values) : null;
-}
-
-const dollars = new Intl.NumberFormat('vi-VN', {
-  style: 'currency', currency: 'USD', maximumFractionDigits: 8,
-});
-const resetDate = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
-const isCline = engine => /^cline(?:[-_]?[0-9]+)?$/i.test(engine);
-
-function resetCountdown(seconds) {
-  if (!seconds) return 'Đến giờ đặt lại';
-  const minutes = Math.floor(seconds / 60);
-  const days = Math.floor(minutes / 1440);
-  const hours = Math.floor(minutes / 60) % 24;
-  const mins = minutes % 60;
-  if (days) return `Đặt lại sau ${days} ngày${hours ? ` ${hours} giờ` : ''}`;
-  if (hours) return `Đặt lại sau ${hours} giờ${mins ? ` ${mins} phút` : ''}`;
-  return minutes ? `Đặt lại sau ${minutes} phút` : 'Đặt lại sau <1 phút';
-}
 
 function updateCountdowns() {
   for (const [element, { deadline, type }] of countdowns) {
@@ -129,13 +110,6 @@ function updateCountdowns() {
       ? resetCountdown(seconds)
       : `Hết quota · ${Math.floor(seconds / 60)} phút ${seconds % 60} giây`;
   }
-}
-
-function node(tag, text, className = '') {
-  const element = document.createElement(tag);
-  element.textContent = text;
-  element.className = className;
-  return element;
 }
 
 function appendCline(item, cline) {
@@ -176,13 +150,13 @@ function appendCline(item, cline) {
       ['Đầu vào chưa cache', 'inputTokens'], ['Đầu ra', 'outputTokens'],
       ['Đọc cache', 'cacheReadTokens'], ['Ghi cache', 'cacheWriteTokens'],
     ]) {
-      metric(label, period => [compact.format(period[key]), number.format(period[key])]);
+      metric(label, period => [formatCompact(period[key]), formatNumber(period[key])]);
     }
     metric('Chi phí ước tính (USD)', ({ estimatedUsd, unpriced }) => {
       if (estimatedUsd == null) return ['Chưa có giá', 'Chưa có giá'];
       const suffix = unpriced ? '*' : '';
       const amount = estimatedUsd > 0 && estimatedUsd < .01 ? '<0.01' : estimatedUsd.toFixed(2);
-      return [amount + suffix, dollars.format(estimatedUsd) + suffix];
+      return [amount + suffix, formatDollars(estimatedUsd) + suffix];
     }).className = 'cost';
     item.append(table);
     if (periods.some(period => period.unpriced && period.estimatedUsd != null)) {
@@ -194,27 +168,22 @@ function appendCline(item, cline) {
   }
 }
 
-const balanceStates = { loading: 'Đang tải', missing: 'Chưa cấu hình', auth: 'Khóa không hợp lệ hoặc đã hết hạn', forbidden: 'Không có quyền', offline: 'Mất kết nối', limited: 'Bị giới hạn, thử lại sau', invalid: 'Dữ liệu không hợp lệ', stale: 'Dữ liệu cũ', disabled: 'Đang tắt' };
-function balanceAmount(value) {
-  const [whole, fraction] = String(value).split('.');
-  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (fraction ? ',' + fraction : '');
-}
 function renderMini(kind, rows, quota, id) {
   const mini = node('span', '', 'pool-quota');
   if (kind === 'codex') {
     for (const minutes of [300, 10080]) {
       const value = remainingForWindow(rows, minutes);
-      const part = node('span', `${minutes === 300 ? '5g' : 'T'} ${value == null ? '—' : number.format(value) + '%'}`, 'pool-quota-part');
+      const part = node('span', `${minutes === 300 ? '5g' : 'T'} ${value == null ? '—' : formatNumber(value) + '%'}`, 'pool-quota-part');
       if (value != null) { part.style.setProperty('--quota', `${value}%`); part.dataset.level = value > 50 ? 'high' : value >= 20 ? 'medium' : 'low'; }
       mini.append(part);
     }
   } else if (kind === 'cline') {
     const today = quota?.cline?.usage?.today;
     let value = 'Chưa có giá';
-    if (today?.estimatedUsd != null) value = `${today.estimatedUsd > 0 && today.estimatedUsd < .01 ? '<0,01' : '≈' + number.format(today.estimatedUsd)} USD${today.unpriced ? '*' : ''}`;
-    else if (today?.unpriced && Number.isFinite(today.outputTokens)) mini.title = `Hôm nay · ${number.format(today.outputTokens)} token đầu ra · Chưa có giá`;
+    if (today?.estimatedUsd != null) value = `${today.estimatedUsd > 0 && today.estimatedUsd < .01 ? '<0,01' : '≈' + formatNumber(today.estimatedUsd)} USD${today.unpriced ? '*' : ''}`;
+    else if (today?.unpriced && Number.isFinite(today.outputTokens)) mini.title = `Hôm nay · ${formatNumber(today.outputTokens)} token đầu ra · Chưa có giá`;
     mini.title ||= `Hôm nay · ${value}`;
-    mini.textContent = today?.estimatedUsd != null ? `${today.estimatedUsd > 0 && today.estimatedUsd < .01 ? '<0,01' : number.format(today.estimatedUsd)}$${today.unpriced ? '*' : ''}` : 'Chưa giá';
+    mini.textContent = today?.estimatedUsd != null ? `${today.estimatedUsd > 0 && today.estimatedUsd < .01 ? '<0,01' : formatNumber(today.estimatedUsd)}$${today.unpriced ? '*' : ''}` : 'Chưa giá';
   } else if (kind === 'deepseekBalance') {
     const balances = quota?.balancesById?.[id]?.balances || [];
     mini.textContent = balances.length === 1 ? `${balanceAmount(balances[0].total)} ${balances[0].currency}` : balances.length > 1 ? `${balances.length} loại tiền` : '—';
@@ -245,7 +214,7 @@ function renderDetails(details, kind, rows, quota, id, name) {
     if (typeof balance.isAvailable === 'boolean') details.append(node('p', balance.isAvailable ? 'Đủ số dư' : 'Không đủ số dư'));
     for (const entry of balance.balances || []) details.append(node('p', `${entry.currency} · Tổng: ${balanceAmount(entry.total)} · Tặng: ${balanceAmount(entry.granted)} · Nạp: ${balanceAmount(entry.toppedUp)}`));
     if (balance.state === 'ok' && !balance.balances?.length) details.append(node('p', 'Chưa có số dư trả về'));
-    if (balance.asOf && Number.isFinite(Date.parse(balance.asOf))) details.append(node('p', `Cập nhật: ${resetDate.format(new Date(balance.asOf))}`));
+    if (balance.asOf && Number.isFinite(Date.parse(balance.asOf))) details.append(node('p', `Cập nhật: ${formatResetDate(new Date(balance.asOf))}`));
   } else details.append(node('p', 'Không hỗ trợ đo quota'));
 }
 
@@ -254,7 +223,7 @@ function appendQuotaRow(item, { engine, group, duration, remaining, deadline, da
   const reset = node('time', 'Chưa rõ giờ đặt lại');
   if (deadline) {
     reset.dateTime = dateTime;
-    reset.title = resetDate.format(deadline);
+    reset.title = formatResetDate(deadline);
     countdowns.set(reset, { deadline, type: 'reset' });
   }
   let resetDisplay = reset;
@@ -263,7 +232,7 @@ function appendQuotaRow(item, { engine, group, duration, remaining, deadline, da
     resetDisplay.className = 'reset-detail';
     const toggle = document.createElement('summary');
     toggle.append(reset);
-    resetDisplay.append(toggle, node('span', resetDate.format(deadline)));
+    resetDisplay.append(toggle, node('span', formatResetDate(deadline)));
   }
   summary.append(node('b', duration), node('strong', remaining == null ? 'Còn —' : `Còn ${displayRemaining}%`), resetDisplay);
   item.append(summary);
@@ -284,7 +253,7 @@ function appendQuota(item, quota, engine) {
     const deadline = resetsAt ? resetsAt * 1000 : null;
     appendQuotaRow(item, { engine, duration, remaining, deadline,
       dateTime: deadline ? new Date(deadline).toISOString() : null,
-      displayRemaining: number.format(remaining) });
+      displayRemaining: formatNumber(remaining) });
   }
 }
 
@@ -320,38 +289,6 @@ function card(engine) {
   return details;
 }
 
-function syncNode(current, next) {
-  if (current.nodeType !== next.nodeType || current.nodeName !== next.nodeName) {
-    current.replaceWith(next);
-    return;
-  }
-  if (current.nodeType === Node.TEXT_NODE) {
-    if (current.nodeValue !== next.nodeValue) current.nodeValue = next.nodeValue;
-    return;
-  }
-  const detailOpen = current.nodeName === 'DETAILS' ? current.open : null;
-  for (const attribute of [...current.attributes]) {
-    if (!next.hasAttribute(attribute.name)) current.removeAttribute(attribute.name);
-  }
-  for (const attribute of next.attributes) {
-    if (current.getAttribute(attribute.name) !== attribute.value) current.setAttribute(attribute.name, attribute.value);
-  }
-  if (detailOpen !== null) current.open = detailOpen;
-  if (countdowns.has(next)) {
-    countdowns.set(current, countdowns.get(next));
-    countdowns.delete(next);
-  }
-  while (current.childNodes.length > next.childNodes.length) current.lastChild.remove();
-  for (let i = 0; i < next.childNodes.length; i++) {
-    if (current.childNodes[i]) syncNode(current.childNodes[i], next.childNodes[i]);
-    else {
-      const child = next.childNodes[i].cloneNode(false);
-      current.append(child);
-      syncNode(child, next.childNodes[i]);
-    }
-  }
-}
-
 function render(rows, cline, antigravity) {
   countdowns.clear();
   const cards = [];
@@ -366,50 +303,13 @@ function render(rows, cline, antigravity) {
     item.parentElement.dataset.key = JSON.stringify([identity, occurrence]);
     cards.push(item.parentElement);
   }
-  let clineShown = false;
-  const groupOrder = engine => /^codex/i.test(engine) ? 0 : isCline(engine) ? 1 : /^antigravity/i.test(engine) ? 2 : 3;
-  for (const row of []) {
-    const item = card(row.engine);
-    if (row.status) {
-      const status = node('span', ({ READY: 'Sẵn sàng', COOLDOWN: 'Hết quota', LOGIN_REQUIRED: 'Cần đăng nhập', UNAUTHORIZED: 'Cần đăng nhập' })[row.status] || row.status, 'status');
-      status.dataset.state = row.status;
-      if (row.status === 'COOLDOWN' && row.cooldownUntil) {
-        countdowns.set(status, { deadline: row.cooldownUntil, type: 'cooldown' });
-      }
-      item.firstElementChild.append(status);
-    }
-
-    if (row.quota.length && !(cline && isCline(row.engine))) {
-      for (const minutes of [300, 10080]) {
-        const quota = row.quota.find(q => q.windowMinutes === minutes);
-        const value = quota && Number.isFinite(quota.usedPercent) ? `${number.format(Math.min(100, Math.max(0, 100 - quota.usedPercent)))}%` : '—';
-        item.firstElementChild.append(node('span', `${minutes === 300 ? '5 giờ' : 'Tuần'} ${value}`, 'quota-preview'));
-      }
-    }
-
-    if (cline && isCline(row.engine)) {
-      if (!clineShown) appendCline(item, cline);
-      else item.append(node('p', 'Thống kê Cline tổng trên máy này nằm ở thẻ Cline đầu tiên.', 'muted'));
-      clineShown = true;
-    } else if (row.quota.length) {
-      appendQuota(item, row.quota, row.engine);
-    } else {
-      item.append(node('p', 'Chưa có dữ liệu quota.', 'muted'));
-    }
-    addCard(item, 'account', row.engine, row.id);
-  }
-  if (false && cline && !clineShown) {
-    const item = card('Cline');
-    appendCline(item, cline);
-    addCard(item, 'cline', 'Cline');
-  }
   const ag = card('Antigravity');
   const remaining = Array.isArray(antigravity)
     ? antigravity.flatMap(pool => Array.isArray(pool?.windows) ? pool.windows : [])
       .map(window => window.remaining).filter(Number.isFinite)
     : [];
-  ag.firstElementChild.append(node('span', remaining.length ? `Còn ${number.format(Math.min(...remaining))}%` : 'Chưa có dữ liệu', 'quota-preview'));
-  document.querySelector('.accounts-details > summary').textContent = `Quota Antigravity · ${remaining.length ? `thấp nhất còn ${number.format(Math.min(...remaining))}%` : 'Chưa có dữ liệu'}`;
+  ag.firstElementChild.append(node('span', remaining.length ? `Còn ${formatNumber(Math.min(...remaining))}%` : 'Chưa có dữ liệu', 'quota-preview'));
+  document.querySelector('.accounts-details > summary').textContent = `Quota Antigravity · ${remaining.length ? `thấp nhất còn ${formatNumber(Math.min(...remaining))}%` : 'Chưa có dữ liệu'}`;
   const agQuota = node('div', '', 'ag-quota');
   ag.append(agQuota);
   appendAntigravity(agQuota, antigravity);
@@ -423,7 +323,7 @@ function render(rows, cline, antigravity) {
       existing.delete(fresh.dataset.key);
       const details = previous.firstElementChild;
       const wasOpen = details.open;
-      syncNode(previous, fresh);
+      syncNode(previous, fresh, countdowns);
       details.open = wasOpen;
       item = previous;
     }
@@ -452,7 +352,7 @@ export function showQuota(data) {
     overview.title = 'Thấp nhất giữa mọi kỳ 5 giờ và Tuần của tài khoản sẵn sàng';
     const load = entries.reduce((sum, row) => sum + (Number(row.load) || 0), 0);
     const capacity = entries.reduce((sum, row) => sum + (Number(row.capacity) || 0), 0);
-    overview.textContent = `Codex ${codex} tài khoản · Cline ${clineCount} · thấp nhất còn ${remaining.length ? number.format(Math.min(...remaining)) + '%' : '—'} · đang chạy ${load}/${capacity}`;
+    overview.textContent = `Codex ${codex} tài khoản · Cline ${clineCount} · thấp nhất còn ${remaining.length ? formatNumber(Math.min(...remaining)) + '%' : '—'} · đang chạy ${load}/${capacity}`;
   }
   accounts.setAttribute('aria-busy', 'false');
   const hasRows = Array.isArray(rows);
@@ -605,8 +505,8 @@ export function setupManagement(request) {
       name.title = pool.name;
       const statusCode = rows[0]?.status;
       const missingDeepseekKey = id === 'deepseek-official' && quota?.credentialStates?.[id] === false;
-      const status = node('span', !pool.enabled ? 'Đang tắt' : ({READY:'Sẵn sàng', COOLDOWN:'Hết quota', LOGIN_REQUIRED:'Cần đăng nhập', UNAUTHORIZED:'Cần đăng nhập', UNAVAILABLE:'Chưa khả dụng', DISCONNECTED:'Mất kết nối', BUSY:'Đang bận'})[statusCode] || (pool.reason ? (/key/i.test(pool.reason) ? 'Thiếu key' : 'Chưa khả dụng') : statusCode ? 'Chưa khả dụng' : '—'), 'pool-status');
-      if (missingDeepseekKey) status.textContent = 'Thiếu khóa';
+      const summary = statusSummary(pool, statusCode, missingDeepseekKey);
+      const status = node('span', summary.text, 'pool-status');
       if (pool.reason) status.title = pool.reason;
       const maxCapacity = pool.pool === 'cline' ? (pool.max_parallel ?? capacity) : (capacity || pool.max_parallel);
       const count = node('span', `${load}/${maxCapacity ?? '—'}`, 'pool-count');
@@ -621,7 +521,7 @@ export function setupManagement(request) {
       const expand = () => { details.hidden = !details.hidden; if (details.hidden) expanded.delete(id); else expanded.add(id); name.setAttribute('aria-expanded', String(!details.hidden)); };
       name.addEventListener('click', expand);
       name.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); expand(); } });
-      status.title = status.textContent; status.setAttribute('aria-label', status.textContent); status.dataset.tone = !pool.enabled ? 'off' : status.textContent === 'Sẵn sàng' ? 'ready' : ['Hết quota', 'Thiếu key', 'Thiếu khóa'].includes(status.textContent) ? 'bad' : status.textContent === 'Cần đăng nhập' ? 'warn' : 'off';
+      status.title = status.textContent; status.setAttribute('aria-label', status.textContent); status.dataset.tone = summary.tone;
       if (missingDeepseekKey && snapshot.canWrite) {
         status.setAttribute('role', 'button'); status.setAttribute('aria-label', 'Cấu hình DeepSeek');
         status.tabIndex = snapshot.canWrite ? 0 : -1;

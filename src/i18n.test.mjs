@@ -1,0 +1,230 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { describe, it } from 'node:test';
+
+import enDefault, { en } from './i18n/en.mjs';
+import viDefault, { vi } from './i18n/vi.mjs';
+import {
+  LOCALE_PREFERENCES,
+  SUPPORTED_LOCALES,
+  createTranslator,
+  detectIncognitoShortcut,
+  formatMessage,
+  getDictionary,
+  normalizeLocale,
+  resolveLocale,
+} from './i18n/index.mjs';
+
+const PLACEHOLDER_RE = /\{([a-zA-Z0-9_.-]+)\}/g;
+
+function extractPlaceholders(text) {
+  return [...new Set([...text.matchAll(PLACEHOLDER_RE)].map(match => match[1]))].sort();
+}
+
+function readJsonRelative(relPath) {
+  return JSON.parse(readFileSync(new URL(relPath, import.meta.url), 'utf8'));
+}
+
+describe('i18n dictionaries (VI/EN parity and copy invariants)', () => {
+  it('exports frozen flat string dictionaries with 100% key and placeholder parity', () => {
+    assert.strictEqual(viDefault, vi);
+    assert.strictEqual(enDefault, en);
+    assert.ok(Object.isFrozen(vi));
+    assert.ok(Object.isFrozen(en));
+
+    const viKeys = Object.keys(vi).sort();
+    const enKeys = Object.keys(en).sort();
+    assert.ok(viKeys.length > 0);
+    assert.deepEqual(viKeys, enKeys);
+
+    for (const key of viKeys) {
+      assert.equal(typeof vi[key], 'string', `vi["${key}"] must be a string`);
+      assert.equal(typeof en[key], 'string', `en["${key}"] must be a string`);
+      assert.ok(vi[key].trim().length > 0, `vi["${key}"] must be non-empty`);
+      assert.ok(en[key].trim().length > 0, `en["${key}"] must be non-empty`);
+      assert.deepEqual(
+        extractPlaceholders(vi[key]),
+        extractPlaceholders(en[key]),
+        `placeholder mismatch for key "${key}"`,
+      );
+    }
+  });
+
+  it('enforces required labels, short tab names, and reassuring UX copy', () => {
+    assert.equal(vi['tab.quota'], 'Hạn mức');
+    assert.equal(vi['tab.accounts'], 'Tài khoản');
+    assert.equal(vi['tab.settings'], 'Cài đặt');
+    assert.equal(en['tab.quota'], 'Quota');
+    assert.equal(en['tab.accounts'], 'Accounts');
+    assert.equal(en['tab.settings'], 'Settings');
+
+    for (const key of ['header.quickGuide', 'empty.quickGuide', 'settings.quickGuideBtn', 'guide.title']) {
+      assert.equal(vi[key], 'Hướng dẫn nhanh');
+      assert.equal(en[key], 'Quick Guide');
+      assert.notEqual(vi[key], '?');
+      assert.notEqual(en[key], '?');
+    }
+
+    assert.equal(vi['empty.addAccount'], '+ Thêm tài khoản / API');
+    assert.equal(en['empty.addAccount'], '+ Add account / API');
+    assert.match(vi['deleteModal.body'], /chỉ gỡ khỏi Quota Panel, không ảnh hưởng tài khoản thật/i);
+    assert.match(en['deleteModal.body'], /only removes it from Quota Panel and does not affect your real account/i);
+    assert.ok(vi['login.incognitoTip'].includes('{shortcut}'));
+    assert.ok(en['login.incognitoTip'].includes('{shortcut}'));
+    assert.ok(vi['addModal.apiCustomHint'].includes('deploy.com'));
+    assert.ok(en['addModal.apiCustomHint'].includes('deploy.com'));
+
+    for (const errKey of ['error.401', 'error.402', 'error.429', 'error.5xx', 'error.timeout', 'error.offline', 'error.resting', 'error.cooldown']) {
+      assert.ok(Object.hasOwn(vi, errKey), `missing ${errKey} in vi`);
+      assert.ok(Object.hasOwn(en, errKey), `missing ${errKey} in en`);
+    }
+  });
+});
+
+describe('locale detection, resolution, and dictionary lookup', () => {
+  it('exposes frozen preference and supported locale lists', () => {
+    assert.deepEqual(LOCALE_PREFERENCES, ['auto', 'vi', 'en']);
+    assert.deepEqual(SUPPORTED_LOCALES, ['vi', 'en']);
+    assert.ok(Object.isFrozen(LOCALE_PREFERENCES));
+    assert.ok(Object.isFrozen(SUPPORTED_LOCALES));
+  });
+
+  it('normalizes Vietnamese variants to vi and everything else to en', () => {
+    for (const input of ['vi', 'vi-VN', 'vi_VN', 'VI', 'VI-vn', '  vi_VN  ', 'vi-Latn-VN']) {
+      assert.equal(normalizeLocale(input), 'vi', `expected vi for ${JSON.stringify(input)}`);
+    }
+    for (const input of ['en', 'en-US', 'en_GB', 'fr', 'ja-JP', 'zh-CN', 'vivaldi', '', '   ', null, undefined, 42]) {
+      assert.equal(normalizeLocale(input), 'en', `expected en for ${JSON.stringify(input)}`);
+    }
+  });
+
+  it('resolves explicit preference over hostLocale and falls back on auto', () => {
+    assert.equal(resolveLocale('auto', 'vi-VN'), 'vi');
+    assert.equal(resolveLocale('auto', 'vi_VN'), 'vi');
+    assert.equal(resolveLocale('auto', 'en-US'), 'en');
+    assert.equal(resolveLocale('auto', 'de-DE'), 'en');
+    assert.equal(resolveLocale('vi', 'en-US'), 'vi');
+    assert.equal(resolveLocale('en', 'vi-VN'), 'en');
+    assert.equal(resolveLocale(undefined, 'vi-VN'), 'vi');
+    assert.equal(resolveLocale('unknown', 'vi-VN'), 'vi');
+    assert.equal(resolveLocale(), 'en');
+  });
+
+  it('returns the matching dictionary from getDictionary', () => {
+    assert.strictEqual(getDictionary('vi'), vi);
+    assert.strictEqual(getDictionary('vi-VN'), vi);
+    assert.strictEqual(getDictionary('en'), en);
+    assert.strictEqual(getDictionary('fr-FR'), en);
+  });
+});
+
+describe('formatMessage, detectIncognitoShortcut, and createTranslator', () => {
+  it('substitutes placeholders safely without regex injection or prototype leaks', () => {
+    assert.equal(formatMessage('Hello {name}!', { name: 'World' }), 'Hello World!');
+    assert.equal(formatMessage('{pct}% · {count} items', { pct: 0, count: 3 }), '0% · 3 items');
+    assert.equal(formatMessage('Keep {unknown} intact', { known: 'yes' }), 'Keep {unknown} intact');
+    assert.equal(formatMessage('Nullish {a} {b}', { a: undefined, b: null }), 'Nullish {a} {b}');
+    assert.equal(formatMessage('Empty [{v}]', { v: '' }), 'Empty []');
+    assert.equal(formatMessage('Special {val}', { val: '$& $$ $1 $\'' }), 'Special $& $$ $1 $\'');
+    assert.equal(formatMessage('Proto {toString} {constructor}', {}), 'Proto {toString} {constructor}');
+    assert.equal(formatMessage('Plain text', null), 'Plain text');
+    assert.equal(formatMessage(null, { a: 1 }), '');
+  });
+
+  it('detects platform-specific incognito shortcut', () => {
+    assert.equal(detectIncognitoShortcut('darwin'), 'Cmd+Shift+N');
+    assert.equal(detectIncognitoShortcut('DARWIN'), 'Cmd+Shift+N');
+    assert.equal(detectIncognitoShortcut('linux'), 'Ctrl+Shift+N');
+    assert.equal(detectIncognitoShortcut('win32'), 'Ctrl+Shift+N');
+    assert.equal(detectIncognitoShortcut('freebsd'), 'Ctrl+Shift+N');
+    assert.equal(detectIncognitoShortcut(''), 'Ctrl+Shift+N');
+    const expectedCurrent = process.platform === 'darwin' ? 'Cmd+Shift+N' : 'Ctrl+Shift+N';
+    assert.equal(detectIncognitoShortcut(), expectedCurrent);
+  });
+
+  it('creates a translator with interpolation and graceful fallback', () => {
+    const trVi = createTranslator({ preference: 'auto', hostLocale: 'vi-VN' });
+    assert.equal(trVi.locale, 'vi');
+    assert.equal(trVi.preference, 'auto');
+    assert.strictEqual(trVi.dict, vi);
+    assert.equal(
+      trVi.t('statusBar.ready', { pct: 78, name: 'Acc chính' }),
+      'AI: 78% · Acc chính',
+    );
+    assert.equal(trVi.t('nonexistent.key'), 'nonexistent.key');
+    assert.equal(trVi.t('missing.{part}', { part: 'val' }), 'missing.val');
+    assert.equal(trVi.t(''), '');
+
+    const trEn = createTranslator({ preference: 'en', hostLocale: 'vi-VN' });
+    assert.equal(trEn.locale, 'en');
+    assert.equal(trEn.preference, 'en');
+    assert.strictEqual(trEn.dict, en);
+    assert.match(trEn.t('login.incognitoTip', { shortcut: 'Cmd+Shift+N' }), /Cmd\+Shift\+N/);
+
+    const trDefault = createTranslator(null);
+    assert.equal(trDefault.locale, 'en');
+    assert.equal(trDefault.preference, 'auto');
+  });
+});
+
+describe('VS Code NLS files and package.json manifest', () => {
+  it('keeps package.nls.json and package.nls.vi.json in 100% parity with required keys', () => {
+    const nlsEn = readJsonRelative('../package.nls.json');
+    const nlsVi = readJsonRelative('../package.nls.vi.json');
+    const requiredKeys = [
+      'displayName',
+      'description',
+      'viewContainer.title',
+      'view.accounts.name',
+      'command.configureDeepSeek.title',
+      'command.configureCline.title',
+      'command.openQuickGuide.title',
+    ];
+
+    assert.deepEqual(Object.keys(nlsEn).sort(), Object.keys(nlsVi).sort());
+    for (const key of requiredKeys) {
+      assert.equal(typeof nlsEn[key], 'string', `missing ${key} in package.nls.json`);
+      assert.equal(typeof nlsVi[key], 'string', `missing ${key} in package.nls.vi.json`);
+      assert.ok(nlsEn[key].trim().length > 0);
+      assert.ok(nlsVi[key].trim().length > 0);
+      assert.deepEqual(extractPlaceholders(nlsEn[key]), extractPlaceholders(nlsVi[key]));
+    }
+    assert.match(nlsEn['command.openQuickGuide.title'], /Quick Guide/);
+    assert.match(nlsVi['command.openQuickGuide.title'], /Hướng dẫn nhanh/);
+    for (const cmdKey of [
+      'command.configureDeepSeek.title',
+      'command.configureCline.title',
+      'command.openQuickGuide.title',
+    ]) {
+      assert.ok(
+        nlsVi[cmdKey].startsWith('Quota tài khoản:') && nlsVi[cmdKey].startsWith(`${nlsVi.displayName}:`),
+        `${cmdKey} in package.nls.vi.json must use "Quota tài khoản:" prefix consistent with displayName`,
+      );
+    }
+  });
+
+  it('wires NLS placeholders, files list, and dual extensionKind in package.json', () => {
+    const pkg = readJsonRelative('../package.json');
+    const nlsEn = readJsonRelative('../package.nls.json');
+    const nlsVi = readJsonRelative('../package.nls.vi.json');
+
+    assert.equal(pkg.version, '1.0.3');
+    assert.ok(Array.isArray(pkg.extensionKind));
+    assert.ok(pkg.extensionKind.includes('ui'));
+    assert.ok(pkg.extensionKind.includes('workspace'));
+
+    assert.equal(pkg.displayName, '%displayName%');
+    assert.equal(pkg.description, '%description%');
+    assert.equal(pkg.contributes.viewsContainers.activitybar[0].title, '%viewContainer.title%');
+    assert.equal(pkg.contributes.views['quota-panel'][0].name, '%view.accounts.name%');
+    assert.ok(pkg.files.includes('package.nls.json'));
+    assert.ok(pkg.files.includes('package.nls.vi.json'));
+
+    const pkgText = JSON.stringify(pkg);
+    for (const match of pkgText.matchAll(/%([a-zA-Z0-9_.-]+)%/g)) {
+      const key = match[1];
+      assert.ok(Object.hasOwn(nlsEn, key), `package.json references missing EN NLS key "${key}"`);
+      assert.ok(Object.hasOwn(nlsVi, key), `package.json references missing VI NLS key "${key}"`);
+    }
+  });
+});

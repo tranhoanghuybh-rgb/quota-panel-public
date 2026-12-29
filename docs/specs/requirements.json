@@ -213,7 +213,10 @@
         "worker-orchestrator/windows/cline_bridge.py",
         "src/bridge.mjs",
         "src/rule.mjs",
-        "src/platform.mjs"
+        "src/platform.mjs",
+        "src/platform-paths.mjs",
+        "src/file-lock.mjs",
+        "src/atomic-write.mjs"
       ],
       "planned_code_paths": [
         "worker-orchestrator/bin/repo-map",
@@ -224,7 +227,9 @@
       "test_paths": [
         "src/bridge-contract.test.mjs",
         "src/platform.test.mjs",
-        "src/platform-win.test.mjs"
+        "src/platform-win.test.mjs",
+        "src/platform-paths.test.mjs",
+        "src/file-lock.test.mjs"
       ],
       "planned_test_paths": [
         "src/repo-map.test.mjs",
@@ -251,7 +256,8 @@
         "src/installer.mjs",
         "src/windows-installer.mjs",
         "src/rule.mjs",
-        "src/extension.mjs"
+        "src/extension.mjs",
+        "src/orch-state.mjs"
       ],
       "planned_code_paths": [
         "src/orchestrator-lifecycle.mjs"
@@ -259,7 +265,8 @@
       "test_paths": [
         "src/installer.test.mjs",
         "src/installer-win.test.mjs",
-        "src/extension-win.test.mjs"
+        "src/extension-win.test.mjs",
+        "src/orch-state.test.mjs"
       ],
       "planned_test_paths": [
         "src/orchestrator-lifecycle.test.mjs"
@@ -321,7 +328,10 @@
         "src/panel.mjs",
         "src/panel-vscode.mjs",
         "src/quota-view.mjs",
-        "src/antigravity.mjs"
+        "src/antigravity.mjs",
+        "src/first-run.mjs",
+        "src/panel/styles.css",
+        "src/panel/formatters.mjs"
       ],
       "planned_code_paths": [
         "src/panel/layout.mjs",
@@ -330,7 +340,8 @@
       ],
       "test_paths": [
         "src/antigravity.test.mjs",
-        "src/quota-view.test.mjs"
+        "src/quota-view.test.mjs",
+        "src/first-run.test.mjs"
       ],
       "planned_test_paths": [
         "src/panel-layout.test.mjs"
@@ -779,19 +790,20 @@
         "src/panel.html",
         "src/panel.mjs",
         "src/extension.mjs",
-        "scripts/check-i18n-parity.mjs"
-      ],
-      "planned_code_paths": [
+        "scripts/check-i18n-parity.mjs",
         "src/i18n/index.mjs",
         "src/i18n/vi.mjs",
-        "src/i18n/en.mjs"
+        "src/i18n/en.mjs",
+        "package.nls.json",
+        "package.nls.vi.json",
+        "package.json"
       ],
+      "planned_code_paths": [],
       "test_paths": [
-        "src/gates.test.mjs"
-      ],
-      "planned_test_paths": [
+        "src/gates.test.mjs",
         "src/i18n.test.mjs"
-      ]
+      ],
+      "planned_test_paths": []
     },
     {
       "id": "I18N-02",
@@ -1025,7 +1037,9 @@
         "src/priority.mjs",
         "src/rule.mjs",
         "src/installer.mjs",
-        "src/windows-payload.mjs"
+        "src/windows-payload.mjs",
+        "src/host-actions.mjs",
+        "src/panel/ipc.mjs"
       ],
       "planned_code_paths": [],
       "test_paths": [
@@ -1034,7 +1048,8 @@
         "src/pools.test.mjs",
         "src/priority.test.mjs",
         "src/rule-win.test.mjs",
-        "src/extension-win.test.mjs"
+        "src/extension-win.test.mjs",
+        "src/csp-and-ipc.test.mjs"
       ],
       "planned_test_paths": []
     },
