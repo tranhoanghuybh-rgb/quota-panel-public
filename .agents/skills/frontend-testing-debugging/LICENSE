@@ -1,0 +1,18 @@
+Upstream License Notice (Verified via GitHub API)
+
+Source repository: https://github.com/openai/plugins
+Pinned file path:  plugins/build-web-apps/skills/frontend-testing-debugging/SKILL.md
+Pinned commit SHA: 9d07fd08846a97e5414fbde239ac767793da3d41
+
+Upstream License Status:
+- At commit 9d07fd08846a97e5414fbde239ac767793da3d41, the upstream repository
+  `openai/plugins` does not contain a standalone `LICENSE` file at the
+  repository root or under `plugins/build-web-apps/` (GitHub API reports
+  `"license": null` for the repository root).
+- The enclosing plugin manifest
+  `plugins/build-web-apps/.codex-plugin/plugin.json` at the same commit
+  declares `"author": { "name": "OpenAI" }`, `"repository": "https://github.com/openai/plugins"`,
+  and `"license": "MIT"`.
+- Because upstream does not ship a verbatim license text file, no license text
+  is invented or fabricated here. Refer to the upstream repository and plugin
+  manifest above for authoritative licensing terms.

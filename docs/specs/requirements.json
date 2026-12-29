@@ -1,0 +1,1075 @@
+{
+  "version": "2.8",
+  "cores": [
+    "GOV",
+    "ORCH",
+    "QUOTA",
+    "ACCT",
+    "API",
+    "CLI",
+    "I18N",
+    "SET",
+    "SEC"
+  ],
+  "requirements": [
+    {
+      "id": "GOV-01",
+      "parent": "GOV",
+      "phase": 0,
+      "title": "Kho đặc tả sống SSOT, cây tính năng, ma trận truy vết và mẫu bàn giao phiên",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "GOV-01-AC01",
+          "rule": "docs/specs/INDEX.md, docs/specs/requirements.json và docs/specs/traceability.md đồng bộ 1:1 qua 9 mảng lõi với Requirement ID duy nhất."
+        },
+        {
+          "id": "GOV-01-AC02",
+          "rule": "Mọi đường dẫn trong code_paths và test_paths tồn tại thực tế trên đĩa; liên kết gãy hoặc trùng ID bị chặn ở cổng kiểm tra."
+        },
+        {
+          "id": "GOV-01-AC03",
+          "rule": "Cấm Agent tự sửa spec/AC để hợp thức hóa code khi chưa được chủ dự án duyệt; bàn giao phiên dùng mẫu chuẩn .handoff/handoff.md trong AGENTS.md."
+        }
+      ],
+      "code_paths": [
+        "AGENTS.md",
+        "docs/specs/INDEX.md",
+        "docs/specs/requirements.json",
+        "docs/specs/traceability.md",
+        "scripts/check-spec-links.mjs",
+        ".handoff/handoff.md",
+        ".agents/skills/living-spec-traceability/SKILL.md"
+      ],
+      "planned_code_paths": [],
+      "test_paths": [
+        "src/gates.test.mjs"
+      ],
+      "planned_test_paths": []
+    },
+    {
+      "id": "GOV-02",
+      "parent": "GOV",
+      "phase": 0,
+      "title": "Kỷ luật kích thước file 200/300, tách module, ratchet file cũ và 0 circular dependency",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "GOV-02-AC01",
+          "rule": "File nghiệp vụ mới giữ Soft <= 200 và Hard <= 300 dòng, hàm <= 40/80 dòng; vượt 300 dòng mà không có ngoại lệ hợp lệ sẽ bị chặn khi commit."
+        },
+        {
+          "id": "GOV-02-AC02",
+          "rule": "File legacy > 300 dòng được khóa trong docs/specs/loc-baseline.json và không được phép phình thêm số dòng (ratchet)."
+        },
+        {
+          "id": "GOV-02-AC03",
+          "rule": "Ngoại lệ trong docs/specs/exceptions.json hết hạn review_date hoặc phát sinh circular dependency (> 0) bị chặn ngay ở pre-commit."
+        }
+      ],
+      "code_paths": [
+        "AGENTS.md",
+        "docs/specs/loc-baseline.json",
+        "docs/specs/exceptions.json",
+        "scripts/check-file-size.mjs",
+        "scripts/js-function-metrics.mjs",
+        ".agents/skills/code-size-and-modularity/SKILL.md"
+      ],
+      "planned_code_paths": [],
+      "test_paths": [
+        "src/gates.test.mjs"
+      ],
+      "planned_test_paths": []
+    },
+    {
+      "id": "GOV-03",
+      "parent": "GOV",
+      "phase": 0,
+      "title": "Git cục bộ, 3 Git Hooks tại chỗ (.githooks/), khóa baseline v1.0.3 và CI matrix 3 HĐH",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "GOV-03-AC01",
+          "rule": "docs/specs/baseline-v1.0.3.json khóa SHA-256 của đủ 13 file test v1.0.3; toàn bộ node --test src/*.test.mjs phải luôn xanh."
+        },
+        {
+          "id": "GOV-03-AC02",
+          "rule": "Ba hook cục bộ (.githooks/pre-commit, commit-msg theo mẫu <type>(<scope>): <desc> [<REQ-ID|NO-SPEC-CHANGE>], pre-push) chạy thuần Node.js trên Linux/macOS/Windows; cấm --no-verify, push --force và reset --hard."
+        },
+        {
+          "id": "GOV-03-AC03",
+          "rule": "pre-push chạy đủ test suite, npm run build và kiểm tra đồng bộ payload-map.json; CI matrix kiểm tra phụ trên ubuntu-latest, windows-latest và macos-latest."
+        }
+      ],
+      "code_paths": [
+        "AGENTS.md",
+        "docs/specs/baseline-v1.0.3.json",
+        "docs/specs/payload-map.json",
+        "package.json",
+        ".gitattributes",
+        ".githooks/pre-commit",
+        ".githooks/commit-msg",
+        ".githooks/pre-push",
+        "scripts/check-baseline.mjs",
+        "scripts/check-public-hygiene.mjs",
+        "scripts/check-i18n-parity.mjs",
+        "scripts/check-file-size.mjs",
+        "scripts/check-spec-links.mjs",
+        "scripts/check-sync.mjs",
+        "scripts/check-commit-message.mjs",
+        "scripts/run-gates.mjs",
+        "scripts/install-hooks.mjs",
+        ".github/workflows/quality-gate.yml",
+        ".agents/skills/ui-ux-pro-max/SKILL.md",
+        ".agents/skills/frontend-testing-debugging/SKILL.md",
+        ".agents/skills/systematic-debugging/SKILL.md",
+        ".agents/skills/requesting-code-review/SKILL.md",
+        ".agents/skills/secure-software-engineering/SKILL.md"
+      ],
+      "planned_code_paths": [],
+      "test_paths": [
+        "src/antigravity.test.mjs",
+        "src/bridge-contract.test.mjs",
+        "src/cline.test.mjs",
+        "src/deepseek.test.mjs",
+        "src/extension-win.test.mjs",
+        "src/gates.test.mjs",
+        "src/installer-win.test.mjs",
+        "src/installer.test.mjs",
+        "src/platform-win.test.mjs",
+        "src/platform.test.mjs",
+        "src/pools.test.mjs",
+        "src/priority.test.mjs",
+        "src/quota-view.test.mjs",
+        "src/rule-win.test.mjs"
+      ],
+      "planned_test_paths": []
+    },
+    {
+      "id": "ORCH-01",
+      "parent": "ORCH",
+      "phase": 1,
+      "title": "Bộ luật Nano Global Rule (~30 dòng) sạch Public và Playbook Skill on-demand",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "ORCH-01-AC01",
+          "rule": "worker-orchestrator.md gói sẵn giữ chuẩn Nano (~30 dòng, trigger always_on, đủ 8 luật lõi), thích ứng động theo worker bật và sạch cấu hình cá nhân."
+        },
+        {
+          "id": "ORCH-01-AC02",
+          "rule": "worker-orchestrator-playbook/SKILL.md cung cấp đủ 5 mẫu thực chiến (Startup Scan, repo-map -> --plan, Single-Wakeup Batching & run_workflow, Static-First <=35 dòng, bảng tune cache/thinking)."
+        },
+        {
+          "id": "ORCH-01-AC03",
+          "rule": "Rule và Playbook đồng bộ giữa worker-orchestrator/rule/, worker-orchestrator/windows/ và resources/worker-orchestrator/."
+        }
+      ],
+      "code_paths": [
+        "worker-orchestrator/rule/worker-orchestrator.md",
+        "worker-orchestrator/windows/worker-orchestrator.md",
+        "resources/worker-orchestrator/rule/worker-orchestrator.md",
+        "resources/worker-orchestrator/windows/worker-orchestrator.md",
+        "src/build.mjs",
+        "src/windows-payload.mjs"
+      ],
+      "planned_code_paths": [
+        "worker-orchestrator/skill/worker-orchestrator-playbook/SKILL.md",
+        "resources/worker-orchestrator/skill/worker-orchestrator-playbook/SKILL.md"
+      ],
+      "test_paths": [
+        "src/rule-win.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/orchestrator-payload.test.mjs"
+      ]
+    },
+    {
+      "id": "ORCH-02",
+      "parent": "ORCH",
+      "phase": 1,
+      "title": "Tiện ích repo-map, orch (đồng bộ 2 chiều) và bridge tương thích ngược (--raw, --max-tool-tokens, exit 78)",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "ORCH-02-AC01",
+          "rule": "repo-map chạy ổn định 0-token trên Linux, macOS và Windows 10/11 (hỗ trợ đường dẫn có dấu cách/tiếng Việt)."
+        },
+        {
+          "id": "ORCH-02-AC02",
+          "rule": "Lệnh orch (on/off/status) đồng bộ trạng thái 2 chiều với công tắc Điều phối AI trên Panel."
+        },
+        {
+          "id": "ORCH-02-AC03",
+          "rule": "Các bridge trên Linux/macOS (bin/) và Windows (windows/) hỗ trợ --status --capabilities, --raw, --max-tool-tokens, circuit breaker exit 78 (150k / Cline <100k) và tự quét $PATH chuẩn trên macOS mà không lệ thuộc cứng flock hay x-terminal-emulator."
+        }
+      ],
+      "code_paths": [
+        "worker-orchestrator/bin/worker-bridge",
+        "worker-orchestrator/bin/codex-bridge",
+        "worker-orchestrator/bin/cline-bridge",
+        "worker-orchestrator/windows/worker_bridge.py",
+        "worker-orchestrator/windows/codex_bridge.py",
+        "worker-orchestrator/windows/cline_bridge.py",
+        "src/bridge.mjs",
+        "src/rule.mjs",
+        "src/platform.mjs"
+      ],
+      "planned_code_paths": [
+        "worker-orchestrator/bin/repo-map",
+        "worker-orchestrator/bin/orch",
+        "worker-orchestrator/windows/repo_map.py",
+        "worker-orchestrator/windows/orch.py"
+      ],
+      "test_paths": [
+        "src/bridge-contract.test.mjs",
+        "src/platform.test.mjs",
+        "src/platform-win.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/repo-map.test.mjs",
+        "src/orch-cli.test.mjs"
+      ]
+    },
+    {
+      "id": "ORCH-03",
+      "parent": "ORCH",
+      "phase": 1,
+      "title": "Tự cài ngầm bộ lõi (~1s), sao lưu không đè rule và tự bật/tắt Điều phối thông minh",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "ORCH-03-AC01",
+          "rule": "Bộ lõi điều phối tự giải nén ngầm khi kích hoạt, sao lưu file cũ thành .bak.<YYYYMMDD-HHMM> và không ghi đè rule người dùng đã tùy chỉnh."
+        },
+        {
+          "id": "ORCH-03-AC02",
+          "rule": "Chưa có tài khoản ngoài thì Điều phối AI mặc định TẮT; thêm tài khoản đầu tiên tự động BẬT kèm banner 1 câu; tắt/xóa hết tài khoản tự hạ về TẮT."
+        }
+      ],
+      "code_paths": [
+        "src/installer.mjs",
+        "src/windows-installer.mjs",
+        "src/rule.mjs",
+        "src/extension.mjs"
+      ],
+      "planned_code_paths": [
+        "src/orchestrator-lifecycle.mjs"
+      ],
+      "test_paths": [
+        "src/installer.test.mjs",
+        "src/installer-win.test.mjs",
+        "src/extension-win.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/orchestrator-lifecycle.test.mjs"
+      ]
+    },
+    {
+      "id": "ORCH-04",
+      "parent": "ORCH",
+      "phase": 1,
+      "title": "Kiểm tra thông mạch 1 chạm (Ping chỉ-đọc) và thông báo tự chuyển tài khoản không spam",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "ORCH-04-AC01",
+          "rule": "Nút Kiểm tra thông mạch gửi lệnh ping chỉ-đọc ('Reply ONLY: PONG') tới từng worker đang bật, hiển thị kết quả xanh/đỏ cùng độ trễ phản hồi."
+        },
+        {
+          "id": "ORCH-04-AC02",
+          "rule": "Khi tự động chuyển sang tài khoản dự phòng, extension thông báo đúng 1 lần gọn gàng cho mỗi sự kiện chuyển đổi."
+        }
+      ],
+      "code_paths": [
+        "src/worker-client.mjs",
+        "src/bridge.mjs",
+        "src/extension.mjs"
+      ],
+      "planned_code_paths": [
+        "src/worker-ping.mjs"
+      ],
+      "test_paths": [
+        "src/bridge-contract.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/worker-ping.test.mjs"
+      ]
+    },
+    {
+      "id": "QUOTA-01",
+      "parent": "QUOTA",
+      "phase": 1,
+      "title": "Giao diện lần đầu trắng sạch và khung 3 Tab gọn (~82px header, 0 cuộn ngang)",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "QUOTA-01-AC01",
+          "rule": "Lần đầu mở chưa có tài khoản ngoài chỉ hiển thị Quota Antigravity cùng vùng trống sạch với 2 nút rõ chữ '+ Thêm tài khoản / API' và 'Hướng dẫn nhanh', không tạo thẻ ảo."
+        },
+        {
+          "id": "QUOTA-01-AC02",
+          "rule": "Người nâng cấp từ v1.0.3 giữ nguyên toàn bộ tài khoản/key đã cấu hình trong pools.d/*.json và priority.json."
+        },
+        {
+          "id": "QUOTA-01-AC03",
+          "rule": "Khung 3 Tab (Hạn mức / Tài khoản / Cài đặt) có header ~82px, vùng bấm >= 24x24px, dùng biến --vscode-* và 0 cuộn ngang ở 280/360/600px (VI & EN, Dark & Light)."
+        }
+      ],
+      "code_paths": [
+        "src/panel.html",
+        "src/panel.mjs",
+        "src/panel-vscode.mjs",
+        "src/quota-view.mjs",
+        "src/antigravity.mjs"
+      ],
+      "planned_code_paths": [
+        "src/panel/layout.mjs",
+        "src/panel/tabs.mjs",
+        "src/panel/onboarding.mjs"
+      ],
+      "test_paths": [
+        "src/antigravity.test.mjs",
+        "src/quota-view.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/panel-layout.test.mjs"
+      ]
+    },
+    {
+      "id": "QUOTA-02",
+      "parent": "QUOTA",
+      "phase": 1,
+      "title": "Thẻ hạn mức 2 tầng, tóm tắt chi phí ngày (bảng giá đóng gói) và Skeleton/Chống bấm đúp",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "QUOTA-02-AC01",
+          "rule": "Tab Hạn mức hiển thị thẻ 2 tầng cho tài khoản đang bật (luồng đang chạy, thời gian tạm nghỉ/hồi hạn mức, hoặc lỗi tiếng người kèm nút sửa 1 chạm) và 1 dòng tóm tắt chi phí ngày từ bảng giá đóng gói sẵn (không có form nhập bảng giá tay)."
+        },
+        {
+          "id": "QUOTA-02-AC02",
+          "rule": "Các thao tác bất đồng bộ có cơ chế chống bấm đúp và trạng thái Skeleton Loading mượt."
+        }
+      ],
+      "code_paths": [
+        "src/panel.mjs",
+        "src/quota-view.mjs",
+        "quota.config.json",
+        "src/deepseek.mjs",
+        "src/cline.mjs"
+      ],
+      "planned_code_paths": [
+        "src/panel/quota-tab.mjs",
+        "src/panel/cost-summary.mjs"
+      ],
+      "test_paths": [
+        "src/quota-view.test.mjs",
+        "src/deepseek.test.mjs",
+        "src/cline.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/quota-tab.test.mjs"
+      ]
+    },
+    {
+      "id": "QUOTA-03",
+      "parent": "QUOTA",
+      "phase": 1,
+      "title": "Thanh trạng thái (Status Bar) 1 chạm và thông báo 'Mở ngay' sau khi cài đặt",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "QUOTA-03-AC01",
+          "rule": "Status Bar góc dưới hiển thị ngắn gọn trạng thái hạn mức (vd: 'AI: 78% · Acc chính') và mở/focus sidebar Quota Panel khi bấm 1 chạm."
+        },
+        {
+          "id": "QUOTA-03-AC02",
+          "rule": "Lần kích hoạt đầu tiên sau cài đặt hiển thị 1 thông báo thân thiện kèm nút 'Mở ngay'."
+        }
+      ],
+      "code_paths": [
+        "src/extension.mjs",
+        "package.json"
+      ],
+      "planned_code_paths": [
+        "src/status-bar.mjs"
+      ],
+      "test_paths": [
+        "src/extension-win.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/status-bar.test.mjs"
+      ]
+    },
+    {
+      "id": "ACCT-01",
+      "parent": "ACCT",
+      "phase": 1,
+      "title": "Luồng '+ Thêm tài khoản' phân nhóm theo cách trả tiền (Gói tháng vs API Key)",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "ACCT-01-AC01",
+          "rule": "Màn hình thêm tài khoản tách rõ 2 nhóm: Gói tháng (ChatGPT Plus/Pro, Claude Pro/Max, Gemini) và API Key (DeepSeek, OpenRouter, OpenAI, Claude, Gemini, Trang trung gian / URL riêng + mở rộng), không bao gồm Local LLM."
+        },
+        {
+          "id": "ACCT-01-AC02",
+          "rule": "Lưu cấu hình tương thích ngược với pools.d/*.json và priority.json qua giao thức ACK/revision/conflict."
+        }
+      ],
+      "code_paths": [
+        "src/pools.mjs",
+        "src/priority.mjs",
+        "src/panel.mjs",
+        "src/extension.mjs"
+      ],
+      "planned_code_paths": [
+        "src/panel/accounts-tab.mjs",
+        "src/panel/add-account-modal.mjs"
+      ],
+      "test_paths": [
+        "src/pools.test.mjs",
+        "src/priority.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/accounts-tab.test.mjs"
+      ]
+    },
+    {
+      "id": "ACCT-02",
+      "parent": "ACCT",
+      "phase": 1,
+      "title": "Sắp xếp ưu tiên, bật/tắt tài khoản và menu hành động (Đổi tên / Sửa / Nhân bản / Xóa)",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "ACCT-02-AC01",
+          "rule": "Tab Tài khoản hỗ trợ kéo thả hoặc bấm nút lên/xuống đổi thứ tự ưu tiên và công tắc bật/tắt từng tài khoản."
+        },
+        {
+          "id": "ACCT-02-AC02",
+          "rule": "Menu popover neo vào thẻ cung cấp đủ Đổi tên, Sửa, Nhân bản và Xóa, tự đóng khi bấm ngoài hoặc nhấn Esc."
+        }
+      ],
+      "code_paths": [
+        "src/pools.mjs",
+        "src/priority.mjs",
+        "src/panel.mjs"
+      ],
+      "planned_code_paths": [
+        "src/panel/accounts-tab.mjs"
+      ],
+      "test_paths": [
+        "src/pools.test.mjs",
+        "src/priority.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/accounts-tab.test.mjs"
+      ]
+    },
+    {
+      "id": "ACCT-03",
+      "parent": "ACCT",
+      "phase": 1,
+      "title": "Đăng nhập đa tài khoản xuyên nền tảng (Remote Workspace), phím tắt HĐH và Chống trùng (Duplicate Guard)",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "ACCT-03-AC01",
+          "rule": "Đăng nhập dùng vscode.env.openExternal + Copy Link (không lệ thuộc cứng x-terminal-emulator), hỗ trợ Remote/Cloud Workspace qua extensionKind ['ui', 'workspace']."
+        },
+        {
+          "id": "ACCT-03-AC02",
+          "rule": "Gợi ý phím tắt ẩn danh đúng HĐH (Cmd+Shift+N trên macOS; Ctrl+Shift+N trên Linux/Windows)."
+        },
+        {
+          "id": "ACCT-03-AC03",
+          "rule": "Duplicate Guard phát hiện khi phiên đăng nhập mới trùng danh tính tài khoản đã có và chặn ghi đè nhầm."
+        }
+      ],
+      "code_paths": [
+        "src/browser-login.mjs",
+        "src/browsers.mjs",
+        "src/platform.mjs",
+        "package.json"
+      ],
+      "planned_code_paths": [
+        "src/duplicate-guard.mjs"
+      ],
+      "test_paths": [
+        "src/platform.test.mjs",
+        "src/platform-win.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/duplicate-guard.test.mjs"
+      ]
+    },
+    {
+      "id": "ACCT-04",
+      "parent": "ACCT",
+      "phase": 1,
+      "title": "Hộp thoại xác nhận xóa an toàn (giải tỏa lo mất tài khoản thật)",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "ACCT-04-AC01",
+          "rule": "Khi xóa thẻ tài khoản, hộp thoại xác nhận nêu rõ thao tác chỉ gỡ cấu hình khỏi Quota Panel và không ảnh hưởng tài khoản/gói trả phí thật bên ngoài."
+        },
+        {
+          "id": "ACCT-04-AC02",
+          "rule": "Xóa tài khoản ngoài cuối cùng đang bật sẽ tự hạ công tắc Điều phối về TẮT."
+        }
+      ],
+      "code_paths": [
+        "src/panel.mjs",
+        "src/pools.mjs"
+      ],
+      "planned_code_paths": [
+        "src/panel/accounts-tab.mjs"
+      ],
+      "test_paths": [
+        "src/pools.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/accounts-tab.test.mjs"
+      ]
+    },
+    {
+      "id": "API-01",
+      "parent": "API",
+      "phase": 1,
+      "title": "Form Cloud API Key (type=password, SecretStorage), tự chuẩn hóa URL và nhân bản cấu hình",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "API-01-AC01",
+          "rule": "Ô nhập API key dùng type='password', lưu khóa trong SecretStorage/kho hệ điều hành và hỗ trợ nhân bản cấu hình nhanh."
+        },
+        {
+          "id": "API-01-AC02",
+          "rule": "Tự chuẩn hóa Base URL cho hãng API và trang trung gian/URL riêng (vd: deploy.com) bằng Node.js thuần trên cả 3 HĐH."
+        }
+      ],
+      "code_paths": [
+        "src/pools.mjs",
+        "src/deepseek.mjs",
+        "src/extension.mjs"
+      ],
+      "planned_code_paths": [
+        "src/api-providers.mjs",
+        "src/panel/api-form.mjs"
+      ],
+      "test_paths": [
+        "src/pools.test.mjs",
+        "src/deepseek.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/api-providers.test.mjs"
+      ]
+    },
+    {
+      "id": "API-02",
+      "parent": "API",
+      "phase": 1,
+      "title": "Kiểm tra kết nối API và tự động tải danh sách model từ /models bằng Node.js thuần",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "API-02-AC01",
+          "rule": "Nút Test kết nối gọi thẳng endpoint /models bằng Node.js thuần để xác thực key/URL và nạp danh sách model vào dropdown chọn nhanh."
+        },
+        {
+          "id": "API-02-AC02",
+          "rule": "Khi kết nối thất bại, form giữ nguyên dữ liệu đã nhập và hiển thị thông báo lỗi tiếng người."
+        }
+      ],
+      "code_paths": [
+        "src/deepseek.mjs",
+        "src/extension.mjs"
+      ],
+      "planned_code_paths": [
+        "src/api-discovery.mjs"
+      ],
+      "test_paths": [
+        "src/deepseek.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/api-discovery.test.mjs"
+      ]
+    },
+    {
+      "id": "API-03",
+      "parent": "API",
+      "phase": 1,
+      "title": "Chạy code thật cho mọi Cloud API / trang trung gian qua Cline CLI và sửa tương thích Anthropic",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "API-03-AC01",
+          "rule": "Tài khoản Cloud API và URL trung gian (OpenAI-compatible) chạy được tác vụ sửa code thật qua Cline CLI trên Linux/macOS/Windows."
+        },
+        {
+          "id": "API-03-AC02",
+          "rule": "Adapter Anthropic dùng đúng header xác thực, phiên bản API và định dạng phản hồi, khắc phục lỗi gọi API Anthropic."
+        }
+      ],
+      "code_paths": [
+        "src/cline.mjs",
+        "worker-orchestrator/bin/cline-bridge",
+        "worker-orchestrator/bin/api-bridge",
+        "worker-orchestrator/windows/cline_bridge.py",
+        "worker-orchestrator/windows/api_bridge.py"
+      ],
+      "planned_code_paths": [
+        "src/api-providers.mjs"
+      ],
+      "test_paths": [
+        "src/cline.test.mjs",
+        "src/bridge-contract.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/anthropic-adapter.test.mjs"
+      ]
+    },
+    {
+      "id": "API-04",
+      "parent": "API",
+      "phase": 1,
+      "title": "Đọc số dư tài khoản trực tiếp cho DeepSeek và OpenRouter bằng Node.js thuần",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "API-04-AC01",
+          "rule": "Tài khoản DeepSeek và OpenRouter truy vấn và hiển thị số dư hiện có bằng Node.js thuần trên cả Windows, macOS và Linux."
+        },
+        {
+          "id": "API-04-AC02",
+          "rule": "Lỗi truy vấn số dư hạ cấp mềm, không làm ẩn thẻ tài khoản hay chặn vòng làm mới các pool khác."
+        }
+      ],
+      "code_paths": [
+        "src/deepseek.mjs",
+        "quota.config.json"
+      ],
+      "planned_code_paths": [
+        "src/openrouter.mjs"
+      ],
+      "test_paths": [
+        "src/deepseek.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/openrouter.test.mjs"
+      ]
+    },
+    {
+      "id": "API-05",
+      "parent": "API",
+      "phase": 1,
+      "title": "Dịch sạch mã lỗi API/mạng (401/402/429/5xx) sang ngôn ngữ đời thường kèm nút khắc phục",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "API-05-AC01",
+          "rule": "Các mã lỗi HTTP 401, 402, 429, 5xx và lỗi kết nối được dịch sang tiếng Việt/tiếng Anh dễ hiểu kèm gợi ý hoặc nút sửa 1 chạm."
+        },
+        {
+          "id": "API-05-AC02",
+          "rule": "Thông báo lỗi không làm lộ stack trace thô, header xác thực hay API key."
+        }
+      ],
+      "code_paths": [
+        "src/deepseek.mjs",
+        "src/bridge.mjs",
+        "src/panel.mjs"
+      ],
+      "planned_code_paths": [
+        "src/errors.mjs"
+      ],
+      "test_paths": [
+        "src/deepseek.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/errors.test.mjs"
+      ]
+    },
+    {
+      "id": "CLI-01",
+      "parent": "CLI",
+      "phase": 2,
+      "title": "Tích hợp Worker Claude Code CLI đa tài khoản (claude1..N)",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "CLI-01-AC01",
+          "rule": "Hỗ trợ đăng ký, cô lập phiên đăng nhập, sắp ưu tiên và điều phối nhiều tài khoản Claude Code CLI (claude1..N)."
+        },
+        {
+          "id": "CLI-01-AC02",
+          "rule": "worker-bridge --status --capabilities phản ánh chính xác trạng thái sẵn sàng, số luồng và cooldown của từng claudeN."
+        }
+      ],
+      "code_paths": [
+        "src/pools.mjs",
+        "worker-orchestrator/bin/worker-bridge",
+        "worker-orchestrator/windows/worker_bridge.py"
+      ],
+      "planned_code_paths": [
+        "worker-orchestrator/bin/claude-bridge",
+        "worker-orchestrator/windows/claude_bridge.py",
+        "src/claude-cli.mjs"
+      ],
+      "test_paths": [
+        "src/pools.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/claude-cli.test.mjs"
+      ]
+    },
+    {
+      "id": "CLI-02",
+      "parent": "CLI",
+      "phase": 2,
+      "title": "Tích hợp Worker Gemini CLI đa tài khoản (gemini1..N)",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "CLI-02-AC01",
+          "rule": "Hỗ trợ đăng ký, cô lập phiên đăng nhập, sắp ưu tiên và điều phối nhiều tài khoản Gemini CLI (gemini1..N)."
+        },
+        {
+          "id": "CLI-02-AC02",
+          "rule": "worker-bridge --status --capabilities phản ánh chính xác trạng thái sẵn sàng, số luồng và cooldown của từng geminiN."
+        }
+      ],
+      "code_paths": [
+        "src/pools.mjs",
+        "worker-orchestrator/bin/worker-bridge",
+        "worker-orchestrator/windows/worker_bridge.py"
+      ],
+      "planned_code_paths": [
+        "worker-orchestrator/bin/gemini-bridge",
+        "worker-orchestrator/windows/gemini_bridge.py",
+        "src/gemini-cli.mjs"
+      ],
+      "test_paths": [
+        "src/pools.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/gemini-cli.test.mjs"
+      ]
+    },
+    {
+      "id": "I18N-01",
+      "parent": "I18N",
+      "phase": 1,
+      "title": "Giao diện song ngữ đời thường (Tự động / VI / EN) với 100% khớp key",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "I18N-01-AC01",
+          "rule": "Bộ từ điển src/i18n/vi.mjs và src/i18n/en.mjs khớp 100% danh sách key (chặn lệch key ở pre-commit)."
+        },
+        {
+          "id": "I18N-01-AC02",
+          "rule": "Chuyển đổi Tự động / VI / EN cập nhật trọn vẹn giao diện, hộp thoại và thông báo lỗi mà không gây vỡ bố cục ở 280/360/600px."
+        }
+      ],
+      "code_paths": [
+        "src/panel.html",
+        "src/panel.mjs",
+        "src/extension.mjs",
+        "scripts/check-i18n-parity.mjs"
+      ],
+      "planned_code_paths": [
+        "src/i18n/index.mjs",
+        "src/i18n/vi.mjs",
+        "src/i18n/en.mjs"
+      ],
+      "test_paths": [
+        "src/gates.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/i18n.test.mjs"
+      ]
+    },
+    {
+      "id": "I18N-02",
+      "parent": "I18N",
+      "phase": 1,
+      "title": "Cài đặt 0 lệnh terminal (Download ZIP -> Antigravity), README EN/VI và Hướng dẫn nhanh",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "I18N-02-AC01",
+          "rule": "README.md (EN) và README.vi.md (VI) mở đầu bằng 2 cách cài (Download ZIP + 1 câu chat nhờ Antigravity cài; và 1 dòng lệnh install.sh/install.ps1 hoặc .vsix), ảnh vị trí icon sidebar và ghi rõ không hỗ trợ Web thuần trình duyệt."
+        },
+        {
+          "id": "I18N-02-AC02",
+          "rule": "install.ps1 tương thích cả PowerShell 5.1 (Windows 10) và PowerShell 7 (Windows 11), xử lý đúng đường dẫn có dấu cách/tiếng Việt."
+        }
+      ],
+      "code_paths": [
+        "README.md",
+        "install.sh",
+        "install.ps1"
+      ],
+      "planned_code_paths": [
+        "README.vi.md",
+        "src/panel/quick-guide.mjs"
+      ],
+      "test_paths": [],
+      "planned_test_paths": [
+        "src/install-scripts.test.mjs"
+      ]
+    },
+    {
+      "id": "SET-01",
+      "parent": "SET",
+      "phase": 1,
+      "title": "Tab Cài đặt: Tùy chỉnh/Khôi phục luật Nano, Nhờ Antigravity cài CLI và Dọn sạch trước khi gỡ",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "SET-01-AC01",
+          "rule": "Tab Cài đặt cung cấp nút Tùy chỉnh luật với Antigravity, Khôi phục mặc định (có backup), Nhờ Antigravity cài giúp CLI/Python thiếu, Hướng dẫn nhanh và liên kết ủng hộ mềm."
+        },
+        {
+          "id": "SET-01-AC02",
+          "rule": "Nút Dọn sạch luật điều phối trước khi gỡ trong mục Nâng cao gỡ sạch rule quản lý bởi extension mà không xóa dữ liệu tài khoản người dùng."
+        }
+      ],
+      "code_paths": [
+        "src/rule.mjs",
+        "src/extension.mjs",
+        "src/panel.mjs",
+        "worker-orchestrator/uninstall.sh"
+      ],
+      "planned_code_paths": [
+        "src/panel/settings-tab.mjs",
+        "src/uninstall-cleanup.mjs"
+      ],
+      "test_paths": [
+        "src/rule-win.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/uninstall-cleanup.test.mjs"
+      ]
+    },
+    {
+      "id": "SET-02",
+      "parent": "SET",
+      "phase": 1,
+      "title": "Sao chép thông tin chẩn đoán an toàn (đã che sạch key/token/HOME)",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "SET-02-AC01",
+          "rule": "Chức năng Sao chép thông tin chẩn đoán an toàn xuất phiên bản, HĐH, trạng thái bridge và tóm tắt pool nhưng che tuyệt đối API key, token, cookie và đường dẫn người dùng."
+        }
+      ],
+      "code_paths": [
+        "SECURITY.md",
+        "src/extension.mjs"
+      ],
+      "planned_code_paths": [
+        "src/diagnostics.mjs"
+      ],
+      "test_paths": [],
+      "planned_test_paths": [
+        "src/diagnostics.test.mjs"
+      ]
+    },
+    {
+      "id": "SET-03",
+      "parent": "SET",
+      "phase": 2,
+      "title": "Ngưỡng cảnh báo hạn mức và số dư tài khoản",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "SET-03-AC01",
+          "rule": "Người dùng cấu hình được ngưỡng cảnh báo phần trăm hạn mức và số dư API; cảnh báo chỉ hiện 1 lần mỗi chu kỳ khi vượt ngưỡng."
+        }
+      ],
+      "code_paths": [
+        "src/extension.mjs",
+        "src/panel.mjs"
+      ],
+      "planned_code_paths": [
+        "src/alerts.mjs",
+        "src/panel/settings-tab.mjs"
+      ],
+      "test_paths": [],
+      "planned_test_paths": [
+        "src/alerts.test.mjs"
+      ]
+    },
+    {
+      "id": "SET-04",
+      "parent": "SET",
+      "phase": 2,
+      "title": "Sao lưu/Khôi phục cấu hình không kèm key (0% secret) và kiểm tra bản Release mới",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "SET-04-AC01",
+          "rule": "Tệp sao lưu cấu hình chứa 0% API key/token/cookie và được kiểm tra schema chặt chẽ trước khi khôi phục."
+        },
+        {
+          "id": "SET-04-AC02",
+          "rule": "Kiểm tra bản phát hành mới chạy không gửi telemetry và chỉ nhắc khi có phiên bản public mới hơn."
+        }
+      ],
+      "code_paths": [
+        "src/pools.mjs",
+        "src/priority.mjs",
+        "src/extension.mjs"
+      ],
+      "planned_code_paths": [
+        "src/config-backup.mjs",
+        "src/release-check.mjs"
+      ],
+      "test_paths": [
+        "src/pools.test.mjs",
+        "src/priority.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/config-backup.test.mjs",
+        "src/release-check.test.mjs"
+      ]
+    },
+    {
+      "id": "SEC-01",
+      "parent": "SEC",
+      "phase": 0,
+      "title": "Cổng vệ sinh Public & chống lộ bí mật (Public Hygiene & Secret Guard)",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "SEC-01-AC01",
+          "rule": "pre-commit chặn mọi commit chứa mẫu API key/token, đường dẫn HOME cứng theo máy cá nhân, cấu hình port/thư mục/repo riêng tư hoặc chỉnh sửa trực tiếp dist/."
+        },
+        {
+          "id": "SEC-01-AC02",
+          "rule": "Toàn bộ mã nguồn và payload phát hành công khai sạch dấu vết môi trường cá nhân trên Linux, macOS và Windows."
+        }
+      ],
+      "code_paths": [
+        "AGENTS.md",
+        "SECURITY.md",
+        "scripts/check-public-hygiene.mjs",
+        ".githooks/pre-commit",
+        ".agents/skills/secure-software-engineering/SKILL.md"
+      ],
+      "planned_code_paths": [],
+      "test_paths": [
+        "src/gates.test.mjs"
+      ],
+      "planned_test_paths": []
+    },
+    {
+      "id": "SEC-02",
+      "parent": "SEC",
+      "phase": 1,
+      "title": "Lưu khóa độc quyền qua SecretStorage/OS Keyring và chống rò rỉ trong log/test/ảnh",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "SEC-02-AC01",
+          "rule": "API key và thông tin xác thực chỉ lưu qua SecretStorage của IDE hoặc kho bảo mật hệ điều hành, không ghi plaintext vào pools.d/*.json hay priority.json."
+        },
+        {
+          "id": "SEC-02-AC02",
+          "rule": "Kiểm thử, log lỗi, thông tin chẩn đoán và ảnh chụp màn hình không bao giờ chứa khóa thô hoặc Bearer token."
+        }
+      ],
+      "code_paths": [
+        "SECURITY.md",
+        "src/extension.mjs",
+        "src/pools.mjs",
+        "worker-orchestrator/windows/credentials.py"
+      ],
+      "planned_code_paths": [
+        "src/secret-store.mjs",
+        "src/diagnostics.mjs"
+      ],
+      "test_paths": [
+        "src/pools.test.mjs"
+      ],
+      "planned_test_paths": [
+        "src/secret-store.test.mjs"
+      ]
+    },
+    {
+      "id": "SEC-03",
+      "parent": "SEC",
+      "phase": 1,
+      "title": "Bảo toàn CSP nonce nghiêm ngặt, giao thức ACK/revision/conflict và giới hạn vùng ghi",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "SEC-03-AC01",
+          "rule": "Webview giữ nguyên chính sách CSP theo nonce (default-src 'none'; script-src 'nonce-...'; style-src 'nonce-...'), không dùng inline không nonce hay tài nguyên ngoài."
+        },
+        {
+          "id": "SEC-03-AC02",
+          "rule": "Giao tiếp host-webview giữ nguyên ACK/revision/conflict và giới hạn quyền ghi chặt trong pools.d/, priority.json và vùng rule được quản lý."
+        }
+      ],
+      "code_paths": [
+        "src/build.mjs",
+        "src/extension.mjs",
+        "src/panel-vscode.mjs",
+        "src/pools.mjs",
+        "src/priority.mjs",
+        "src/rule.mjs",
+        "src/installer.mjs",
+        "src/windows-payload.mjs"
+      ],
+      "planned_code_paths": [],
+      "test_paths": [
+        "src/installer.test.mjs",
+        "src/installer-win.test.mjs",
+        "src/pools.test.mjs",
+        "src/priority.test.mjs",
+        "src/rule-win.test.mjs",
+        "src/extension-win.test.mjs"
+      ],
+      "planned_test_paths": []
+    },
+    {
+      "id": "SEC-04",
+      "parent": "SEC",
+      "phase": 1,
+      "title": "Xác thực toàn vẹn payload đóng gói (manifest SHA-256) và chặn symlink thoát gói",
+      "status": "approved",
+      "acceptance": [
+        {
+          "id": "SEC-04-AC01",
+          "rule": "install.sh nhúng và toàn bộ payload Windows phải khớp mã băm SHA-256 trong manifest.json trước khi giải nén hoặc thực thi, đồng thời chặn symlink thoát thư mục gói."
+        },
+        {
+          "id": "SEC-04-AC02",
+          "rule": "Mọi lệch nội dung giữa worker-orchestrator/ và resources/worker-orchestrator/ theo docs/specs/payload-map.json bị chặn ngay ở pre-push."
+        }
+      ],
+      "code_paths": [
+        "src/installer.mjs",
+        "src/windows-installer.mjs",
+        "src/windows-payload.mjs",
+        "resources/worker-orchestrator/manifest.json",
+        "resources/worker-orchestrator/windows/manifest.json",
+        "docs/specs/payload-map.json",
+        "scripts/check-sync.mjs"
+      ],
+      "planned_code_paths": [],
+      "test_paths": [
+        "src/installer.test.mjs",
+        "src/installer-win.test.mjs",
+        "src/gates.test.mjs"
+      ],
+      "planned_test_paths": []
+    }
+  ]
+}

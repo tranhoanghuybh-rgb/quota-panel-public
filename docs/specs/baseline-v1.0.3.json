@@ -1,0 +1,20 @@
+{
+  "version": "1.0.3",
+  "baseCommit": "9c35885a0267098f91b8aa70614ebd94a5c398d5",
+  "testCount": 13,
+  "files": {
+    "src/antigravity.test.mjs": "ccb931b825bc9a4e9ad7cfd680531f5064b2dc5cf0a37f57acb016ed27617edb",
+    "src/bridge-contract.test.mjs": "3894a28f7fa1c82625f1fc95c86481a53bfbb5c1cdd9d55a5d5da4fb4ab51088",
+    "src/cline.test.mjs": "1be86b27c82127025856f72cb076c444ab1744c473d9913d2a4ee6077ade3c42",
+    "src/deepseek.test.mjs": "74c4c5cf0ab8a4060be9139929768501c642afb68bb6014949d14c3991b7a680",
+    "src/extension-win.test.mjs": "217900bcc455bc6a848f9e35100f21d8baee3fd7f3412a28cc2a96b44f9a8f25",
+    "src/installer-win.test.mjs": "8f26627a5fbf219f6b15f45be8564e6083dade9e8ffccd24618559c94e8cf0e5",
+    "src/installer.test.mjs": "31470db574424fbf480309bfe8b5d2b7fd6346f17985e7c2e22988508b2535f8",
+    "src/platform-win.test.mjs": "513ff3f127b1320a580d7faf105cc8c4493e8ee8ff4bac5b25c1db7a37fd08f3",
+    "src/platform.test.mjs": "9a9087a7c69d33535e382095559fc12887df10272938a3eeb7d8ac8466b5c2d6",
+    "src/pools.test.mjs": "65b2632988d8a0ca71567fccce582a5221c4b5f4ec316c4a5d6a704503c03af8",
+    "src/priority.test.mjs": "e877164873c02797b70bea3b145799fbc90c26a6700e2034fac33eae90d5b397",
+    "src/quota-view.test.mjs": "ecf5b3c842047e4e2ce94f941b7550cdc7d684dea5c225f7852f4579caa35a24",
+    "src/rule-win.test.mjs": "8e7550ea8d118ee83bbd9184a788a0da6957074de56f0a47493dedc3a13c1463"
+  }
+}

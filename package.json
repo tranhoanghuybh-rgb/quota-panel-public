@@ -87,7 +87,10 @@
   ],
   "scripts": {
     "build": "node src/build.mjs",
-    "build:vsix": "node src/build.mjs --vsix && vsce package --no-dependencies --allow-missing-repository --out dist/quota-panel.vsix"
+    "build:vsix": "node src/build.mjs --vsix && vsce package --no-dependencies --allow-missing-repository --out dist/quota-panel.vsix",
+    "test": "node --test src/*.test.mjs",
+    "gates": "node scripts/run-gates.mjs --all",
+    "hooks:install": "node scripts/install-hooks.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "1.7.5",
