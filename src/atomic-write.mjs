@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { assertNoSymlinkAncestors } from './path-guard.mjs';
 
 const RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
 const MAX_RENAME_ATTEMPTS = 6;
@@ -22,6 +23,11 @@ async function assertNotSymlink(filePath) {
   if (info.isDirectory()) {
     throw Object.assign(new Error(`Target path is a directory: ${filePath}`), {
       code: 'EISDIR',
+    });
+  }
+  if (!info.isFile()) {
+    throw Object.assign(new Error(`Target path is not a regular file: ${filePath}`), {
+      code: 'EINVAL',
     });
   }
 }
@@ -45,10 +51,11 @@ function buildTempPath(filePath) {
 }
 
 export async function writeFileAtomic(filePath, content, opts = {}) {
-  if (typeof filePath !== 'string' || !filePath) {
+  if (typeof filePath !== 'string' || !filePath.trim()) {
     throw new TypeError('filePath must be a non-empty string');
   }
   const { mode = 0o600, encoding = 'utf8', ensureDir = false, dirMode = 0o700 } = opts;
+  await assertNoSymlinkAncestors(filePath);
   await assertNotSymlink(filePath);
   if (ensureDir) await mkdir(dirname(filePath), { recursive: true, mode: dirMode });
 
@@ -69,6 +76,7 @@ export async function writeFileAtomic(filePath, content, opts = {}) {
     } finally {
       await handle.close();
     }
+    await assertNoSymlinkAncestors(filePath);
     await assertNotSymlink(filePath);
     await renameWithRetry(tmpPath, filePath);
     created = false;

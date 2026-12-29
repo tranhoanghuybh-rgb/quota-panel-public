@@ -65,14 +65,14 @@ function run(spawnFn, file, args, cwd, env, timeout = 5000) {
   });
 }
 
-async function verifyPayload(dir, digest, arch) {
+async function verifyPayload(dir, digest, arch, allowLegacy = false) {
   if (!(await entry(dir))?.isDirectory()) throw new Error('Invalid payload directory');
   const bytes = await regular(join(dir, 'manifest.json'));
   if (sha256(bytes) !== digest) throw new Error('Unexpected manifest digest');
   const manifest = JSON.parse(bytes);
   if (manifest.arch !== arch) return null;
   if (manifest.runtime === null) {
-    if (!verifyWindowsManifest(dir, manifest, { expectedDigest: digest, expectedArch: arch }).ok) {
+    if (!verifyWindowsManifest(dir, manifest, { expectedDigest: digest, expectedArch: arch, allowLegacy }).ok) {
       throw new Error('Invalid Windows payload');
     }
     return manifest;
@@ -132,7 +132,7 @@ async function verifyPayload(dir, digest, arch) {
       }
     }
     const core = { ...metadata, runtime: null, files: files.filter(file => app.has(file.path)) };
-    if (!verifyWindowsManifest(scratch, core, { expectedArch: arch }).ok) {
+    if (!verifyWindowsManifest(scratch, core, { expectedArch: arch, allowLegacy }).ok) {
       throw new Error('Invalid Windows payload');
     }
   } finally {
@@ -185,16 +185,16 @@ export function createWindowsInstaller({
 
   async function readStatus() {
     try {
-      const [base, active, disabled, pointer, shim] = await Promise.all([
-        entry(root),
-        entry(platform.ruleActivePath()), entry(platform.ruleDisabledPath()),
+      const [base, active, disabled, journal, pointer, shim] = await Promise.all([
+        entry(root), entry(platform.ruleActivePath()), entry(platform.ruleDisabledPath()),
+        entry(pathApi.join(root, 'journal.json')),
         entry(platform.agentBridgeCurrentJson()), entry(platform.agentBridgeLaunchPy()),
       ]);
       if (active && disabled) return info('conflict', 'CONFLICT');
-      if ((base && !base.isDirectory()) || (active && !active.isFile()) ||
-          (disabled && !disabled.isFile())) {
+      if ((base && !base.isDirectory()) || [active, disabled, journal].some(x => x && !x.isFile())) {
         return info('damaged', 'UNSAFE_PATH');
       }
+      if (journal) return info('installing', 'INTERRUPTED_INSTALL');
       if (!pointer && !shim) return info('absent', 'missing');
       if (!pointer?.isFile() || !shim?.isFile()) return info('damaged', 'INTEGRITY');
       const current = JSON.parse(await regular(platform.agentBridgeCurrentJson()));
@@ -209,7 +209,7 @@ export function createWindowsInstaller({
       }
       const receipt = JSON.parse(await regular(pathApi.join(receiptDir, current.digest + '.json')));
       const versionDir = pathApi.join(versionsDir, current.digest);
-      const manifest = await verifyPayload(versionDir, current.digest, expectedArch);
+      const manifest = await verifyPayload(versionDir, current.digest, expectedArch, true);
       if (!manifest) return info('unsupported', 'UNSUPPORTED');
       const prefix = 'versions/' + current.digest + '/';
       const owned = new Map(manifest.files.map(file => [prefix + file.path, file.sha256]));

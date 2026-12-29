@@ -9,12 +9,12 @@ import secrets
 import sys
 import time
 
+import bridge_platform
 from bridge_pools import card_rows, load_snapshot
 from bridge_state import atomic, read
 
 ROOT = Path.home() / ".local/state/agent-bridge"
 SLOTS = ROOT / "slots"
-BOOT = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
 NATIVE_LIMITS = {"codex": 4, "cline": 2}
 
 
@@ -30,11 +30,8 @@ def locked():
 
 
 def identity(pid):
-    try:
-        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-    except (FileNotFoundError, ProcessLookupError):
-        return None
-    return [pid, fields[19]] if fields[0] not in ("Z", "X") else None
+    ident = bridge_platform.proc_identity(pid)
+    return [ident[1], ident[2]] if ident is not None else None
 
 
 def alive(process):
@@ -53,7 +50,7 @@ def reap(resource):
             # Creation and registration share this lock, so an empty slot is abandoned.
             slot.rmdir()
             continue
-        if owner["boot"] == BOOT and any(alive(p) for p in [owner["owner"], *owner["children"]]):
+        if owner["boot"] == bridge_platform.boot_id() and any(alive(p) for p in [owner["owner"], *owner["children"]]):
             busy.add(int(slot.name))
         else:
             owner_file.unlink()
@@ -109,7 +106,7 @@ def scheduler_rows(snapshot):
                 reason = "native-profile-unavailable"
         if engine != "openai-compatible" and (
                 not os.access(cli / f"{engine}-bridge", os.X_OK)
-                or (engine == "cline" and not os.access(cli / "cline", os.X_OK))):
+                or (engine == "cline" and bridge_platform.find_cline_cli(Path.home()) is None)):
             reason = reason or "native-cli-unavailable"
 
         capacity = limits.get(name, card["max_parallel"]) if resource else 0
@@ -165,7 +162,7 @@ def acquire(pid, run, seq, deadline, resources, nonce=None, selection=None):
                 slot = SLOTS / resource / str(index)
                 slot.parent.mkdir(mode=0o700, exist_ok=True)
                 slot.mkdir(mode=0o700)
-                atomic(slot / "owner.json", dict(owner=supervisor, boot=BOOT, run=run, seq=seq,
+                atomic(slot / "owner.json", dict(owner=supervisor, boot=bridge_platform.boot_id(), run=run, seq=seq,
                                                 nonce=nonce, children=[], acquired_at=time.monotonic()))
                 lease = resource, index, nonce
                 return (lease, 0) if selection is None else (lease, 0, snapshot["pools"][pool(resource)])
@@ -183,7 +180,7 @@ def lease_owner(lease, run, seq):
         raise ValueError("invalid slot lease")
     path = SLOTS / resource / str(index) / "owner.json"
     owner = read(path)
-    if (owner["boot"], owner["run"], owner["seq"], owner["nonce"]) != (BOOT, run, seq, nonce):
+    if (owner["boot"], owner["run"], owner["seq"], owner["nonce"]) != (bridge_platform.boot_id(), run, seq, nonce):
         raise ValueError("stale slot lease")
     return path, owner
 
@@ -277,7 +274,7 @@ def main(action, *args):
     if action == "spawn":
         timeout, *command = rest
         wrapper = [sys.executable, "-B", __file__, "child", supplied, run, seq, str(attempt)]
-        rest = ["timeout", "--foreground", "--signal=TERM", "--kill-after=5", timeout, *wrapper, *command]
+        rest = [*bridge_platform.timeout_prefix(timeout), *wrapper, *command]
     elif lease[0] == "cline":
         (attempt / "cli.pid").write_text(f"{os.getpid()}\n")
     os.execvp(rest[0], rest)

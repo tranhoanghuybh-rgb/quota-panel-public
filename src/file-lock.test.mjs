@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { mkdtemp, open, readdir, readFile, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readdir, readFile, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -382,4 +382,55 @@ test('writeFileAtomic refuses existing live and dangling symlinks and directorie
   assert.equal(await readFile(victim, 'utf8'), 'original');
   const entries = (await readdir(dir)).sort();
   assert.deepEqual(entries, ['dangling-link.json', 'live-link.json', 'victim.txt']);
+});
+
+test('acquireLock and withFileLock reject empty, whitespace-only, and non-string lockPath with TypeError', async () => {
+  for (const badPath of ['', '   ', '\t\n', null, undefined, 123]) {
+    await assert.rejects(
+      () => acquireLock(badPath),
+      TypeError,
+      `Expected acquireLock to reject ${JSON.stringify(badPath)} with TypeError`,
+    );
+    await assert.rejects(
+      () => withFileLock(badPath, async () => 'unreachable'),
+      TypeError,
+      `Expected withFileLock to reject ${JSON.stringify(badPath)} with TypeError`,
+    );
+  }
+});
+
+test('acquireLock and withFileLock reject symlinked ancestor directories with ELOOP even when fsOps omits or nullifies lstat', { skip: process.platform === 'win32' }, async t => {
+  const dir = await tempDir(t, 'file-lock-symlink-ancestor-');
+  const outsideDir = join(dir, 'outside');
+  const sentinel = join(outsideDir, 'keep.txt');
+  const linkDir = join(dir, 'link-dir');
+  await mkdir(outsideDir, { recursive: true });
+  await writeFile(sentinel, 'untouched', 'utf8');
+  await symlink(outsideDir, linkDir, 'dir');
+
+  const fsOpsVariants = [
+    ['omits lstat', { open }],
+    ['sets lstat: null', { lstat: null }],
+    ['sets lstat: undefined', { lstat: undefined }],
+  ];
+
+  for (const lockPath of [join(linkDir, 'state.lock'), join(linkDir, 'nested', 'state.lock')]) {
+    for (const [label, fsOps] of fsOpsVariants) {
+      await assert.rejects(
+        () => acquireLock(lockPath, { timeoutMs: 200, fsOps }),
+        { code: 'ELOOP' },
+        `Expected acquireLock ELOOP for ${lockPath} when fsOps ${label}`,
+      );
+      let callbackRan = false;
+      await assert.rejects(
+        () => withFileLock(lockPath, async () => { callbackRan = true; }, { timeoutMs: 200, fsOps }),
+        { code: 'ELOOP' },
+        `Expected withFileLock ELOOP for ${lockPath} when fsOps ${label}`,
+      );
+      assert.equal(callbackRan, false);
+    }
+  }
+
+  assert.equal(await readFile(sentinel, 'utf8'), 'untouched');
+  assert.deepEqual(await readdir(outsideDir), ['keep.txt']);
 });

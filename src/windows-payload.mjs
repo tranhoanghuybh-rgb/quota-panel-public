@@ -4,6 +4,14 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, read
 import { join } from 'node:path';
 
 export const WINDOWS_ALLOWLIST = Object.freeze([
+  'SKILL.md', 'api_bridge.py', 'bridge_budget.py', 'bridge_events.py', 'bridge_pools.py', 'bridge_slots.py',
+  'bridge_state.py', 'cline_bridge.py', 'codex_bridge.py', 'credentials.py', 'discovery.py', 'launch.py',
+  'lease.py', 'locks.py', 'orch.py', 'paths.py', 'process.py', 'receipt.py', 'registry.py',
+  'repo_map.py', 'routing.py', 'rpc.py', 'rule.py', 'setup.py', 'skill_deploy.py', 'sync.py',
+  'winfs.py', 'worker-orchestrator.md', 'worker_bridge.py',
+]);
+
+export const LEGACY_WINDOWS_ALLOWLIST_V103 = Object.freeze([
   'api_bridge.py', 'bridge_pools.py', 'bridge_slots.py', 'bridge_state.py',
   'cline_bridge.py', 'codex_bridge.py', 'credentials.py', 'discovery.py',
   'launch.py', 'lease.py', 'locks.py', 'paths.py', 'process.py', 'receipt.py',
@@ -13,6 +21,7 @@ export const WINDOWS_ALLOWLIST = Object.freeze([
 
 const arches = new Set(['x64', 'arm64']);
 const allowed = new Set(WINDOWS_ALLOWLIST);
+const legacyAllowed = new Set(LEGACY_WINDOWS_ALLOWLIST_V103);
 const hashPattern = /^[a-f0-9]{64}$/;
 
 export function validateRelPath(rel) {
@@ -72,7 +81,7 @@ export function buildWindowsManifest(srcDir, { version, arch = 'x64', protocolVe
   return { ...manifest, digest: sha256(canonicalJson(manifest)) };
 }
 
-export function verifyWindowsManifest(srcDir, manifest, { expectedDigest, expectedArch } = {}) {
+export function verifyWindowsManifest(srcDir, manifest, { expectedDigest, expectedArch, allowLegacy = false } = {}) {
   const errors = [];
   const files = [];
   let digest = null;
@@ -92,6 +101,12 @@ export function verifyWindowsManifest(srcDir, manifest, { expectedDigest, expect
     errors.push('Unexpected manifest architecture');
   }
 
+  const useLegacy = allowLegacy === true &&
+    entries.length === LEGACY_WINDOWS_ALLOWLIST_V103.length &&
+    entries.every(entry => entry && legacyAllowed.has(entry.path));
+  const allowlist = useLegacy ? LEGACY_WINDOWS_ALLOWLIST_V103 : WINDOWS_ALLOWLIST;
+  const allowedSet = useLegacy ? legacyAllowed : allowed;
+
   const declared = new Map();
   let previousPath = '';
   for (const entry of entries) {
@@ -100,7 +115,7 @@ export function verifyWindowsManifest(srcDir, manifest, { expectedDigest, expect
       continue;
     }
     const { path, size, sha256: hash, ...extraFields } = entry;
-    if (!allowed.has(path) || declared.has(path) || path <= previousPath) {
+    if (!allowedSet.has(path) || declared.has(path) || path <= previousPath) {
       errors.push(`Unexpected, duplicate or unsorted manifest path: ${path}`);
       continue;
     }
@@ -124,7 +139,7 @@ export function verifyWindowsManifest(srcDir, manifest, { expectedDigest, expect
     checkRoot(srcDir);
     const names = new Set(readdirSync(srcDir));
     for (const name of names) {
-      if (!validateRelPath(name) || (!allowed.has(name) && name !== 'manifest.json')) {
+      if (!validateRelPath(name) || (!allowedSet.has(name) && name !== 'manifest.json')) {
         errors.push(`Unexpected payload path: ${JSON.stringify(name)}`);
       }
     }
@@ -139,7 +154,7 @@ export function verifyWindowsManifest(srcDir, manifest, { expectedDigest, expect
     } else if (expectedDigest !== undefined) {
       errors.push('Missing manifest.json');
     }
-    for (const path of WINDOWS_ALLOWLIST) {
+    for (const path of allowlist) {
       const entry = declared.get(path);
       if (!entry) errors.push(`Missing manifest entry: ${path}`);
       if (!names.has(path)) {

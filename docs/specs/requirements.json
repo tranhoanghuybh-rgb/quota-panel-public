@@ -168,21 +168,22 @@
       "code_paths": [
         "worker-orchestrator/rule/worker-orchestrator.md",
         "worker-orchestrator/windows/worker-orchestrator.md",
+        "worker-orchestrator/skill/worker-orchestrator-playbook/SKILL.md",
+        "worker-orchestrator/windows/SKILL.md",
+        "worker-orchestrator/install.sh",
         "resources/worker-orchestrator/rule/worker-orchestrator.md",
         "resources/worker-orchestrator/windows/worker-orchestrator.md",
+        "resources/worker-orchestrator/skill/worker-orchestrator-playbook/SKILL.md",
+        "resources/worker-orchestrator/windows/SKILL.md",
         "src/build.mjs",
         "src/windows-payload.mjs"
       ],
-      "planned_code_paths": [
-        "worker-orchestrator/skill/worker-orchestrator-playbook/SKILL.md",
-        "resources/worker-orchestrator/skill/worker-orchestrator-playbook/SKILL.md"
-      ],
+      "planned_code_paths": [],
       "test_paths": [
-        "src/rule-win.test.mjs"
-      ],
-      "planned_test_paths": [
+        "src/rule-win.test.mjs",
         "src/orchestrator-payload.test.mjs"
-      ]
+      ],
+      "planned_test_paths": []
     },
     {
       "id": "ORCH-02",
@@ -208,9 +209,20 @@
         "worker-orchestrator/bin/worker-bridge",
         "worker-orchestrator/bin/codex-bridge",
         "worker-orchestrator/bin/cline-bridge",
+        "worker-orchestrator/bin/bridge_state.py",
+        "worker-orchestrator/bin/bridge_budget.py",
+        "worker-orchestrator/bin/bridge_platform.py",
+        "worker-orchestrator/bin/repo-map",
+        "worker-orchestrator/bin/repo_map.mjs",
+        "worker-orchestrator/bin/orch",
         "worker-orchestrator/windows/worker_bridge.py",
         "worker-orchestrator/windows/codex_bridge.py",
         "worker-orchestrator/windows/cline_bridge.py",
+        "worker-orchestrator/windows/bridge_budget.py",
+        "worker-orchestrator/windows/bridge_events.py",
+        "worker-orchestrator/windows/repo_map.py",
+        "worker-orchestrator/windows/orch.py",
+        "worker-orchestrator/windows/rule.py",
         "src/bridge.mjs",
         "src/rule.mjs",
         "src/platform.mjs",
@@ -218,23 +230,18 @@
         "src/file-lock.mjs",
         "src/atomic-write.mjs"
       ],
-      "planned_code_paths": [
-        "worker-orchestrator/bin/repo-map",
-        "worker-orchestrator/bin/orch",
-        "worker-orchestrator/windows/repo_map.py",
-        "worker-orchestrator/windows/orch.py"
-      ],
+      "planned_code_paths": [],
       "test_paths": [
         "src/bridge-contract.test.mjs",
+        "src/bridge-parity.test.mjs",
         "src/platform.test.mjs",
         "src/platform-win.test.mjs",
         "src/platform-paths.test.mjs",
-        "src/file-lock.test.mjs"
-      ],
-      "planned_test_paths": [
+        "src/file-lock.test.mjs",
         "src/repo-map.test.mjs",
         "src/orch-cli.test.mjs"
-      ]
+      ],
+      "planned_test_paths": []
     },
     {
       "id": "ORCH-03",
@@ -256,21 +263,27 @@
         "src/installer.mjs",
         "src/windows-installer.mjs",
         "src/rule.mjs",
+        "src/rule-upgrade.mjs",
+        "src/auto-install.mjs",
         "src/extension.mjs",
-        "src/orch-state.mjs"
+        "src/orch-state.mjs",
+        "src/path-guard.mjs",
+        "src/skill-deploy.mjs",
+        "worker-orchestrator/install.sh",
+        "worker-orchestrator/windows/rule.py",
+        "worker-orchestrator/windows/skill_deploy.py",
+        "worker-orchestrator/windows/sync.py"
       ],
-      "planned_code_paths": [
-        "src/orchestrator-lifecycle.mjs"
-      ],
+      "planned_code_paths": [],
       "test_paths": [
         "src/installer.test.mjs",
         "src/installer-win.test.mjs",
         "src/extension-win.test.mjs",
-        "src/orch-state.test.mjs"
+        "src/orch-state.test.mjs",
+        "src/orchestrator-lifecycle.test.mjs",
+        "src/windows-upgrade.test.mjs"
       ],
-      "planned_test_paths": [
-        "src/orchestrator-lifecycle.test.mjs"
-      ]
+      "planned_test_paths": []
     },
     {
       "id": "ORCH-04",
@@ -853,20 +866,21 @@
       ],
       "code_paths": [
         "src/rule.mjs",
+        "src/uninstall-cleanup.mjs",
         "src/extension.mjs",
         "src/panel.mjs",
+        "src/path-guard.mjs",
+        "src/skill-deploy.mjs",
         "worker-orchestrator/uninstall.sh"
       ],
       "planned_code_paths": [
-        "src/panel/settings-tab.mjs",
-        "src/uninstall-cleanup.mjs"
+        "src/panel/settings-tab.mjs"
       ],
       "test_paths": [
-        "src/rule-win.test.mjs"
-      ],
-      "planned_test_paths": [
+        "src/rule-win.test.mjs",
         "src/uninstall-cleanup.test.mjs"
-      ]
+      ],
+      "planned_test_paths": []
     },
     {
       "id": "SET-02",
@@ -1082,7 +1096,8 @@
       "test_paths": [
         "src/installer.test.mjs",
         "src/installer-win.test.mjs",
-        "src/gates.test.mjs"
+        "src/gates.test.mjs",
+        "src/windows-upgrade.test.mjs"
       ],
       "planned_test_paths": []
     }

@@ -1,37 +1,4 @@
 {
   "schemaVersion": 1,
-  "exceptions": [
-    {
-      "path": "worker-orchestrator/rule/worker-orchestrator.md",
-      "rule": "public-hygiene",
-      "reason": "Legacy v1.0.3 bundled worker-orchestrator rules pending sanitization in Phase 1 ORCH-01",
-      "owner": "quota-panel",
-      "approved_by": "project-owner",
-      "review_date": "2027-01-15"
-    },
-    {
-      "path": "worker-orchestrator/windows/worker-orchestrator.md",
-      "rule": "public-hygiene",
-      "reason": "Legacy v1.0.3 bundled worker-orchestrator rules pending sanitization in Phase 1 ORCH-01",
-      "owner": "quota-panel",
-      "approved_by": "project-owner",
-      "review_date": "2027-01-15"
-    },
-    {
-      "path": "resources/worker-orchestrator/rule/worker-orchestrator.md",
-      "rule": "public-hygiene",
-      "reason": "Legacy v1.0.3 bundled worker-orchestrator rules pending sanitization in Phase 1 ORCH-01",
-      "owner": "quota-panel",
-      "approved_by": "project-owner",
-      "review_date": "2027-01-15"
-    },
-    {
-      "path": "resources/worker-orchestrator/windows/worker-orchestrator.md",
-      "rule": "public-hygiene",
-      "reason": "Legacy v1.0.3 bundled worker-orchestrator rules pending sanitization in Phase 1 ORCH-01",
-      "owner": "quota-panel",
-      "approved_by": "project-owner",
-      "review_date": "2027-01-15"
-    }
-  ]
+  "exceptions": []
 }

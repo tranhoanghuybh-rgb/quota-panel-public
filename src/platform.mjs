@@ -128,7 +128,7 @@ export function createPlatform({ platform = process.platform, arch = process.arc
   }
 
   return {
-    isWindows, pathApi, homeDir, codexProfiles, resolveCodexBinary, safeEnv,
+    platform, isWindows, pathApi, homeDir, codexProfiles, resolveCodexBinary, safeEnv,
     clineDataDir: () => join(homeDir(), '.cline', 'data'),
     antigravityDaemonDir: () => join(homeDir(), '.gemini', 'antigravity', 'daemon'),
     agentBridgeRoot,

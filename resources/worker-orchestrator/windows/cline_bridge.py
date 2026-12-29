@@ -14,8 +14,19 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 
 if __package__:
-    from . import bridge_slots, bridge_state, discovery, paths, process, winfs
+    from . import (
+        bridge_budget,
+        bridge_events,
+        bridge_slots,
+        bridge_state,
+        discovery,
+        paths,
+        process,
+        winfs,
+    )
 else:
+    import bridge_budget
+    import bridge_events
     import bridge_slots
     import bridge_state
     import discovery
@@ -24,11 +35,6 @@ else:
     import winfs
 
 
-_HEADER = (
-    "[KỶ LUẬT TIẾT KIỆM TOKEN BẮT BUỘC]\n"
-    "- Định vị bằng rg hoặc grep -n và chỉ đọc đúng dải dòng cần thiết.\n"
-    "- Lọc gọn log và kết quả kiểm thử. Báo cáo tối đa 15 dòng.\n---\n"
-).encode("utf-8")
 _THINKING = ("none", "low", "medium", "high")
 _ACCOUNT = re.compile(r"cline([2-9]|[1-9][0-9]+)")
 _PROFILE = re.compile(r"cline-profile-([a-z0-9-]{1,34})")
@@ -37,27 +43,20 @@ _SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 # Cline reports conversation IDs independently of its persisted session IDs.
 # Record the CLI PID within the same managed job for builds without a sessionId event.
-_PID_LAUNCHER = """
-from pathlib import Path
-from subprocess import Popen
-import sys
-
-with Popen(sys.argv[2:], stdin=sys.stdin.buffer, stdout=sys.stdout.buffer,
-           stderr=sys.stderr.buffer, shell=False) as child:
-    with Path(sys.argv[1]).open("x", encoding="ascii") as marker:
-        marker.write(str(child.pid))
-    sys.exit(child.wait())
-"""
+_PID_LAUNCHER = (
+    "import os, sys\nfrom pathlib import Path\nfrom subprocess import Popen\n"
+    'os.environ["CLINE_TOOL_OUTPUT_TOKEN_LIMIT"] = sys.argv[2]\n'
+    "with Popen(sys.argv[3:], stdin=sys.stdin.buffer, stdout=sys.stdout.buffer,"
+    " stderr=sys.stderr.buffer, shell=False) as child:\n"
+    '    with Path(sys.argv[1]).open("x", encoding="ascii") as marker:\n'
+    "        marker.write(str(child.pid))\n    sys.exit(child.wait())\n"
+)
 _SECRET = re.compile(
-    r"""(?ix)
-    -----BEGIN\ [^-\r\n]*PRIVATE\ KEY-----[\s\S]*?(?:-----END\ [^-\r\n]*PRIVATE\ KEY-----|\Z)
-    | \b(?:bearer|basic)[ \t]+[\w.+/~=-]+
-    | \b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza)[\w-]{8,}
-    | (?<=://)[^\s/@]+@
-    | ["']?\b(?:[\w.-]*[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|
+    r"""(?ix)-----BEGIN\ [^-\r\n]*PRIVATE\ KEY-----[\s\S]*?(?:-----END\ [^-\r\n]*PRIVATE\ KEY-----|\Z)
+    | \b(?:bearer|basic)[ \t]+[\w.+/~=-]+ | \b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza)[\w-]{8,}
+    | (?<=://)[^\s/@]+@ | ["']?\b(?:[\w.-]*[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|
       client[_-]?secret|authorization|set-cookie|cookie|token|password|secret)\b
-      ["']?[ \t]*[:=][ \t]*(?:"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|[^\r\n]*)
-    """
+      ["']?[ \t]*[:=][ \t]*(?:"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|[^\r\n]*)"""
 )
 
 
@@ -83,18 +82,14 @@ def _profile_dir(profile, home, override):
         expected = home / ".cline"
     elif match := _ACCOUNT.fullmatch(profile):
         expected = home / (".cline-acc" + match[1])
-    elif (match := _PROFILE.fullmatch(profile)) and not (
-        _BACKUP.search(match[1]) or re.fullmatch(r"acc(?:[1-9][0-9]*)", match[1])
-    ):
+    elif (match := _PROFILE.fullmatch(profile)) and not (_BACKUP.search(match[1]) or re.fullmatch(r"acc(?:[1-9][0-9]*)", match[1])):
         expected = home / (".cline-" + match[1])
     else:
         raise ValueError("ID profile Cline không hợp lệ.")
     selected = _checked_dir(override if override is not None else expected)
     if profile != "cline" and selected != _checked_dir(expected):
         raise ValueError("CLINE_DIR không khớp profile đã chọn.")
-    if profile == "cline" and selected != expected and (
-        selected.name.casefold().startswith(".cline-")
-    ):
+    if profile == "cline" and selected != expected and selected.name.casefold().startswith(".cline-"):
         raise ValueError("Hãy chọn ID riêng cho profile Cline này.")
     _checked_dir(selected / "data")
     return selected
@@ -123,8 +118,14 @@ def check_cline_status(profile="cline", *, home=None, cline_dir=None, env=None):
     return {"status": "unavailable", "engine": "cline"}
 
 
-def _valid_session(value):
-    return isinstance(value, str) and _SESSION.fullmatch(value) and value.casefold() != "last"
+_valid_session = bridge_events.is_valid_session
+
+
+def _check_budget(state_root, cwd, resume):
+    check = bridge_budget.check_run_budget(state_root, cwd, "cline", resume)
+    if not check.get("ok", True):
+        return check.get("exit_code") or bridge_budget.EXIT_BUDGET_EXCEEDED
+    return 0
 
 
 def _read_session(profile_dir, scratch, deadline, *, session=None, pid=None, started=None):
@@ -150,47 +151,12 @@ def _read_session(profile_dir, scratch, deadline, *, session=None, pid=None, sta
                 query, args = "session_id = ?", (session,)
             else:
                 query, args = "pid = ? AND started_at >= ?", (pid, started)
-            rows = db.execute(
-                "SELECT session_id, cwd FROM sessions WHERE is_subagent = 0 AND " + query
-                + " LIMIT 2", args,
-            ).fetchall()
+            rows = db.execute("SELECT session_id, cwd FROM sessions WHERE is_subagent = 0 AND " + query + " LIMIT 2", args).fetchall()
     _remaining(deadline)
     if len(rows) != 1 or not _valid_session(rows[0][0]):
         raise ValueError("Không xác minh được session trong profile.")
     session, cwd = rows[0]
     return session, _checked_dir(cwd)
-
-
-def _events(data):
-    session_ids = set()
-    has_iteration = False
-    final = None
-    failed = False
-    for line in data.decode("utf-8", "replace").splitlines():
-        try:
-            item = json.loads(line)
-        except (ValueError, RecursionError):
-            continue
-        if not isinstance(item, dict):
-            continue
-        kind = item.get("type")
-        if kind in ("run_start", "run_result") and _valid_session(item.get("sessionId")):
-            session_ids.add(item["sessionId"])
-        if kind == "agent_event":
-            item = item.get("event")
-            if not isinstance(item, dict) or item.get("parentAgentId") is not None:
-                continue
-            kind = item.get("type")
-        if kind == "iteration_start" and _valid_session(item.get("conversationId")):
-            has_iteration = True
-        if kind == "run_result":
-            failed |= bool(item.get("error") or item.get("success") is False
-                           or item.get("finishReason") not in (None, "completed"))
-            if isinstance(item.get("text"), str):
-                final = item["text"]
-        elif kind == "error" and not item.get("recoverable"):
-            failed = True
-    return session_ids, has_iteration, final, failed
 
 
 def _redact(text, prompt):
@@ -208,7 +174,7 @@ def _result(profile, cwd, attempt):
 
 def run_cline(prompt, *, cwd=None, profile="cline", home=None, cline_dir=None, env=None,
               timeout_s=600.0, deadline=None, thinking="low", plan=False, worktree=False,
-              raw=False, resume=None, attempt=None, sandbox=None):
+              raw=False, resume=None, attempt=None, sandbox=None, max_tool_tokens=None):
     """Run Cline and return a bridge result with sanitized final_text on success."""
     cwd = Path.cwd() if cwd is None else Path(cwd).absolute()
     home = Path.home() if home is None else Path(home)
@@ -219,14 +185,15 @@ def run_cline(prompt, *, cwd=None, profile="cline", home=None, cline_dir=None, e
     try:
         if not math.isfinite(timeout_s) or timeout_s <= 0:
             raise ValueError("Timeout phải lớn hơn 0.")
-        if deadline is not None and (
-            not isinstance(deadline, (int, float)) or not math.isfinite(deadline)
-        ):
+        if deadline is not None and (not isinstance(deadline, (int, float)) or not math.isfinite(deadline)):
             return result
         local_deadline = monotonic() + timeout_s
         deadline = local_deadline if deadline is None else min(deadline, local_deadline)
         if thinking not in _THINKING:
             raise ValueError("Cờ chế độ Cline không hợp lệ.")
+        if max_tool_tokens is not None and (type(max_tool_tokens) is not int or max_tool_tokens < 1):
+            raise ValueError("Invalid tool token limit.")
+        tool_limit = bridge_events.resolve_engine_tool_limit("cline", max_tool_tokens, env=env)
         if isinstance(prompt, str):
             prompt = prompt.encode("utf-8")
         if not isinstance(prompt, bytes) or not prompt.strip() or b"\0" in prompt:
@@ -263,22 +230,25 @@ def run_cline(prompt, *, cwd=None, profile="cline", home=None, cline_dir=None, e
                 argv.extend(("--id", resume))
             result["effects"] = "unknown"
             pid_file = scratch / "cli.pid"
-            managed = [sys.executable, "-I", "-B", "-c", _PID_LAUNCHER, str(pid_file), *argv]
+            managed = [sys.executable, "-I", "-B", "-c", _PID_LAUNCHER, str(pid_file), str(tool_limit), *argv]
             started = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-            child = process.run_managed(managed, cwd=cwd, env=child_env,
-                                        stdin_bytes=prompt if raw else _HEADER + prompt,
-                                        timeout_s=_remaining(deadline))
+            child = process.run_managed(
+                managed, cwd=cwd, env=child_env,
+                stdin_bytes=bridge_events.wrap_prompt(prompt, raw=raw),
+                timeout_s=_remaining(deadline),
+            )
             result["cli_rc"] = child.returncode
             if child.timed_out or child.returncode == 124:
                 raise TimeoutError
             if child.returncode in (130, 0xC000013A, -1073741510):
                 result.update(exit_code=130, reason="CANCELLED")
                 return result
-            ids, has_iteration, final, failed = _events(child.stdout)
-            if child.returncode != 0 or child.truncated_stdout or failed or len(ids) > 1:
+            parsed_session, final, err, has_iteration, usage = bridge_events.parse_cline_events(child.stdout)
+            result["usage"] = {**usage, "thinking": thinking}
+            if child.returncode != 0 or child.truncated_stdout or err:
                 return result
-            if ids:
-                session, run_cwd = _read_session(profile_dir, scratch, deadline, session=ids.pop())
+            if parsed_session:
+                session, run_cwd = _read_session(profile_dir, scratch, deadline, session=parsed_session)
             elif has_iteration:
                 pid = int(winfs.read_bytes_safe(pid_file, max_bytes=32))
                 session, run_cwd = _read_session(profile_dir, scratch, deadline,
@@ -316,18 +286,23 @@ def execute(ctx):
     if options.get("plan") or options.get("sandbox") == "read-only":
         return dict(result, reason="SANDBOX_UNSUPPORTED")
     try:
-        if resume is not None and bridge_state.check_resume(
-            ctx.roots, cwd, "cline", resume, ctx.deadline
-        ) != account:
-            return result
+        if resume is not None:
+            if not _valid_session(resume):
+                result.update(exit_code=1, reason="EXPLICIT_SESSION_REQUIRED")
+                return result
+            if bridge_state.check_resume(ctx.roots, cwd, "cline", resume, ctx.deadline) != account:
+                result.update(exit_code=1, reason="SESSION_ACCOUNT_MISMATCH")
+                return result
+            if code := _check_budget(ctx.roots.state, cwd, resume):
+                result.update(exit_code=code, reason="BUDGET_EXCEEDED")
+                return result
         # Reserve part of the shared deadline for binding and publishing the attempt.
         remaining = _remaining(ctx.deadline)
         result = run_cline(ctx.prompt, cwd=cwd, profile=account, home=ctx.roots.home,
-                           deadline=ctx.deadline - min(0.25, remaining / 10),
-                           timeout_s=options.get("timeout", remaining),
-                           thinking=options.get("thinking", "low"), resume=resume,
-                           sandbox=options.get("sandbox"), raw=options.get("raw", False),
-                           worktree=options.get("worktree", False), attempt=ctx.attempt)
+                           deadline=ctx.deadline - min(0.25, remaining / 10), timeout_s=options.get("timeout", remaining),
+                           thinking=options.get("thinking", "low"), resume=resume, sandbox=options.get("sandbox"),
+                           raw=options.get("raw", False), worktree=options.get("worktree", False), attempt=ctx.attempt,
+                           max_tool_tokens=options.get("max_tool_tokens"))
         if result["exit_code"] == 0:
             run = ctx.attempt.parent.parent
             bridge_state.bind_session(run, result["session"], account, ctx.deadline)
@@ -361,6 +336,7 @@ def main(argv):
     parser.add_argument("--timeout", type=float, default=600.0)
     parser.add_argument("--thinking", choices=_THINKING, default="low")
     parser.add_argument("--resume")
+    parser.add_argument("--max-tool-tokens", type=int, default=None)
     parser.add_argument("--sandbox", choices=("read-only", "workspace-write"))
     for flag in ("plan", "worktree", "raw", "json", "last", "status"):
         parser.add_argument("--" + flag, action="store_true")
@@ -376,6 +352,21 @@ def main(argv):
         if not args.status and (args.plan or args.sandbox == "read-only"):
             print("[cline-bridge] SANDBOX_UNSUPPORTED", file=sys.stderr)
             return 1
+        if args.resume is not None and not args.status:
+            if not _valid_session(args.resume):
+                print("[cline-bridge] EXPLICIT_SESSION_REQUIRED", file=sys.stderr)
+                return 1
+            if args.timeout <= 0 or not math.isfinite(args.timeout):
+                return 1
+            bound = bridge_state.check_resume(
+                roots, args.cwd, "cline", args.resume, monotonic() + args.timeout
+            )
+            if bound != args.profile:
+                print("[cline-bridge] SESSION_ACCOUNT_MISMATCH", file=sys.stderr)
+                return 1
+            if code := _check_budget(roots.state, args.cwd, args.resume):
+                print("[cline-bridge] BUDGET_EXCEEDED", file=sys.stderr)
+                return code
         status = check_cline_status(args.profile, home=roots.home)
         if args.status:
             print(json.dumps(status))
@@ -410,8 +401,7 @@ def main(argv):
             bridge_state.finish(attempt, result, False, deadline)
         if result["exit_code"] == 0:
             if args.json:
-                print(json.dumps({"type": "run_result", "sessionId": result["session"],
-                                  "finishReason": "completed", "text": result["final_text"]}))
+                print(json.dumps({"type": "run_result", "sessionId": result["session"], "finishReason": "completed", "text": result["final_text"]}))
             elif result["final_text"] is not None:
                 print(result["final_text"])
         else:

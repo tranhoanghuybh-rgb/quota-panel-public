@@ -2,11 +2,11 @@
 
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-import errno
 import fcntl
 import grp
 import hashlib
 from http.client import HTTPSConnection, HTTPException
+import importlib.util
 from ipaddress import IPv6Address
 import json
 import secrets
@@ -18,12 +18,24 @@ import shutil
 import signal
 import ssl
 import stat
-import struct
 import subprocess
 import sys
 from threading import Timer
 import unicodedata
 from urllib.parse import unquote, urlsplit
+
+
+def _platform():
+    if "bridge_platform" in sys.modules:
+        return sys.modules["bridge_platform"]
+    sibling = Path(__file__).with_name("bridge_platform.py")
+    spec = importlib.util.spec_from_file_location("bridge_platform", sibling) if sibling.is_file() else None
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    sys.modules["bridge_platform"] = mod
+    return mod
 
 
 DEEPSEEK_POOL_ID = "deepseek-official"
@@ -311,16 +323,8 @@ def _owned_mode(path, info, private=False):
             return False
     except (KeyError, OSError):
         return False
-    try:
-        acl = (os.getxattr(path, "system.posix_acl_access") if isinstance(path, int)
-               else os.getxattr(path, "system.posix_acl_access", follow_symlinks=False))
-    except OSError as exc:
-        return exc.errno in (errno.ENODATA, errno.ENOTSUP)
-    if acl[:4] != b"\x02\x00\x00\x00" or (len(acl) - 4) % 8:
-        return False
-    # With group write set, the ACL mask permits write for named entries.
-    return not any(tag in (0x02, 0x08) and perms & 0x02
-                   for tag, perms, _ in struct.iter_unpack("<HHI", acl[4:]))
+    bp = _platform()
+    return not bp.has_posix_acl_xattr(path) if bp is not None else True
 
 
 def _safe_dir(path, private=False):
@@ -699,18 +703,12 @@ def card_rows(snapshot, *, api_auth=None):
 def _capability_programs(home):
     """Collect local CLI versions and bridge deployment identities."""
     local_bin = home / ".local/bin"
-    override = os.environ.get("CODEX_BIN_OVERRIDE")
-    extensions = [
-        path for editor in (".vscode", ".antigravity", ".vscode-oss")
-        for path in (home / editor / "extensions").glob("openai.chatgpt-*/bin/linux-x86_64/codex")
-    ]
-    extensions = [path for path in extensions if os.access(path, os.X_OK)]
-    codex = (override if override and os.access(override, os.X_OK) else
-             max(extensions, key=lambda path: re.sub(r"\d+", lambda m: m[0].zfill(12), str(path)))
-             if extensions else shutil.which("codex"))
+    bp = _platform()
+    codex = bp.find_codex_cli(home) if bp is not None else shutil.which("codex")
+    cline = bp.find_cline_cli(home) if bp is not None else (local_bin / "cline")
     programs = {}
     for name, path in {
-        "codex": codex, "cline": local_bin / "cline", "worker-bridge": local_bin / "worker-bridge",
+        "codex": codex, "cline": cline, "worker-bridge": local_bin / "worker-bridge",
         "codex-bridge": local_bin / "codex-bridge", "cline-bridge": local_bin / "cline-bridge",
         "api-bridge": local_bin / "api-bridge", "bridge_pools": Path(__file__),
     }.items():
@@ -726,7 +724,7 @@ def _capability_programs(home):
             try:
                 output = subprocess.check_output(
                     [str(path), "--version"], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    env={"PATH": os.defpath, "HOME": "/nonexistent"}, timeout=2,
+                    env={"PATH": bp.augmented_path(home) if bp is not None else os.defpath, "HOME": "/nonexistent"}, timeout=2,
                 )
                 version = re.search(rb"\b[0-9]+\.[0-9]+\.[0-9]+\b", output)
                 deployment.append(version[0].decode("ascii") if version else None)

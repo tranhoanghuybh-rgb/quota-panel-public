@@ -23,6 +23,37 @@ while (( $# )); do
   shift
 done
 
+add_path() {
+  if [[ -n ${1:-} && -d $1 && :${PATH:-}: != *":$1:"* ]]; then
+    PATH="${PATH:+${PATH}:}$1"
+  fi
+}
+for _p in /opt/homebrew/bin /opt/homebrew/sbin /usr/local/bin \
+  "${HOME:+$HOME/.local/bin}" "${HOME:+$HOME/.volta/bin}" "${HOME:+$HOME/.fnm/current/bin}"; do
+  add_path "$_p"
+done
+if [[ -n ${HOME:-} ]]; then
+  _nvm_bin=$(
+    for _cand in "$HOME"/.nvm/versions/node/*/bin; do
+      [[ -d $_cand ]] || continue
+      _v="${_cand%/bin}"
+      _v="${_v##*/}"
+      _v="${_v#v}"
+      _rel=1
+      if [[ $_v == *-* ]]; then _rel=0; fi
+      IFS='.' read -r _maj _min _pat _ <<< "${_v%%-*}"
+      [[ "${_maj:-}" =~ ^[0-9]+$ && "${_min:-0}" =~ ^[0-9]+$ && "${_pat:-0}" =~ ^[0-9]+$ ]] || continue
+      _maj="${_maj#"${_maj%%[!0]*}"}"
+      _min="${_min#"${_min%%[!0]*}"}"
+      _pat="${_pat#"${_pat%%[!0]*}"}"
+      (( ${#_maj} <= 6 && ${#_min} <= 6 && ${#_pat} <= 6 )) || continue
+      printf '%06d.%06d.%06d.%d\t%s\n' "${_maj:-0}" "${_min:-0}" "${_pat:-0}" "$_rel" "$_cand"
+    done | LC_ALL=C sort | tail -n 1 | cut -f2- || true
+  )
+  add_path "$_nvm_bin"
+fi
+export PATH
+
 for tool in bash python3 node; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "Thiếu $tool." >&2
@@ -35,8 +66,9 @@ if ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0
 fi
 
 package=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-prefix=$(realpath -m -- "$prefix")
-user_home=$(realpath -m -- "$HOME")
+platform_helper="$package/bin/bridge_platform.py"
+prefix=$(python3 -B "$platform_helper" realpath-m "$prefix")
+user_home=$(python3 -B "$platform_helper" realpath-m "$HOME")
 case "$prefix/" in
   "$user_home"/.local/state/agent-bridge/*|"$user_home"/.config/agent-bridge/*|"$user_home"/.codex*/*|"$user_home"/.cline*/*)
     echo "Prefix nằm trong vùng dữ liệu được bảo vệ." >&2
@@ -50,7 +82,7 @@ backed_up=0
 trap 'if [[ -n $pending ]]; then rm -f -- "$pending"; fi' EXIT
 
 check_path() {
-  if [[ $(realpath -ms -- "$1") != "$(realpath -m -- "$1")" || -L $1 ]]; then
+  if ! python3 -B "$platform_helper" check-path "$1"; then
     echo "Đường dẫn đi qua liên kết tượng trưng: $1" >&2
     exit 1
   fi
@@ -61,10 +93,10 @@ save_backup() {
   if (( ! dry_run )); then
     if [[ -z $backup ]]; then
       check_path "$backup_parent"
-      mkdir -p -m 700 -- "$backup_parent"
+      (umask 077 && mkdir -p -m 700 -- "$backup_parent")
       backup=$(mktemp -d -- "$backup_parent/install-$(date +%Y%m%d-%H%M%S)-XXXXXX")
     fi
-    mkdir -p -- "$(dirname -- "$backup/$relative")"
+    (umask 077 && mkdir -p -- "$(dirname -- "$backup/$relative")")
     cp -p -- "$prefix/$relative" "$backup/$relative"
   fi
   backed_up=$((backed_up + 1))
@@ -89,6 +121,7 @@ install_file() {
       else
         skipped=$((skipped + 1))
       fi
+      if (( ! dry_run )) && declare -F write_receipt >/dev/null && [[ -f $receipt ]] && ! is_unmodified_managed "$source" "$receipt"; then write_receipt "$source" "$receipt"; fi
       return
     fi
     if [[ $mode == 644 && $force == 0 ]]; then
@@ -101,16 +134,17 @@ install_file() {
   if (( dry_run )); then
     printf 'Sẽ cài %s\n' "$destination"
   else
-    mkdir -p -- "$(dirname -- "$destination")"
+    (umask 077 && mkdir -p -- "$(dirname -- "$destination")")
     pending=$(mktemp -- "${destination%/*}/.bridge-install.XXXXXX")
     install -m "$mode" -- "$source" "$pending"
-    mv -T -- "$pending" "$destination"
+    python3 -B "$platform_helper" move-replace "$pending" "$destination"
     pending=''
   fi
   installed=$((installed + 1))
 }
 
 for source in "$package"/bin/*; do
+  [[ -f $source ]] || continue
   install_file "$source" ".local/bin/${source##*/}" 755
 done
 

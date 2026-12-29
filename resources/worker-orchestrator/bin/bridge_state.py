@@ -1,11 +1,15 @@
 """Project-local run, usage and session metadata for the bridge CLIs."""
+from collections import deque
+from datetime import datetime
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import sys
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import uuid
 
@@ -19,7 +23,10 @@ def digest(value):
 
 
 def resolve_project(cwd):
-    real = os.path.realpath(cwd, strict=True)
+    try:
+        real = str(Path(cwd).resolve(strict=True))
+    except RuntimeError as exc:
+        raise OSError(errno.ELOOP, "Too many levels of symbolic links", os.fspath(cwd)) from exc
     if not os.path.isdir(real):
         raise ValueError("cwd must be a directory")
     return ROOT / digest(real), real
@@ -42,6 +49,19 @@ def atomic(path, value):
             temporary.unlink(missing_ok=True)
 
 
+def parent_pid(shell_pid, proc_root=Path("/proc")):
+    if isinstance(shell_pid, bool) or (pid := int(shell_pid)) <= 0:
+        raise ValueError("invalid shell pid")
+    try:
+        return int((Path(proc_root) / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()[1])
+    except (OSError, IndexError):
+        try:
+            out = subprocess.check_output(["ps", "-o", "ppid=", "-p", str(pid)], text=True, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError("cannot determine parent pid") from exc
+        return int(out.strip())
+
+
 def start_run(cwd, engine, shell_pid):
     project, real = resolve_project(cwd)
     fd = os.environ.get("BRIDGE_CONTEXT_FD")
@@ -50,11 +70,9 @@ def start_run(cwd, engine, shell_pid):
             raise ValueError("invalid run context descriptor")
         with os.fdopen(int(fd), "rb") as stream:
             context = json.loads(stream.read(4096))
-        parent = int(Path(f"/proc/{shell_pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
-        if (context["parent"] != parent or context["hash"] != project.name
-                or str(uuid.UUID(context["run"])) != context["run"]
-                or type(context["seq"]) is not int or context["seq"] < 1
-                or not re.fullmatch(r"[0-9a-f]{32}", context["nonce"])):
+        parent = parent_pid(shell_pid)
+        if (context["parent"] != parent or context["hash"] != project.name or str(uuid.UUID(context["run"])) != context["run"]
+                or type(context["seq"]) is not int or context["seq"] < 1 or not re.fullmatch(r"[0-9a-f]{32}", context["nonce"])):
             raise ValueError("invalid parent run context")
         run = project / "runs" / context["run"]
         owner = read(run / "context.json")
@@ -86,8 +104,7 @@ def new_attempt(run, seq, account, cwd):
 
 
 def session_file(project, sid):
-    if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", sid)
-            or sid.casefold() == "last"):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", sid) or sid.casefold() == "last":
         raise ValueError("explicit session ID required")
     return project / "sessions" / digest(sid) / "session.json"
 
@@ -139,18 +156,15 @@ def cline_session(attempt):
     pid = int((attempt / "cli.pid").read_text())
     db = Path.home() / ".cline/data/db/sessions.db"
     with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as conn:
-        rows = conn.execute(
-            "SELECT session_id, cwd FROM sessions WHERE pid = ? AND is_subagent = 0 ORDER BY started_at DESC LIMIT 1",
-            (pid,),
-        ).fetchone()
+        rows = conn.execute("SELECT session_id, cwd FROM sessions WHERE pid = ? AND is_subagent = 0 "
+                            "ORDER BY started_at DESC LIMIT 1", (pid,)).fetchone()
     if rows is None:
         raise ValueError("Cline session metadata is missing")
     return rows
 
 
 def codex_run_cwd(home, session):
-    dbs = sorted(Path(home).glob("state_*.sqlite"), key=lambda path: path.stat().st_mtime_ns, reverse=True)
-    for db in dbs:
+    for db in sorted(Path(home).glob("state_*.sqlite"), key=lambda path: path.stat().st_mtime_ns, reverse=True):
         with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as conn:
             row = conn.execute("SELECT cwd FROM threads WHERE id = ?", (session,)).fetchone()
         if row:
@@ -158,8 +172,7 @@ def codex_run_cwd(home, session):
     raise ValueError("Codex worktree cwd is missing")
 
 
-def finish(run, seq, engine, account, rc, persist, resume, role, model, thinking, owned, retry,
-           worktree, cli_home):
+def finish(run, seq, engine, account, rc, persist, resume, role, model, thinking, owned, retry, worktree, cli_home):
     attempt = run / "attempts" / str(seq)
     result = read(attempt / "result.json")
     usage = dict.fromkeys(FIELDS, 0)
@@ -189,8 +202,8 @@ def finish(run, seq, engine, account, rc, persist, resume, role, model, thinking
         if resume and session != resume:
             raise ValueError("CLI reported a different session")
         bind_session(run, session, engine, account)
-    usage.update(timestamp=event_file.stat().st_mtime, account=f"{engine}:{account}" if engine == "codex" else engine,
-                 role=role, model=model, thinking=thinking)
+    usage.update(timestamp=event_file.stat().st_mtime, role=role, model=model, thinking=thinking,
+                 account=f"{engine}:{account}" if engine == "codex" else engine)
     atomic(attempt / "usage.json", usage)
     result.update(status="done", exit_code=rc)
     atomic(attempt / "result.json", result)
@@ -198,11 +211,8 @@ def finish(run, seq, engine, account, rc, persist, resume, role, model, thinking
         log.write((attempt / "worker.log").read_bytes())
         log.write((attempt / "stderr.log").read_bytes())
     if owned:
-        totals = dict.fromkeys(FIELDS, 0)
-        for path in (run / "attempts").glob("*/usage.json"):
-            for key, value in read(path).items():
-                if key in totals:
-                    totals[key] += value
+        attempts = [read(path) for path in (run / "attempts").glob("*/usage.json")]
+        totals = {key: sum(item.get(key, 0) for item in attempts) for key in FIELDS}
         atomic(run / "usage.json", totals)
         result.update(engine=engine, cwd=read(run / "result.json")["cwd"], status="running" if retry else "done")
         atomic(run / "result.json", result)
@@ -213,23 +223,16 @@ def view(cwd, engine, mode):
     project, _ = resolve_project(cwd)
     runs = sorted((project / "runs").glob("*/result.json"), key=lambda path: path.parent.stat().st_mtime_ns)
     if mode == "last":
-        for path in reversed(runs):
-            if read(path).get("engine") == engine:
-                log = path.parent / "run.log"
-                print(f"Latest log: {log}", flush=True)
-                from collections import deque
-                with log.open(encoding="utf-8", errors="replace") as stream:
-                    print("".join(deque(stream, maxlen=60)), end="")
-                return
-        print(f"No previous {engine}-bridge logs found.")
+        log = next((p.parent / "run.log" for p in reversed(runs) if read(p).get("engine") == engine), None)
+        if log is None:
+            print(f"No previous {engine}-bridge logs found.")
+            return
+        print(f"Latest log: {log}", flush=True)
+        with log.open(encoding="utf-8", errors="replace") as stream:
+            print("".join(deque(stream, maxlen=60)), end="")
         return
-    rows = []
-    for path in runs:
-        for attempt in path.parent.glob("attempts/*/usage.json"):
-            row = read(attempt)
-            if row.get("account", "").partition(":")[0] == engine:
-                rows.append(row)
-    from datetime import datetime
+    rows = [row for path in runs for attempt in path.parent.glob("attempts/*/usage.json")
+            if (row := read(attempt)).get("account", "").partition(":")[0] == engine]
     print("\t".join(HEADER))
     for row in sorted(rows, key=lambda item: item["timestamp"])[-25:]:
         row["timestamp"] = datetime.fromtimestamp(row["timestamp"]).strftime("%Y%m%d-%H%M%S")
@@ -241,21 +244,18 @@ def render_cline(log_path, event_path, raw):
     with open(log_path, "a", encoding="utf-8") as log, open(event_path, "w", encoding="utf-8") as events_file:
         for line in sys.stdin:
             events_file.write(line)
-            if raw:
-                print(line, end="", flush=True)
-                log.write(line)
-                continue
             try:
-                event = json.loads(line)
+                event = None if raw else json.loads(line)
             except ValueError:
-                log.write(line)
-                print(line, end="", flush=True)
+                event = None
+            if event is None:
+                out = line
+            elif event.get("type") in ("run_result", "error") and (msg := event.get("text") or event.get("message")):
+                out = msg + "\n"
+            else:
                 continue
-            if event.get("type") in ("run_result", "error"):
-                message = event.get("text") or event.get("message")
-                if message:
-                    log.write(message + "\n")
-                    print(message, flush=True)
+            log.write(out)
+            print(out, end="", flush=True)
 
 
 if __name__ == "__main__":
@@ -268,9 +268,8 @@ if __name__ == "__main__":
         elif action == "attempt":
             print(new_attempt(Path(args[0]), int(args[1]), args[2], args[3]))
         elif action == "finish":
-            run, seq, engine, account, rc, persist, resume, role, model, thinking, owned, retry, worktree, cli_home = args
-            finish(Path(run), int(seq), engine, account, int(rc), persist == "1", resume,
-                   role, model, thinking, owned == "1", retry == "1", worktree, cli_home)
+            finish(Path(args[0]), int(args[1]), args[2], args[3], int(args[4]), args[5] == "1",
+                   args[6], args[7], args[8], args[9], args[10] == "1", args[11] == "1", args[12], args[13])
         elif action == "resume":
             print(check_resume(*args))
         elif action == "view":

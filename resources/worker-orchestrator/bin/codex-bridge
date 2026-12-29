@@ -1,27 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Locate newest bundled Codex binary from IDE extensions, fallback to PATH
+for _d in /opt/homebrew/bin /usr/local/bin "${HOME}/.local/bin"; do
+  [[ ":${PATH:-}:" == *":${_d}:"* ]] || PATH="${PATH:+${PATH}:}${_d}"
+done
+export PATH
+
+PLATFORM_HELPER="${HOME}/.local/bin/bridge_platform.py"
+[[ -f "${PLATFORM_HELPER}" ]] || PLATFORM_HELPER="$(dirname -- "${BASH_SOURCE[0]}")/bridge_platform.py"
+
 find_codex_bin() {
-  if [[ -n "${CODEX_BIN_OVERRIDE:-}" && -x "${CODEX_BIN_OVERRIDE}" ]]; then
-    echo "${CODEX_BIN_OVERRIDE}"
-    return 0
-  fi
-  local latest=""
-  latest="$(ls -1d \
-    "${HOME}/.vscode/extensions"/openai.chatgpt-*/bin/linux-x86_64/codex \
-    "${HOME}/.antigravity/extensions"/openai.chatgpt-*/bin/linux-x86_64/codex \
-    "${HOME}/.vscode-oss/extensions"/openai.chatgpt-*/bin/linux-x86_64/codex \
-    2>/dev/null | sort -V | tail -n 1 || true)"
-  if [[ -n "${latest}" && -x "${latest}" ]]; then
-    echo "${latest}"
-    return 0
-  fi
-  if command -v codex >/dev/null 2>&1; then
-    command -v codex
-    return 0
-  fi
-  return 1
+  python3 -B "${PLATFORM_HELPER}" find-codex "${HOME}"
 }
 
 CODEX_BIN="$(find_codex_bin || true)"
@@ -62,7 +51,7 @@ list_accounts() {
         printf '%s\n' "${account}"
       fi
     done
-  } | LC_ALL=C sort -V
+  } | LC_ALL=C sort -k1.4,1n
 }
 
 reserve_account() {
@@ -132,11 +121,13 @@ ACCOUNT="auto"
 SANDBOX_OVERRIDE=""
 WITH_USER_CONFIG="0"
 NO_AGENTS_MD="auto" # auto: off for fast/ui, on for code/arch; 1: force off; 0: force on
-TOOL_OUTPUT_LIMIT="${CODEX_TOOL_OUTPUT_TOKEN_LIMIT:-2500}"
+TOOL_OUTPUT_LIMIT=""
 PERSIST_SESSION="0"
 RESUME_ID=""
 VIEW_MODE=""
 BRIDGE_STATE="${HOME}/.local/bin/bridge_state.py"
+BUDGET_HELPER="${HOME}/.local/bin/bridge_budget.py"
+[[ -f "${BUDGET_HELPER}" ]] || BUDGET_HELPER="$(dirname -- "${BASH_SOURCE[0]}")/bridge_budget.py"
 IMAGES=()
 EXTRA_ARGS=()
 
@@ -179,53 +170,42 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --account)
-      ACCOUNT="$2"
+    --account|--role|--thinking|--model|--sandbox|--cwd|--file|--timeout)
+      case "$1" in
+        --account) ACCOUNT="$2" ;;
+        --role) ROLE_ARG="$2" ;;
+        --thinking) THINKING="$2" ;;
+        --model) MODEL_ARG="$2" ;;
+        --sandbox) SANDBOX_OVERRIDE="$2" ;;
+        --cwd) CWD="$2" ;;
+        --file) PROMPT_FILE="$2" ;;
+        --timeout) TIMEOUT="$2" ;;
+      esac
       shift 2
       ;;
-    --role)
-      ROLE_ARG="$2"
-      shift 2
-      ;;
-    --plan)
-      MODE="plan"
-      shift
-      ;;
-    --thinking)
-      THINKING="$2"
-      shift 2
-      ;;
-    --allow-high)
-      ALLOW_HIGH="1"
-      shift
-      ;;
-    --model)
-      MODEL_ARG="$2"
-      shift 2
-      ;;
-    --sandbox)
-      SANDBOX_OVERRIDE="$2"
-      shift 2
-      ;;
-    --no-agents-md)
-      NO_AGENTS_MD="1"
-      shift
-      ;;
-    --with-agents-md)
-      NO_AGENTS_MD="0"
+    --plan|--allow-high|--no-agents-md|--with-agents-md|--with-user-config|--persist|--worktree|--raw|--json|--usage|--last)
+      case "$1" in
+        --plan) MODE="plan" ;;
+        --allow-high) ALLOW_HIGH="1" ;;
+        --no-agents-md) NO_AGENTS_MD="1" ;;
+        --with-agents-md) NO_AGENTS_MD="0" ;;
+        --with-user-config) WITH_USER_CONFIG="1" ;;
+        --persist) PERSIST_SESSION="1" ;;
+        --worktree) WORKTREE_FLAG="--worktree" ;;
+        --raw) RAW_PROMPT="1" ;;
+        --json) JSON_FLAG="--json" ;;
+        --usage) VIEW_MODE=usage ;;
+        --last) VIEW_MODE=last ;;
+      esac
       shift
       ;;
     --max-tool-tokens)
+      if [[ $# -lt 2 || ! "$2" =~ ^[1-9][0-9]*$ ]]; then
+        echo "[codex-bridge] ERROR: Invalid --max-tool-tokens value." >&2
+        exit 1
+      fi
       TOOL_OUTPUT_LIMIT="$2"
       shift 2
-      ;;
-    --with-user-config)
-      WITH_USER_CONFIG="1"
-      shift
-      ;;
-    --persist)
-      PERSIST_SESSION="1"
-      shift
       ;;
     --resume)
       if [[ $# -lt 2 || -z "$2" ]]; then
@@ -239,30 +219,6 @@ while [[ $# -gt 0 ]]; do
     -i|--image)
       IMAGES+=("$2")
       shift 2
-      ;;
-    --worktree)
-      WORKTREE_FLAG="--worktree"
-      shift
-      ;;
-    --raw)
-      RAW_PROMPT="1"
-      shift
-      ;;
-    --cwd)
-      CWD="$2"
-      shift 2
-      ;;
-    --file)
-      PROMPT_FILE="$2"
-      shift 2
-      ;;
-    --timeout)
-      TIMEOUT="$2"
-      shift 2
-      ;;
-    --json)
-      JSON_FLAG="--json"
-      shift
       ;;
     --login)
       TARGET_ACC="${2:-acc2}"
@@ -315,10 +271,6 @@ while [[ $# -gt 0 ]]; do
       done < <(list_accounts)
       exit 0
       ;;
-    --usage)
-      VIEW_MODE=usage
-      shift
-      ;;
     --reset-cooldown)
       if (( $# >= 2 )); then
         if [[ ! "$2" =~ ^codex-acc[A-Za-z0-9_-]*$ ]]; then
@@ -327,7 +279,7 @@ while [[ $# -gt 0 ]]; do
         fi
         (
           cd -P -- "${COOLDOWN_DIR}"
-          if ! reset_path="$(realpath -m -- "$2.until")" ||
+          if ! reset_path="$(python3 -B "${PLATFORM_HELPER}" realpath-m "$2.until")" ||
              [[ "$reset_path" != "$PWD/"* ]]; then
             echo "[codex-bridge] ERROR: Cooldown path is outside the cooldown directory." >&2
             exit 1
@@ -343,17 +295,13 @@ while [[ $# -gt 0 ]]; do
       fi
       exit 0
       ;;
-    --last)
-      VIEW_MODE=last
-      shift
-      ;;
     -h|--help)
       usage
       exit 0
       ;;
     --)
       shift
-      EXTRA_ARGS+=("$@")
+      if (( $# )); then EXTRA_ARGS+=("$@"); fi
       break
       ;;
     *)
@@ -366,9 +314,23 @@ done
 if [[ -n "${VIEW_MODE}" ]]; then
   exec python3 -B "${BRIDGE_STATE}" view "${CWD}" codex "${VIEW_MODE}"
 fi
+if [[ -f "${BUDGET_HELPER}" ]]; then
+  TOOL_OUTPUT_LIMIT="$(python3 -B "${BUDGET_HELPER}" clamp-tool-tokens --engine codex "${TOOL_OUTPUT_LIMIT}")"
+elif [[ ! "${TOOL_OUTPUT_LIMIT:-${CODEX_TOOL_OUTPUT_TOKEN_LIMIT:-}}" =~ ^[1-9][0-9]*$ ]]; then
+  TOOL_OUTPUT_LIMIT="2500"
+else
+  TOOL_OUTPUT_LIMIT="${TOOL_OUTPUT_LIMIT:-${CODEX_TOOL_OUTPUT_TOKEN_LIMIT}}"
+fi
 if [[ -n "${RESUME_ID}" ]]; then
   BOUND_ACCOUNT="$(python3 -B "${BRIDGE_STATE}" resume "${CWD}" codex "${ACCOUNT}" "${RESUME_ID}")" || exit 1
   ACCOUNT="${BOUND_ACCOUNT}"
+  if [[ -f "${BUDGET_HELPER}" ]]; then
+    BUDGET_RC=0
+    python3 -B "${BUDGET_HELPER}" check-resume codex "${CWD}" "${RESUME_ID}" || BUDGET_RC=$?
+    if [[ "${BUDGET_RC}" -eq 78 ]]; then
+      exit 78
+    fi
+  fi
 fi
 
 PROMPT=""
@@ -376,7 +338,7 @@ if [[ -n "${PROMPT_FILE}" ]]; then
   PROMPT="$(cat -- "${PROMPT_FILE}" && printf .)"
   PROMPT="${PROMPT%.}"
 elif [[ ${#EXTRA_ARGS[@]} -gt 0 ]]; then
-  PROMPT="${EXTRA_ARGS[*]}"
+  PROMPT="${EXTRA_ARGS[*]+"${EXTRA_ARGS[*]}"}"
 elif [[ ! -t 0 ]]; then
   PROMPT="$(cat && printf .)"
   PROMPT="${PROMPT%.}"
@@ -487,10 +449,12 @@ SEQ="${RUN_CONTEXT##*$'\n'}"
 OWN_RUN=1
 if [[ -n "${BRIDGE_CONTEXT_FD+x}" ]]; then
   OWN_RUN=0
-  exec {BRIDGE_CONTEXT_FD}<&-
+  if [[ "${BRIDGE_CONTEXT_FD}" =~ ^[0-9]+$ ]]; then
+    eval "exec ${BRIDGE_CONTEXT_FD}<&-"
+  fi
   unset BRIDGE_CONTEXT_FD
 fi
-RUN_CWD="$(realpath -ze -- "${CWD}" | { IFS= read -r -d '' resolved; printf '%s.' "$resolved"; })" || exit 1
+RUN_CWD="$(python3 -B "${PLATFORM_HELPER}" realpath-e -z "${CWD}" | { IFS= read -r -d '' resolved; printf '%s.' "$resolved"; })" || exit 1
 RUN_CWD="${RUN_CWD%.}"
 
 SLOT_HELPER="${HOME}/.local/bin/bridge_slots.py"
@@ -506,7 +470,7 @@ release_slot() {
 trap release_slot EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-SLOT_RESOURCES=("${CANDIDATES[@]/#/codex-}")
+SLOT_RESOURCES=(${CANDIDATES[@]+"${CANDIDATES[@]/#/codex-}"})
 while (( ${#SLOT_RESOURCES[@]} )); do
   ATTEMPT=""
   SLOT_INPUT="${BRIDGE_SLOT_LEASE:-}"
@@ -514,12 +478,12 @@ while (( ${#SLOT_RESOURCES[@]} )); do
     echo "[bridge-slots] Parent run context required for borrowed lease." >&2
     exit 1
   fi
-  SLOT_SELECTION="$(python3 -B "${SLOT_HELPER}" select "$$" "${PPID}" "${SLOT_RUN}" "${SEQ}" "${TIMEOUT}" "${SLOT_INPUT}" "${SLOT_RESOURCES[@]}")" || exit $?
+  SLOT_SELECTION="$(python3 -B "${SLOT_HELPER}" select "$$" "${PPID}" "${SLOT_RUN}" "${SEQ}" "${TIMEOUT}" "${SLOT_INPUT}" ${SLOT_RESOURCES[@]+"${SLOT_RESOURCES[@]}"})" || exit $?
   SLOT_LEASE="${SLOT_SELECTION%$'\n'*}"
   if [[ -z "${SLOT_INPUT}" ]]; then SLOT_OWNED=1; fi
   ACC="${SLOT_SELECTION##*$'\n'codex-}"
   HOME_DIR="$(acc_home "${ACC}")"
-  STARTED_AT="$(date -u -Iseconds)"
+  STARTED_AT="$(python3 -B "${PLATFORM_HELPER}" iso-now --utc)"
   ATTEMPT="$(python3 -B "${BRIDGE_STATE}" attempt "${RUN_DIR}" "${SEQ}" "${ACC}" "${RUN_CWD}")" || exit 1
   LOG_FILE="${ATTEMPT}/worker.log"
   LAST_MSG_FILE="${ATTEMPT}/last-message.txt"
@@ -541,21 +505,14 @@ while (( ${#SLOT_RESOURCES[@]} )); do
 
   # Lean Worker Isolation: cut 10 Desktop plugins, node_repl MCP & 2x fast service_tier
   if [[ "${WITH_USER_CONFIG}" != "1" ]]; then
-    CMD+=(
-      --ignore-user-config
-      --disable plugins
-      --disable apps
-      --disable browser_use
-      --disable browser_use_external
-      --disable browser_annotation_api
-      --disable in_app_browser
-      --disable computer_use
-      --disable tool_suggest
-      --disable sleep_tool
-      --enable omit_skill_descriptions
-      --enable skip_host_skill_discovery
-      --enable compact_filesystem_context
-    )
+    CMD+=(--ignore-user-config)
+    for _flag in plugins apps browser_use browser_use_external browser_annotation_api \
+      in_app_browser computer_use tool_suggest sleep_tool; do
+      CMD+=(--disable "${_flag}")
+    done
+    for _flag in omit_skill_descriptions skip_host_skill_discovery compact_filesystem_context; do
+      CMD+=(--enable "${_flag}")
+    done
     if [[ ${#IMAGES[@]} -eq 0 ]]; then
       CMD+=(--disable view_image)
     fi
@@ -573,7 +530,7 @@ while (( ${#SLOT_RESOURCES[@]} )); do
   if [[ -n "${WORKTREE_FLAG}" ]]; then
     CMD+=("${WORKTREE_FLAG}")
   fi
-  for img in "${IMAGES[@]}"; do
+  for img in ${IMAGES[@]+"${IMAGES[@]}"}; do
     CMD+=(-i "${img}")
   done
 
@@ -584,7 +541,7 @@ while (( ${#SLOT_RESOURCES[@]} )); do
   fi
 
   {
-    echo "=== codex-bridge start: $(date -Iseconds) ==="
+    echo "=== codex-bridge start: $(python3 -B "${PLATFORM_HELPER}" iso-now) ==="
     echo "account: codex:${ACC} (CODEX_HOME=${HOME_DIR})"
     echo "cwd: ${CWD}"
     echo "mode: ${MODE} | sandbox: ${SANDBOX_MODE} | role: ${EFFECTIVE_ROLE} | model: ${MODEL_ARG} | thinking: ${THINKING}${CLAMP_NOTE}"
@@ -595,12 +552,12 @@ while (( ${#SLOT_RESOURCES[@]} )); do
 
   if [[ -n "${JSON_FLAG}" ]]; then
     set +e
-    printf '%s' "${PROMPT}" | CODEX_HOME="${HOME_DIR}" "${CMD[@]}" 2>"${STDERR_FILE}" | tee "${EVENTS_FILE}"
+    printf '%s' "${PROMPT}" | CODEX_HOME="${HOME_DIR}" ${CMD[@]+"${CMD[@]}"} 2>"${STDERR_FILE}" | tee "${EVENTS_FILE}"
     PIPE_CODES=("${PIPESTATUS[@]}")
     set -e
   elif [[ -n "${RESUME_ID}" ]]; then
     set +e
-    printf '%s' "${PROMPT}" | CODEX_HOME="${HOME_DIR}" "${CMD[@]}" 2>"${STDERR_FILE}" >"${EVENTS_FILE}"
+    printf '%s' "${PROMPT}" | CODEX_HOME="${HOME_DIR}" ${CMD[@]+"${CMD[@]}"} 2>"${STDERR_FILE}" >"${EVENTS_FILE}"
     PIPE_CODES=("${PIPESTATUS[@]}")
     set -e
     if [[ -s "${LAST_MSG_FILE}" ]]; then
@@ -614,7 +571,7 @@ while (( ${#SLOT_RESOURCES[@]} )); do
     # and emit ONLY compact summary + final answer to stdout (saves Orchestrator tokens too!)
     SUMMARY_LINE_FILE="${ATTEMPT}/summary.txt"
     set +e
-    printf '%s' "${PROMPT}" | CODEX_HOME="${HOME_DIR}" "${CMD[@]}" 2>"${STDERR_FILE}" | tee "${EVENTS_FILE}" | python3 -Bu -c '
+    printf '%s' "${PROMPT}" | CODEX_HOME="${HOME_DIR}" ${CMD[@]+"${CMD[@]}"} 2>"${STDERR_FILE}" | tee "${EVENTS_FILE}" | python3 -Bu -c '
 import json, sys
 
 log_path, sum_path, acc, model, thinking = sys.argv[1:6]
@@ -700,7 +657,7 @@ with open(sum_path, "w", encoding="utf-8") as sf:
   fi
 
   EXIT_CODE=0
-  for code in "${PIPE_CODES[@]}"; do
+  for code in ${PIPE_CODES[@]+"${PIPE_CODES[@]}"}; do
     if [[ "$code" != 0 ]]; then EXIT_CODE="$code"; fi
   done
   if [[ -n "${JSON_FLAG}" || -n "${RESUME_ID}" ]]; then
@@ -708,7 +665,7 @@ with open(sum_path, "w", encoding="utf-8") as sf:
   fi
   if [[ "${PIPE_CODES[1]}" != 0 ]]; then EXIT_CODE="${PIPE_CODES[1]}"; fi
   if [[ "${EXIT_CODE}" != 0 && -s "${STDERR_FILE}" ]]; then tail -n 20 "${STDERR_FILE}" >&2; fi
-  echo "=== codex-bridge end (account=codex:${ACC} exit=${EXIT_CODE}): $(date -Iseconds) ===" >> "${LOG_FILE}"
+  echo "=== codex-bridge end (account=codex:${ACC} exit=${EXIT_CODE}): $(python3 -B "${PLATFORM_HELPER}" iso-now) ===" >> "${LOG_FILE}"
   python3 -B "${BRIDGE_STATE}" finish "${RUN_DIR}" "${SEQ}" codex "${ACC}" "${EXIT_CODE}" "${PERSIST_SESSION}" "${RESUME_ID}" "${EFFECTIVE_ROLE}" "${MODEL_ARG}" "${THINKING}" "${OWN_RUN}" 0 "${WORKTREE_FLAG}" "${HOME_DIR}" || {
     if [[ "${EXIT_CODE}" != 0 ]]; then exit "${EXIT_CODE}"; fi
     exit 1
@@ -722,10 +679,10 @@ with open(sum_path, "w", encoding="utf-8") as sf:
      (( ${#SLOT_RESOURCES[@]} > 1 )) &&
      python3 -B -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["safe_retry"] is not True)' "${ATTEMPT}/result.json"; then
     REMAINING_RESOURCES=()
-    for RESOURCE in "${SLOT_RESOURCES[@]}"; do
+    for RESOURCE in ${SLOT_RESOURCES[@]+"${SLOT_RESOURCES[@]}"}; do
       if [[ "${RESOURCE}" != "codex-${ACC}" ]]; then REMAINING_RESOURCES+=("${RESOURCE}"); fi
     done
-    SLOT_RESOURCES=("${REMAINING_RESOURCES[@]}")
+    SLOT_RESOURCES=(${REMAINING_RESOURCES[@]+"${REMAINING_RESOURCES[@]}"})
     SEQ=$((SEQ + 1))
     continue
   fi

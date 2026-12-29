@@ -39,13 +39,9 @@ async function buildPanel(entry, output, nonce = '') {
       </div>
     </section>`)
     .replace('<!-- login-help-text -->', 'Chọn trình duyệt và hồ sơ để đăng nhập tài khoản.')
-    .replace('<style>', `<meta http-equiv="Content-Security-Policy"
-    content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'">
+    .replace('<style>', `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'">
 <style nonce="${nonce}">
-  :root {
-    --color-text-primary: var(--vscode-foreground);
-    --color-background-primary: var(--vscode-sideBar-background);
-  }
+  :root { --color-text-primary: var(--vscode-foreground); --color-background-primary: var(--vscode-sideBar-background); }
   li { overflow-x: auto; }`) : html.replace('/* vscode-login-style */', '')
     .replace('<!-- vscode-login-controls -->', '')
     .replace('<!-- login-help-text -->',
@@ -58,10 +54,12 @@ async function buildPanel(entry, output, nonce = '') {
 async function buildOrchestrator() {
   const source = new URL('../worker-orchestrator/', import.meta.url);
   const target = new URL('../resources/worker-orchestrator/', import.meta.url);
-  await Promise.all(['bin/', 'rule/'].map(dir => mkdir(new URL(dir, target), { recursive: true })));
+  await Promise.all(['bin/', 'rule/', 'skill/worker-orchestrator-playbook/'].map(dir => mkdir(new URL(dir, target), { recursive: true })));
   const files = [
-    'bin/api-bridge', 'bin/bridge_pools.py', 'bin/bridge_slots.py', 'bin/bridge_state.py',
-    'bin/cline-bridge', 'bin/codex-bridge', 'bin/worker-bridge', 'rule/worker-orchestrator.md',
+    'bin/api-bridge', 'bin/bridge_budget.py', 'bin/bridge_platform.py', 'bin/bridge_pools.py',
+    'bin/bridge_slots.py', 'bin/bridge_state.py', 'bin/cline-bridge', 'bin/codex-bridge',
+    'bin/orch', 'bin/repo-map', 'bin/repo_map.mjs', 'bin/worker-bridge',
+    'rule/worker-orchestrator.md', 'skill/worker-orchestrator-playbook/SKILL.md',
   ];
   await Promise.all(files.map(async file => {
     const destination = new URL(file, target);
@@ -77,11 +75,12 @@ async function buildOrchestrator() {
     /^global=1\n/m,
     /^status_home=''\n/m,
     /\n      if \[\[ -n \$status_home \]\]; then rm -rf -- "\$status_home"; fi/,
-    /^ensure_private_dir\(\) \{\n[\s\S]*?^\}\n\n/m,
-    / receipt="\$receipt_root\/\$2" digest/,
+    /^sha256_file\(\) \{\n[\s\S]*?^ensure_private_dir\(\) \{\n[\s\S]*?^\}\n\n/m,
+    / receipt="\$receipt_root\/\$2"/,
     /^  check_path "\$receipt"\n/m,
-    / "\$\(dirname -- "\$receipt"\)"/,
-    /^    pending=\$\(mktemp -- "\$\{receipt%\/\*\}\/\.bridge-install\.XXXXXX"\)\n[\s\S]*?^    mv -T -- "\$pending" "\$receipt"\n/m,
+    /^      if \(\( ! dry_run \)\) && \[\[ ! -f \$receipt \]\]; then write_receipt "\$source" "\$receipt"; fi\n/m,
+    / && ! is_unmodified_managed "\$destination" "\$receipt"/,
+    /^    write_receipt "\$source" "\$receipt"\n/m,
     /^ensure_private_dir "\$prefix\/\.local\/state\/agent-bridge"\nensure_private_dir "\$prefix\/\.config\/agent-bridge"\n\n/m,
     /^retire_legacy_skill\(\) \{\n[\s\S]*?^\}\n\n/m,
     /^if \(\( global \)\); then\n[\s\S]*?^fi\n/m,

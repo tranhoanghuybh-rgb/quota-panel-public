@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, unlink } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { dirname } from 'node:path';
+import { assertNoSymlinkAncestors } from './path-guard.mjs';
 
 const DEFAULT_TIMEOUT_MS = 5_000;
 const DEFAULT_RETRY_MS = 25;
@@ -10,7 +11,7 @@ const DEFAULT_STALE_MS = 30_000;
 const TRANSIENT_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
 const DEFAULT_FS_OPS = { lstat, mkdir, open, unlink };
 const NOFOLLOW = constants.O_NOFOLLOW ?? 0;
-const READ_FLAGS = constants.O_RDONLY | NOFOLLOW;
+const READ_FLAGS = constants.O_RDONLY | NOFOLLOW | (constants.O_NONBLOCK ?? 0);
 const CREATE_FLAGS = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -66,16 +67,18 @@ function isLockStale(record, mtimeMs, staleMs, now = Date.now()) {
   return now - timestamp > staleMs;
 }
 
+function assertRegularLockStat(info, lockPath) {
+  if (info.isSymbolicLink()) throw errWithCode(`Refusing symlink lock path: ${lockPath}`, 'ELOOP');
+  if (info.isDirectory()) throw errWithCode(`Lock path is a directory: ${lockPath}`, 'EISDIR');
+  if (!info.isFile()) throw errWithCode(`Lock path is not a regular file: ${lockPath}`, 'EINVAL');
+}
+
 async function readLockHandle(lockPath, fsOps) {
-  if (!NOFOLLOW) {
-    const info = await fsOps.lstat(lockPath);
-    if (info.isSymbolicLink()) throw errWithCode(`Refusing symlink lock path: ${lockPath}`, 'ELOOP');
-    if (info.isDirectory()) throw errWithCode(`Lock path is a directory: ${lockPath}`, 'EISDIR');
-  }
+  if (!NOFOLLOW) assertRegularLockStat(await fsOps.lstat(lockPath), lockPath);
   const handle = await fsOps.open(lockPath, READ_FLAGS);
   try {
     const info = await handle.stat();
-    if (info.isDirectory()) throw errWithCode(`Lock path is a directory: ${lockPath}`, 'EISDIR');
+    assertRegularLockStat(info, lockPath);
     const raw = await handle.readFile({ encoding: 'utf8' });
     return { raw, record: parseLockRecord(raw), mtimeMs: info.mtimeMs };
   } finally {
@@ -88,9 +91,7 @@ async function inspectLock(lockPath, fsOps) {
     return await retryTransient(() => readLockHandle(lockPath, fsOps));
   } catch (error) {
     if (error?.code === 'ENOENT') return null;
-    if (error?.code === 'ELOOP' || error?.code === 'EMLINK') {
-      throw errWithCode(`Refusing symlink lock path: ${lockPath}`, 'ELOOP');
-    }
+    if (error?.code === 'ELOOP' || error?.code === 'EMLINK') throw errWithCode(`Refusing symlink lock path: ${lockPath}`, 'ELOOP');
     throw error;
   }
 }
@@ -105,9 +106,7 @@ async function tryCreateLock(lockPath, payload, fsOps) {
     handle = await fsOps.open(lockPath, CREATE_FLAGS, 0o600);
   } catch (error) {
     if (error?.code === 'EEXIST') return false;
-    if (error?.code === 'ELOOP' || error?.code === 'EMLINK') {
-      throw errWithCode(`Refusing symlink lock path: ${lockPath}`, 'ELOOP');
-    }
+    if (error?.code === 'ELOOP' || error?.code === 'EMLINK') throw errWithCode(`Refusing symlink lock path: ${lockPath}`, 'ELOOP');
     throw error;
   }
   let wrote = false;
@@ -141,7 +140,7 @@ async function recoverStaleLock(lockPath, staleMs, fsOps) {
   const recoverToken = randomBytes(16).toString('hex');
   if (!(await tryCreateLock(recoverPath, makeLockPayload(recoverToken), fsOps))) {
     const rec = await inspectLock(recoverPath, fsOps).catch(err => {
-      if (err?.code === 'ELOOP' || err?.code === 'EISDIR') throw err;
+      if (err?.code === 'ELOOP' || err?.code === 'EISDIR' || err?.code === 'EINVAL') throw err;
       return null;
     });
     if (rec && isLockStale(rec.record, rec.mtimeMs, staleMs)) {
@@ -164,14 +163,15 @@ async function recoverStaleLock(lockPath, staleMs, fsOps) {
 }
 
 export async function acquireLock(lockPath, opts = {}) {
-  if (typeof lockPath !== 'string' || !lockPath) {
-    throw new TypeError('lockPath must be a non-empty string');
-  }
+  if (typeof lockPath !== 'string' || !lockPath.trim()) throw new TypeError('lockPath must be a non-empty string');
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const retryMs = Math.max(1, opts.retryMs ?? DEFAULT_RETRY_MS);
   const staleMs = opts.staleMs ?? DEFAULT_STALE_MS;
-  const fsOps = opts.fsOps ? { ...DEFAULT_FS_OPS, ...opts.fsOps } : DEFAULT_FS_OPS;
+  const fsOps = opts.fsOps
+    ? { ...DEFAULT_FS_OPS, ...opts.fsOps, lstat: typeof opts.fsOps.lstat === 'function' ? opts.fsOps.lstat : lstat }
+    : DEFAULT_FS_OPS;
 
+  await assertNoSymlinkAncestors(lockPath, { lstatFn: fsOps.lstat });
   await fsOps.mkdir(dirname(lockPath), { recursive: true });
   const token = randomBytes(16).toString('hex');
   const deadline = Date.now() + timeoutMs;

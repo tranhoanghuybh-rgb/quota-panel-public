@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+for _d in /opt/homebrew/bin /usr/local/bin "${HOME}/.local/bin"; do
+  [[ ":${PATH:-}:" == *":${_d}:"* ]] || PATH="${PATH:+${PATH}:}${_d}"
+done
+export PATH
+
 # Worker Bridge: chọn pool theo cấu hình và tải hiện tại.
 # Chỉ thử đích khác khi kết quả attempt xác nhận retry an toàn.
 
@@ -14,13 +19,11 @@ mkdir -p "${COOLDOWN_DIR}"
 ENGINE="auto"
 LIST_ENGINES=0
 JSON_OUTPUT=0
+STATUS_FLAG=0
+CAPS_FLAG=0
 REQUIRES=""
 CODEX_ARGS=()
 CLINE_ARGS=()
-
-list_engines() {
-  python3 -B "${HOME}/.local/bin/bridge_slots.py" list "$@"
-}
 
 show_capabilities() {
   python3 -B - "${HOME}/.local/bin" "$1" <<'PY_CAPABILITIES'
@@ -38,19 +41,17 @@ except subprocess.CalledProcessError as error:
     sys.exit(error.returncode)
 if status:
     for row in rows:
-        print("  - {id} => {status} ({load}/{capacity}, {cooldown_remaining_seconds}s)".format(**row),
-              flush=True)
+        print("  - {id} => {status} ({load}/{capacity}, {cooldown_remaining_seconds}s)".format(**row), flush=True)
 try:
     table = json.loads(subprocess.check_output(
         [sys.executable, "-B", directory / "bridge_pools.py", "--capabilities"]))
 except subprocess.CalledProcessError as error:
     sys.exit(0 if status else error.returncode)
 
-runtime = {row["id"]: {key: row[key] for key in (
-    "status", "load", "capacity", "cooldown_remaining_seconds", "reason")}
-    for row in rows}
-entries = [{**{key: entry[key] for key in ("id", "pool", "model", "caps", "status")},
-            "runtime": runtime.get(entry["id"])} for entry in table["entries"]]
+runtime = {row["id"]: {k: row[k] for k in ("status", "load", "capacity", "cooldown_remaining_seconds", "reason")}
+           for row in rows}
+entries = [{**{k: e[k] for k in ("id", "pool", "model", "caps", "status")}, "runtime": runtime.get(e["id"])}
+           for e in table["entries"]]
 if not status:
     print(json.dumps(dict(version=table["version"], entries=entries), ensure_ascii=True))
     sys.exit(0)
@@ -62,12 +63,10 @@ for entry in entries:
     groups.setdefault((entry["id"], entry["status"], caps), []).append(entry["model"])
 for (worker, availability, caps), models in groups.items():
     row = runtime.get(worker)
-    detail = ((" {status} ({load}/{capacity}, {cooldown_remaining_seconds}s)"
-               .format(**row)) if row else "")
+    detail = " {status} ({load}/{capacity}, {cooldown_remaining_seconds}s)".format(**row) if row else ""
     if row and row["reason"]:
         detail += f" [{row['reason']}]"
-    print(f"  - {worker} ({', '.join(model or '?' for model in models)}) "
-          f"{availability}{detail}: {', '.join(caps) or '-'}", file=sys.stderr)
+    print(f"  - {worker} ({', '.join(model or '?' for model in models)}) {availability}{detail}: {', '.join(caps) or '-'}", file=sys.stderr)
 PY_CAPABILITIES
 }
 
@@ -85,14 +84,14 @@ Usage: worker-bridge [--engine auto|codex|codexN|cline|POOL] [bridge-options] [p
   --requires <cap1,cap2>  Chỉ chọn worker hỗ trợ các năng lực này
   --list-engines [--json]  Liệt kê các engine đã đăng ký và thời gian cooldown còn lại
   --reset-cooldown Xóa trạng thái nghỉ cooldown của tất cả worker
-  Các cờ khác (--file, --timeout, --thinking, --plan, --cwd, --worktree, --raw) truyền thẳng xuống bridge.
+  Các cờ khác (--file, --timeout, --thinking, --max-tool-tokens, --plan, --cwd, --worktree, --raw) truyền thẳng xuống bridge.
 EOF
 }
 
 # Internal result writer shared by the two native bridges.
 if [[ "${1:-}" == --_finish-attempt ]]; then
   shift
-  exec python3 -B - "${HOME}/.local/bin" "$@" <<'PY_RESULT'
+  exec python3 -B - "${HOME}/.local/bin" ${@+"$@"} <<'PY_RESULT'
 import datetime
 import json
 import os
@@ -118,14 +117,10 @@ result_path = attempt / "result.json"
 result = state.read(result_path)
 def event_error(event):
     error = event.get("error")
-    if isinstance(error, dict):
-        return error
-    return event if event.get("type") == "error" else {}
-
+    return error if isinstance(error, dict) else (event if event.get("type") == "error" else {})
 
 def error_status(error):
     return error.get("status") or error.get("status_code") or error.get("statusCode")
-
 
 def is_quota_error(error):
     return (error_status(error) in (429, "429")
@@ -175,21 +170,17 @@ successful = ((terminal.get("type") == "turn.completed" and not terminal.get("er
 invalid_success = rc == 0 and (invalid_events or not successful)
 if invalid_success:
     rc = 1
-quota = (not invalid_events and not unclear_failure
-         and cli_rc not in (0, 124, 125, 126, 127, 130, 137, 143)
+quota = (not invalid_events and not unclear_failure and rc != 78
+         and cli_rc not in (0, 78, 124, 125, 126, 127, 130, 137, 143)
          and is_quota_error(error))
-if rc == 0:
-    reason = "OK"
-elif cli_rc == 124:
-    reason = "TIMEOUT"
-elif cli_rc in (130, 137, 143):
-    reason = "CANCELLED"
-elif quota:
-    reason = "QUOTA"
-elif status in (401, 403, "401", "403"):
-    reason = "AUTH"
-else:
-    reason = "ERROR"
+reason = (
+    "BUDGET_EXCEEDED" if 78 in (rc, cli_rc) else
+    "OK" if rc == 0 else
+    "TIMEOUT" if cli_rc == 124 else
+    "CANCELLED" if cli_rc in (130, 137, 143) else
+    "QUOTA" if quota else
+    "AUTH" if status in (401, 403, "401", "403") else "ERROR"
+)
 if quota and not started_work:
     effects = "none"
 safe_retry = quota and effects == "none" and rc == cli_rc
@@ -226,6 +217,7 @@ CWD="$PWD"
 PROMPT_FILE=""
 PROMPT_ARGS=()
 RESUME=""
+MAX_TOOL_TOKENS=""
 WORKTREE=0
 VIEW=""
 CHAT=0
@@ -242,57 +234,77 @@ while [[ $# -gt 0 ]]; do
         --file) PROMPT_FILE="$2" ;;
         --cwd) CWD="$2" ;;
         --requires) REQUIRES+="${REQUIRES:+,}$2" ;;
-        --role|--model|--sandbox|--max-tool-tokens|-i|--image) CODEX_ARGS+=("$1" "$2") ;;
+        --role|--model|--sandbox|-i|--image) CODEX_ARGS+=("$1" "$2") ;;
+        --max-tool-tokens)
+          MAX_TOOL_TOKENS="$2"
+          if [[ ! "${MAX_TOOL_TOKENS}" =~ ^[1-9][0-9]*$ ]]; then
+            echo '[worker-bridge] Invalid --max-tool-tokens value.' >&2
+            exit 2
+          fi
+          CODEX_ARGS+=("$1" "$2")
+          CLINE_ARGS+=("$1" "$2")
+          ;;
         *)
-          if [[ "$1" == --resume ]]; then RESUME="$2"; fi
+          [[ "$1" == --resume ]] && RESUME="$2"
           CODEX_ARGS+=("$1" "$2")
           CLINE_ARGS+=("$1" "$2")
           ;;
       esac
-      shift 2
+      shift
       ;;
-    --status|--capabilities)
-      show_capabilities "$1"
-      exit $?
-      ;;
-    --list-engines) LIST_ENGINES=1; shift ;;
-    --chat) CHAT=1; shift ;;
+    --status) STATUS_FLAG=1 ;;
+    --capabilities) CAPS_FLAG=1 ;;
+    --list-engines) LIST_ENGINES=1 ;;
+    --chat) CHAT=1 ;;
     --json)
       JSON_OUTPUT=1
       CODEX_ARGS+=("$1")
       CLINE_ARGS+=("$1")
-      shift
       ;;
-    --usage|--last) VIEW="$1"; shift ;;
-    --login|--add-account) exec "${CODEX_BRIDGE}" "$@" ;;
+    --usage|--last) VIEW="$1" ;;
+    --login|--add-account) exec "${CODEX_BRIDGE}" ${@+"$@"} ;;
     --reset-cooldown)
-      if (( $# > 1 )); then exec "${CODEX_BRIDGE}" "$@"; fi
+      if (( $# > 1 )); then
+        exec "${CODEX_BRIDGE}" ${@+"$@"}
+      fi
       rm -f "${COOLDOWN_DIR}"/*.until
       echo "[worker-bridge] Cleared all cooldowns."
       exit 0
       ;;
-    -h|--help) usage; exit 0 ;;
-    --no-agents-md|--with-agents-md|--allow-high|--with-user-config|--persist)
-      CODEX_ARGS+=("$1")
-      shift
+    -h|--help)
+      usage
+      exit 0
       ;;
+    --no-agents-md|--with-agents-md|--allow-high|--with-user-config|--persist) CODEX_ARGS+=("$1") ;;
     --worktree|--plan|--raw)
-      if [[ "$1" == --worktree ]]; then WORKTREE=1; fi
+      [[ "$1" == --worktree ]] && WORKTREE=1
       CODEX_ARGS+=("$1")
       CLINE_ARGS+=("$1")
-      shift
       ;;
-    --) shift; PROMPT_ARGS+=("$@"); break ;;
-    *) PROMPT_ARGS+=("$1"); shift ;;
+    --)
+      shift
+      if (( $# )); then PROMPT_ARGS+=("$@"); fi
+      break
+      ;;
+    *) PROMPT_ARGS+=("$1") ;;
   esac
+  shift
 done
 
-if [[ "${LIST_ENGINES}" == 1 ]]; then
-  if [[ "${JSON_OUTPUT}" == 1 ]]; then list_engines json; else list_engines; fi
+if [[ "${STATUS_FLAG}" == 1 ]]; then
+  show_capabilities --status
   exit $?
 fi
+if [[ "${CAPS_FLAG}" == 1 ]]; then
+  show_capabilities --capabilities
+  exit $?
+fi
+if [[ "${LIST_ENGINES}" == 1 ]]; then
+  [[ "${JSON_OUTPUT}" == 1 ]] && exec python3 -B "${HOME}/.local/bin/bridge_slots.py" list json
+  exec python3 -B "${HOME}/.local/bin/bridge_slots.py" list
+fi
 
-if [[ "${RESUME,,}" == last ]]; then
+if [[ "$(printf '%s' "${RESUME}" | tr '[:upper:]' '[:lower:]')" == last ]]; then
   echo '[worker-bridge] An explicit session ID is required.' >&2
   exit 1
 fi
@@ -323,7 +335,7 @@ fi
 # Keep the original stdin on FD 3 while Python reads its program from the heredoc.
 exec python3 -B - "$CODEX_BRIDGE" "$CLINE_BRIDGE" "$ENGINE" "$ACCOUNT" "$CWD" \
   "$PROMPT_FILE" "$RESUME" "$WORKTREE" "$CHAT" "$REQUIRES" "${#CODEX_ARGS[@]}" "${#CLINE_ARGS[@]}" \
-  "${CODEX_ARGS[@]}" "${CLINE_ARGS[@]}" "${PROMPT_ARGS[@]}" 3<&0 <<'PY_DISPATCH'
+  ${CODEX_ARGS[@]+"${CODEX_ARGS[@]}"} ${CLINE_ARGS[@]+"${CLINE_ARGS[@]}"} ${PROMPT_ARGS[@]+"${PROMPT_ARGS[@]}"} 3<&0 <<'PY_DISPATCH'
 import json
 import os
 from pathlib import Path
@@ -359,9 +371,7 @@ def candidates(real):
 
     value_options = {"--resume", "--timeout", "--thinking", "--role", "--model",
                      "--sandbox", "--max-tool-tokens", "-i", "--image"}
-    options = {}
-    flags = set()
-    remaining = iter(x_args)
+    options, flags, remaining = {}, set(), iter(x_args)
     for arg in remaining:
         if arg in value_options:
             options[arg] = next(remaining)
@@ -382,9 +392,7 @@ def candidates(real):
             return (account_filter in ("auto", "default")
                     and (not cline_card or row["id"] == cline_card)
                     and (not resume or row["id"] == "cline"))
-        if cline_card:
-            return False
-        return api_allowed
+        return False if cline_card else api_allowed
 
     required = [cap.strip() for cap in requires.split(",")] if requires else []
     if "" in required:
@@ -435,45 +443,29 @@ def reserve_ranked(run, seq, deadline, models, excluded):
 
 
 def finish(run, result, attempted, rc):
-    totals = dict.fromkeys(state.FIELDS, 0)
-    for seq in attempted:
-        path = run / "attempts" / str(seq) / "usage.json"
-        if path.is_file():
-            usage = state.read(path)
-            for field in totals:
-                totals[field] += usage.get(field, 0)
-    state.atomic(run / "usage.json", totals)
-    final = state.read(run / "result.json")
-    final.update(result)
-    final.update(status="done", attempts=attempted, exit_code=rc, rc=rc)
+    used = [state.read(p) for s in attempted if (p := run / "attempts" / str(s) / "usage.json").is_file()]
+    state.atomic(run / "usage.json", {f: sum(u.get(f, 0) for u in used) for f in state.FIELDS})
+    final = {**state.read(run / "result.json"), **result, "status": "done", "attempts": attempted, "exit_code": rc, "rc": rc}
     state.atomic(run / "result.json", final)
     state.atomic(run / "state.md", f"# Run {run.name}\n\nCWD: {final['cwd']}\n\nExit: {rc}\n")
-
 
 def timeout_args(args, remaining):
     if remaining is None:
         return args
-    output = []
-    options = iter(args)
+    out, options = [], iter(args)
     for arg in options:
         if arg == "--timeout":
             next(options)
         else:
-            output.append(arg)
-    output += ["--timeout", f"{max(remaining, 0.000001):.6f}"]
-    return output
+            out.append(arg)
+    return [*out, "--timeout", f"{max(remaining, 0.000001):.6f}"]
 
 
 def dispatch(path, real, models):
-    timeout = "600"
-    for i, arg in enumerate(x_args):
-        if arg == "--timeout":
-            timeout = x_args[i + 1]
+    timeout = next((x_args[i + 1] for i, arg in enumerate(x_args) if arg == "--timeout"), "600")
     deadline = slots.deadline_for(timeout)
     run, _ = state.start_run(real, engine, str(os.getpid()))
-    attempted = []
-    excluded = set()
-    result = {}
+    attempted, excluded, result = [], set(), {}
     while True:
         seq = len(attempted) + 1
         lease, rc, config = reserve_ranked(run, seq, deadline, models, excluded)
@@ -538,9 +530,11 @@ def dispatch(path, real, models):
             rc = 128 + interrupted
             result = dict(engine=target, account=resource, reason="CANCELLED", safe_retry=False)
             break
-        result_path = run / "attempts" / str(seq) / "result.json"
+        if rc == 78:
+            result = dict(engine=target, account=resource, reason="BUDGET_EXCEEDED", safe_retry=False)
+            break
         try:
-            record = state.read(result_path)
+            record = state.read(run / "attempts" / str(seq) / "result.json")
         except (OSError, ValueError):
             record = {}
         expected = dict(version=1, status="done", project=context["hash"], cwd=real, run_id=run.name,
@@ -551,9 +545,8 @@ def dispatch(path, real, models):
             break
         result = record
         if (resume or worktree == "1" or record.get("safe_retry") is not True
-                or record["reason"] != "QUOTA" or record["effects"] != "none"):
-            break
-        if account != "auto" or engine == "cline":
+                or record["reason"] != "QUOTA" or record["effects"] != "none"
+                or account != "auto" or engine == "cline"):
             break
         excluded.add(key)
         print(f"[worker-bridge] Confirmed quota rejection for {target}:{resource}", file=sys.stderr)

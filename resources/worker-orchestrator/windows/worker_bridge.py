@@ -10,10 +10,12 @@ import sys
 from time import monotonic, sleep
 
 if __package__:
-    from . import api_bridge, bridge_pools, bridge_slots, bridge_state, cline_bridge
-    from . import codex_bridge, paths, routing, winfs
+    from . import (api_bridge, bridge_budget, bridge_events, bridge_pools, bridge_slots,
+                   bridge_state, cline_bridge, codex_bridge, paths, routing, winfs)
 else:
     import api_bridge
+    import bridge_budget
+    import bridge_events
     import bridge_pools
     import bridge_slots
     import bridge_state
@@ -47,9 +49,8 @@ def status(r, d):
 
 
 def _runtime_row(row):
-    fields = {key: row[key] for key in _RUNTIME_FIELDS if key in row}
-    return dict({"capacity": row.get("max_parallel", 0), "load": 0,
-                 "cooldown_remaining_seconds": 0}, **fields)
+    return dict({"capacity": row.get("max_parallel", 0), "load": 0, "cooldown_remaining_seconds": 0},
+                **{key: row[key] for key in _RUNTIME_FIELDS if key in row})
 
 
 def _options(options):
@@ -81,6 +82,10 @@ def _options(options):
     if any(not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", cap) for cap in required):
         raise ValueError("INVALID_CAPABILITY")
     opts["requires"] = required
+    if (max_tokens := opts.get("max_tool_tokens")) is not None:
+        if type(max_tokens) is not int or max_tokens < 1:
+            raise ValueError("INVALID_OPTIONS")
+        opts["max_tool_tokens"] = bridge_budget.resolve_tool_token_limit(max_tokens)
     return opts
 
 
@@ -201,6 +206,8 @@ def _execute(r, opts, prompt, row, lease, run, seq, work_deadline, d):
     code = result["exit_code"]
     if code in (-1073741510, 0xC000013A, 130):
         result.update(exit_code=130, reason="CANCELLED", safe_retry=False)
+    elif code == 78:
+        result.update(safe_retry=False, reason=result.get("reason") or "BUDGET_EXCEEDED")
     elif code < 0:
         result["exit_code"] = 128 - code
     result["log"] = str(attempt / "worker.log")
@@ -208,29 +215,29 @@ def _execute(r, opts, prompt, row, lease, run, seq, work_deadline, d):
 
 
 def _dispatch(r, opts, prompt, d, run):
-    excluded = set()
-    seq = 1
-    pending = None
+    excluded, seq, pending, failure = set(), 1, None, None
     reserve = min(0.5, max(0.0, d - monotonic()) / 5)
-    work_deadline = d - reserve
-    slot_deadline = d - reserve / 2
+    work_deadline, slot_deadline = d - reserve, d - reserve / 2
     try:
         targets = _resume_targets(r, opts, work_deadline)
-        table = bridge_pools.load_capabilities(r, work_deadline)
-        while ranked := _choose(r, table, opts, targets, excluded, work_deadline):
-            with bridge_slots.acquire(r, ranked, slot_deadline) as lease:
-                row = next(row for row in ranked if row["pool"] == lease.pool)
-                if pending is not None:
-                    bridge_state.finish(*pending, True, d)
-                    pending = None
-                attempt, result = _execute(r, opts, prompt, row, lease, run, seq,
-                                           work_deadline, d)
-                pending = attempt, result
-            if (not routing.retry(result) or not result["exit_code"]
-                    or opts.get("resume") or opts.get("worktree")):
-                break
-            excluded.add(row["id"])
-            seq += 1
+        if targets and (exceeded := bridge_events.check_targets_budget(r.state, opts, targets)):
+            eng, acc, exit_code = exceeded
+            failure = _result(opts, exit_code, "BUDGET_EXCEEDED", engine=eng, account=acc)
+        if failure is None:
+            table = bridge_pools.load_capabilities(r, work_deadline)
+            while ranked := _choose(r, table, opts, targets, excluded, work_deadline):
+                with bridge_slots.acquire(r, ranked, slot_deadline) as lease:
+                    row = next(row for row in ranked if row["pool"] == lease.pool)
+                    if pending is not None:
+                        bridge_state.finish(*pending, True, d)
+                        pending = None
+                    attempt, result = _execute(r, opts, prompt, row, lease, run, seq, work_deadline, d)
+                    pending = attempt, result
+                if (result["exit_code"] == 78 or not routing.retry(result)
+                        or not result["exit_code"] or opts.get("resume") or opts.get("worktree")):
+                    break
+                excluded.add(row["id"])
+                seq += 1
     except KeyboardInterrupt:
         failure = _result(opts, 130, "CANCELLED")
     except TimeoutError:
@@ -243,7 +250,8 @@ def _dispatch(r, opts, prompt, d, run):
     except (OSError, sqlite3.Error):
         failure = _result(opts, 1, "BRIDGE_ERROR")
     else:
-        failure = None if pending else _result(opts, 75, "UNAVAILABLE")
+        if failure is None and not pending:
+            failure = _result(opts, 75, "UNAVAILABLE")
 
     if pending is not None and failure is None:
         attempt, result = pending
@@ -251,7 +259,7 @@ def _dispatch(r, opts, prompt, d, run):
         if pending is not None:
             bridge_state.finish(*pending, True, d)
             seq = int(pending[0].name) + 1
-        attempt = bridge_state.new_attempt(run, seq, opts["account"], opts["cwd"], d)
+        attempt = bridge_state.new_attempt(run, seq, failure["account"], opts["cwd"], d)
         result = {**failure, "log": str(attempt / "worker.log")}
     bridge_state.finish(attempt, result, False, d)
     return result
@@ -276,12 +284,9 @@ def _parser():
     parser.add_argument("--role", choices=_ROLES)
     parser.add_argument("--timeout", type=float)
     parser.add_argument("--thinking", choices=("low", "medium", "high"))
-    parser.add_argument("--engine")
-    parser.add_argument("--account")
-    parser.add_argument("--requires")
-    parser.add_argument("--resume")
+    for flag in ("engine", "account", "requires", "resume", "model", "login"):
+        parser.add_argument(f"--{flag}")
     parser.add_argument("--sandbox", choices=("read-only", "workspace-write"))
-    parser.add_argument("--model")
     parser.add_argument("--max-tool-tokens", type=int)
     parser.add_argument("-i", "--image", action="append")
     sources = parser.add_mutually_exclusive_group()
@@ -294,7 +299,6 @@ def _parser():
                  "list-engines", "reset-cooldown", "raw", "allow-high", "with-user-config",
                  "persist", "add-account"):
         parser.add_argument(f"--{flag}", action="store_true")
-    parser.add_argument("--login")
     parser.add_argument("prompt", nargs="?")
     return parser
 
@@ -314,8 +318,7 @@ def _show(r, opts, d):
         print(json.dumps(table, ensure_ascii=True))
         return 0
     if opts.get("usage") or opts.get("last"):
-        print(bridge_state.view(r, opts["cwd"], "usage" if opts.get("usage") else "last"),
-              end="")
+        print(bridge_state.view(r, opts["cwd"], "usage" if opts.get("usage") else "last"), end="")
         return 0
     if opts.get("reset_cooldown"):
         for pool in bridge_pools.load_snapshot(r, d)["pools"]:
@@ -357,11 +360,7 @@ def _print_result(result, json_output):
     if result.get("reason") not in (None, "OK"):
         print(result["reason"], file=sys.stderr)
     if "usage" in result:
-        usage = result["usage"]
-        print(f"[{result['engine']}:{result['account']} | turns={usage.get('turns', 0)} | "
-              f"in={usage.get('in_tok', 0)} (cached={usage.get('cached_tok', 0)}) | "
-              f"out={usage.get('out_tok', 0)} (reason={usage.get('reason_tok', 0)})]",
-              file=sys.stderr)
+        print(bridge_events.format_usage_line(result["engine"], result["account"], result["usage"]), file=sys.stderr)
 
 
 def main(argv):
@@ -375,11 +374,9 @@ def main(argv):
             args += ["--login", opts["login"]] if opts.get("login") else ["--add-account"]
             return codex_bridge.main(args)
         r = paths.roots()
-        code = _show(r, opts, d)
-        if code is not None:
+        if (code := _show(r, opts, d)) is not None:
             return code
-        prompt = _read_prompt(opts)
-        result = dispatch(r, opts, prompt, d)
+        result = dispatch(r, opts, _read_prompt(opts), d)
         _print_result(result, opts.get("json", False))
         return result["exit_code"]
     except SystemExit as error:

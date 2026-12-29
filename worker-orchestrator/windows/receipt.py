@@ -21,6 +21,13 @@ def _write(path, value, *, create_new=False):
     winfs.atomic_write_bytes(path, data, create_new=create_new)
 
 
+def _shim_hash(base):
+    try:
+        return sync._sha256(winfs.read_bytes_safe(base / "launch.py"))
+    except FileNotFoundError:
+        return None
+
+
 def read_current(base):
     """Return the active digest, or None when the pointer is absent."""
     base = winfs._absolute_path(base)
@@ -70,33 +77,56 @@ def read_receipt(base, digest):
     return receipt
 
 
-def _verify_receipt(base, digest, receipt, d):
+def _verify_receipt(base, digest, receipt, d, *, check_shim=True, allow_legacy=False):
     sync._deadline(d)
     owned = _validate_receipt(receipt, digest)
     prefix = "versions/" + digest + "/"
     version = base / "versions" / digest
     manifest, data = sync._load_manifest(version, version / "manifest.json", d)
     files = sync._entries(manifest)
-    sync._package_files(manifest, files)
+    sync._package_files(manifest, files, allow_legacy=allow_legacy)
     expected = {prefix + path: entry["sha256"] for path, entry in files.items()}
     expected[prefix + "manifest.json"] = _digest(digest)
     shim_hash = owned.pop("launch.py", None)
     if (owned != expected or sync._sha256(data) != digest
             or manifest["version"] != receipt["version"] or shim_hash is None):
         raise ValueError("Receipt does not match installed manifest")
-    sync._deadline(d)
-    if sync._sha256(winfs.read_bytes_safe(base / "launch.py")) != shim_hash:
-        raise ValueError("Installed shim integrity check failed")
+    if check_shim:
+        sync._deadline(d)
+        if sync._sha256(winfs.read_bytes_safe(base / "launch.py")) != shim_hash:
+            raise ValueError("Installed shim integrity check failed")
     return shim_hash
 
 
-def verify(base, digest, d=None):
+def verify(base, digest, d=None, *, check_shim=True, allow_legacy=False):
     """Verify receipt ownership, manifest digest and every installed file."""
     base = winfs._absolute_path(base)
     sync._deadline(d)
     receipt = read_receipt(base, digest)
-    _verify_receipt(base, digest, receipt, d)
+    _verify_receipt(base, digest, receipt, d, check_shim=check_shim, allow_legacy=allow_legacy)
     return receipt
+
+
+def restore_shim(base, digest, expected_hash, *, create_new=False):
+    """Restore the verified launch.py shim from an installed version directory."""
+    base = winfs._absolute_path(base)
+    def candidates():
+        yield digest
+        try:
+            for path in (base / "receipts").iterdir():
+                if path.suffix == ".json" and sync._is_hash(path.stem) and path.stem != digest:
+                    yield path.stem
+        except FileNotFoundError:
+            pass
+    for candidate in candidates():
+        try:
+            data = winfs.read_bytes_safe(base / "versions" / _digest(candidate) / "launch.py")
+        except FileNotFoundError:
+            continue
+        if sync._sha256(data) == expected_hash:
+            winfs.atomic_write_bytes(base / "launch.py", data, create_new=create_new)
+            return
+    raise ValueError("Cannot restore the original shim")
 
 
 def publish(base, receipt, d=None):
@@ -107,7 +137,7 @@ def publish(base, receipt, d=None):
     _verify_receipt(base, digest, receipt, d)
     active = read_current(base)
     if active is not None:
-        current = verify(base, active, d)
+        current = verify(base, active, d, check_shim=(active == digest), allow_legacy=(active != digest))
         if active == digest:
             if any(current.get(key) != value for key, value in receipt.items()):
                 raise ValueError("Published receipt differs")
@@ -136,12 +166,29 @@ def rollback(base, d=None):
     active = read_current(base)
     if active is None:
         return
-    previous = verify(base, active, d)["previous"]
+    active_rec = verify(base, active, d, allow_legacy=True)
+    previous = active_rec["previous"]
     if previous is None:
         sync._deadline(d)
         with winfs._pinned_directory(base):
             (base / "current.json").unlink()
         return
-    verify(base, previous, d)
-    sync._deadline(d)
-    _write(base / "current.json", {"schema": 1, "digest": previous})
+    active_shim = _validate_receipt(active_rec, active)["launch.py"]
+    prev_rec = verify(base, previous, d, check_shim=False, allow_legacy=True)
+    prev_shim = _validate_receipt(prev_rec, previous)["launch.py"]
+    replaced = False
+    if _shim_hash(base) != prev_shim:
+        sync._deadline(d)
+        restore_shim(base, previous, prev_shim)
+        replaced = True
+    try:
+        verify(base, previous, d, allow_legacy=True)
+        sync._deadline(d)
+        _write(base / "current.json", {"schema": 1, "digest": previous})
+    except BaseException:
+        if replaced:
+            try:
+                restore_shim(base, active, active_shim)
+            except Exception:
+                pass
+        raise

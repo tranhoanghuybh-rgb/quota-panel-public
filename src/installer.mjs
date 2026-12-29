@@ -4,16 +4,24 @@ import { constants } from 'node:fs';
 import { access, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
-
+import { augmentPosixPath } from './platform-paths.mjs';
 import { createWindowsInstaller } from './windows-installer.mjs';
 
 const outputLimit = 64 * 1024;
 
-function run(file, args, cwd, home, timeout) {
+function run(file, args, cwd, envHome, timeout, {
+  pathHome = envHome, platform: runPlatform = process.platform, augmentPath = augmentPosixPath,
+} = {}) {
   return new Promise(resolve => {
+    let path = augmentPath(process.env, { home: pathHome, platform: runPlatform });
+    if (envHome !== pathHome) {
+      const localBin = join(envHome, '.local', 'bin');
+      const entries = path ? path.split(':') : [];
+      if (!entries.includes(localBin)) path = path ? `${localBin}:${path}` : localBin;
+    }
     const child = spawn(file, args, {
       cwd,
-      env: { HOME: home, PATH: process.env.PATH },
+      env: path ? { HOME: envHome, PATH: path } : { HOME: envHome },
       shell: false,
       detached: true,
       stdio: ['ignore', 'pipe', 'ignore'],
@@ -32,7 +40,6 @@ function run(file, args, cwd, home, timeout) {
         child.kill('SIGKILL');
       }
     }
-
     const timer = setTimeout(() => terminate('timeout'), timeout);
     child.stdout.on('data', chunk => {
       if (reason) return;
@@ -60,9 +67,10 @@ function summarize(output) {
 
 export function createBridgeInstaller({
   extensionPath, confirm, home = homedir(), platform = process.platform,
-  payloadDir, spawnFn, pythonExe, expectedDigest, expectedArch,
+  payloadDir, spawnFn, pythonExe, expectedDigest, expectedArch, augmentPath = augmentPosixPath,
 }) {
-  if (platform === 'win32' || platform?.isWindows) {
+  const resolvedPlatform = typeof platform === 'string' ? platform : (platform?.platform ?? process.platform);
+  if (resolvedPlatform === 'win32' || platform?.isWindows) {
     const installer = createWindowsInstaller({
       platform,
       payloadDir: payloadDir ?? (extensionPath && join(extensionPath, 'resources', 'worker-orchestrator', 'windows')),
@@ -84,7 +92,9 @@ export function createBridgeInstaller({
       const local = join(temp, '.local');
       await mkdir(local);
       await symlink(dirname(bridge), join(local, 'bin'), 'dir');
-      const result = await run(bridge, ['--status'], temp, temp, 5000);
+      const result = await run(bridge, ['--status'], temp, temp, 5000, {
+        pathHome: home, platform: resolvedPlatform, augmentPath,
+      });
       if (result.exitCode === 0 && !result.reason) return { installed: true };
       return { installed: false, reason: result.reason ?? 'status-failed' };
     } catch (error) {
@@ -119,7 +129,9 @@ export function createBridgeInstaller({
       const digest = createHash('sha256').update(await readFile(installer)).digest('hex');
       if (sha256 !== digest) return { exitCode: null, reason: 'hash-mismatch' };
 
-      const { exitCode, reason, output } = await run(installer, ['--no-global'], cwd, home, 60_000);
+      const { exitCode, reason, output } = await run(installer, ['--no-global'], cwd, home, 60_000, {
+        pathHome: home, platform: resolvedPlatform, augmentPath,
+      });
       return { exitCode, reason, summary: summarize(output), status: await readBridgeStatus() };
     } catch {
       return { exitCode: null, reason: 'install-failed' };

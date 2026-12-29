@@ -16,11 +16,14 @@ else:
     import winfs
 
 
-_MODULES = frozenset(name + ".py" for name in (
-    "api_bridge bridge_pools bridge_slots bridge_state cline_bridge codex_bridge "
-    "credentials discovery launch lease locks paths process receipt registry routing "
-    "rpc rule setup sync winfs worker_bridge"
+_LEGACY_MODULES_V103 = frozenset(name + ".py" for name in (
+    "api_bridge bridge_pools bridge_slots bridge_state cline_bridge codex_bridge credentials "
+    "discovery launch lease locks paths process receipt registry routing rpc rule setup sync "
+    "winfs worker_bridge"
 ).split()) | {"worker-orchestrator.md"}
+_MODULES = _LEGACY_MODULES_V103 | {
+    "SKILL.md", "bridge_budget.py", "bridge_events.py", "orch.py", "repo_map.py", "skill_deploy.py",
+}
 
 
 def _deadline(d):
@@ -120,14 +123,16 @@ def _entries(manifest):
     return files
 
 
-def _package_files(manifest, files):
-    extra = files.keys() - _MODULES
-    if (not _MODULES <= files.keys()
-            or (manifest["runtime"] is None and extra)
-            or (manifest["runtime"] is not None
-                and ("runtime/python.exe" not in extra
-                     or any(not path.startswith("runtime/") for path in extra)))):
-        raise ValueError("Unexpected Windows package contents")
+def _package_files(manifest, files, *, allow_legacy=False):
+    runtime = manifest["runtime"]
+    for modules in ((_MODULES, _LEGACY_MODULES_V103) if allow_legacy else (_MODULES,)):
+        if not modules <= files.keys():
+            continue
+        extra = files.keys() - modules
+        if (not extra if runtime is None else
+                "runtime/python.exe" in extra and all(p.startswith("runtime/") for p in extra)):
+            return
+    raise ValueError("Unexpected Windows package contents")
 
 
 def _directories(files):
@@ -145,32 +150,29 @@ def _reject_streams(path):
         _fields_ = [("size", ctypes.c_longlong), ("name", wintypes.WCHAR * 296)]
 
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    first = kernel.FindFirstStreamW
-    first.argtypes = (wintypes.LPCWSTR, wintypes.INT, ctypes.POINTER(StreamData), wintypes.DWORD)
-    first.restype = wintypes.HANDLE
-    following = kernel.FindNextStreamW
-    following.argtypes = (wintypes.HANDLE, ctypes.POINTER(StreamData))
-    following.restype = wintypes.BOOL
-    close = kernel.FindClose
-    close.argtypes = (wintypes.HANDLE,)
-    close.restype = wintypes.BOOL
+    def api(name, argtypes, restype):
+        fn = getattr(kernel, name)
+        fn.argtypes, fn.restype = argtypes, restype
+        return fn
+
+    ptr = ctypes.POINTER(StreamData)
+    first = api("FindFirstStreamW", (wintypes.LPCWSTR, wintypes.INT, ptr, wintypes.DWORD), wintypes.HANDLE)
+    following = api("FindNextStreamW", (wintypes.HANDLE, ptr), wintypes.BOOL)
+    close = api("FindClose", (wintypes.HANDLE,), wintypes.BOOL)
 
     stream = StreamData()
     handle = first(winfs._windows_name(path), 0, ctypes.byref(stream), 0)
     if handle == ctypes.c_void_p(-1).value:
-        error = ctypes.get_last_error()
-        if error == 38:  # ERROR_HANDLE_EOF
+        if (error := ctypes.get_last_error()) == 38:  # ERROR_HANDLE_EOF
             return
         raise ctypes.WinError(error)
     try:
-        while True:
-            if stream.name != "::$DATA":
-                raise ValueError("Alternate data stream in payload")
+        while stream.name == "::$DATA":
             if not following(handle, ctypes.byref(stream)):
-                error = ctypes.get_last_error()
-                if error == 38:
+                if (error := ctypes.get_last_error()) == 38:
                     return
                 raise ctypes.WinError(error)
+        raise ValueError("Alternate data stream in payload")
     finally:
         close(handle)
 
@@ -253,13 +255,9 @@ def _sync(src, dst, manifest, d):
                 _file_bytes(dst, files[path], d)
             for directory in sorted(_directories(files), key=lambda path: path.count("/")):
                 winfs.ensure_private_dir(dst / directory)
-            for entry in files.values():
-                path = entry["path"]
-                if path in present:
-                    continue
-                data = _file_bytes(src, entry, d)
-                target = dst / path
-                winfs.atomic_write_bytes(target, data, create_new=True)
+            for path, entry in files.items():
+                if path not in present:
+                    winfs.atomic_write_bytes(dst / path, _file_bytes(src, entry, d), create_new=True)
             _verify_tree(dst, files, None, d)
     return {"synced": len(files) - len(present), "skipped": len(present)}
 
