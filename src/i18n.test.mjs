@@ -6,6 +6,7 @@ import enDefault, { en } from './i18n/en.mjs';
 import extraEnDefault, { extraEn } from './i18n/extra-en.mjs';
 import extraViDefault, { extraVi } from './i18n/extra-vi.mjs';
 import viDefault, { vi } from './i18n/vi.mjs';
+import { classifyApiError, formatFriendlyError } from './providers/errors.mjs';
 import {
   LOCALE_PREFERENCES,
   SUPPORTED_LOCALES,
@@ -279,7 +280,7 @@ describe('extended UI/dialog dictionaries (extra-vi & extra-en parity)', () => {
 
     const extraViKeys = Object.keys(extraVi).sort();
     const extraEnKeys = Object.keys(extraEn).sort();
-    assert.equal(extraViKeys.length, 89);
+    assert.equal(extraViKeys.length, 137);
     assert.deepEqual(extraViKeys, extraEnKeys);
 
     for (const key of extraViKeys) {
@@ -301,6 +302,61 @@ describe('extended UI/dialog dictionaries (extra-vi & extra-en parity)', () => {
     assert.deepEqual(extractPlaceholders(vi['dialog.clineTitle']), ['field']);
     assert.deepEqual(extractPlaceholders(vi['dialog.profileTitle']), ['browser']);
     assert.deepEqual(extractPlaceholders(vi['dialog.codexRestore']), ['id']);
+
+    const uxPolishKeys = [
+      'header.orchStatusOnOne', 'quota.restingShort', 'quota.antigravityUnavailable',
+      'quota.showDetails', 'quota.hideDetails', 'quota.window5h', 'quota.windowWeekly',
+      'quota.resetAt', 'quota.todayTokens', 'quota.tokenToday', 'quota.tokenTotal',
+      'quota.tokenInput', 'quota.tokenOutput', 'quota.tokenCacheRead', 'quota.tokenCacheWrite',
+      'quota.tokenEstCost', 'quota.balTotal', 'quota.balUsed', 'quota.balRemaining',
+      'quota.balToppedUp', 'quota.balGranted', 'quota.updatedLabel', 'quota.modelLabel',
+      'quota.providerLabel', 'quota.noTokenStats', 'empty.installToolsBtn',
+      'tools.missingBanner', 'tools.missingTag', 'tools.askInstallBtn', 'tools.copiedInline',
+      'addModal.planChatgptHint', 'addModal.soon', 'apiForm.localBlocked', 'apiForm.insecureHttp',
+      'apiForm.modelsFilterHint', 'apiForm.modelsNoMatch', 'apiForm.keySavedPlaceholder',
+      'apiForm.parallelHint', 'accounts.renameHint', 'accounts.readOnlyHint',
+      'settings.assistantTitle', 'settings.customizeRuleCopied', 'settings.editRawRuleBtn',
+      'settings.backupPickFileBtn', 'settings.backupEmpty', 'settings.alertsRangeHint',
+      'settings.supportIntlNote', 'settings.lastChecked',
+    ];
+    for (const key of uxPolishKeys) {
+      assert.ok(Object.hasOwn(extraVi, key), `missing UX polish key "${key}" in extraVi`);
+      assert.ok(Object.hasOwn(extraEn, key), `missing UX polish key "${key}" in extraEn`);
+    }
+    assert.deepEqual(extractPlaceholders(vi['quota.resetAt']), ['time']);
+    assert.deepEqual(extractPlaceholders(vi['quota.todayTokens']), ['tokens']);
+    assert.deepEqual(extractPlaceholders(vi['tools.missingBanner']), ['tools']);
+    assert.deepEqual(extractPlaceholders(vi['tools.copiedInline']), ['shortcut']);
+    assert.deepEqual(extractPlaceholders(vi['apiForm.modelsFilterHint']), ['shown', 'total']);
+    assert.deepEqual(extractPlaceholders(vi['settings.lastChecked']), ['time']);
+
+    assert.equal(vi['quota.running'], 'Đang chạy {count} việc');
+    assert.equal(vi['accounts.delete'], 'Gỡ');
+    assert.equal(vi['addModal.planGemini'], 'Gemini (Google)');
+    assert.equal(en['addModal.planGemini'], 'Gemini (Google)');
+    assert.match(en['login.duplicateWarn'], /as "\{existing\}"/);
+    assert.equal(vi['settings.ruleSection'], 'Quy tắc chia việc AI');
+    assert.equal(en['settings.ruleSection'], 'AI routing rules');
+    assert.equal(vi['rule.summary'], 'Quy tắc chia việc toàn máy');
+    assert.equal(vi['rule.editBtn'], 'Sửa quy tắc');
+    assert.equal(vi['dialog.apiKeyTitle'], 'API Key');
+    assert.equal(vi['dialog.clineMaxParallel'], 'Số việc chạy song song');
+    assert.match(vi['bridge.desc'], /^Tiện ích/);
+    assert.match(en['bridge.confirmPosix'], /Worker Orchestrator/);
+    assert.match(vi['dialog.deepseekError'], /bộ nhớ bảo mật của ứng dụng/);
+
+    const trVi = createTranslator({ preference: 'vi' }).t;
+    const trEn = createTranslator({ preference: 'en' }).t;
+    const localBlocked = classifyApiError({ code: 'LOCAL_HOST_BLOCKED' });
+    const insecureHttp = classifyApiError({ code: 'INSECURE_HTTP' });
+    assert.equal(localBlocked.code, 'LOCAL_HOST_BLOCKED');
+    assert.equal(insecureHttp.code, 'INSECURE_HTTP');
+    assert.equal(formatFriendlyError(localBlocked, trVi), vi['apiForm.localBlocked']);
+    assert.equal(formatFriendlyError(localBlocked, trEn), en['apiForm.localBlocked']);
+    assert.equal(formatFriendlyError(insecureHttp, trVi), vi['apiForm.insecureHttp']);
+    assert.equal(formatFriendlyError(insecureHttp, trEn), en['apiForm.insecureHttp']);
+    assert.equal(formatFriendlyError(classifyApiError({ code: 'INVALID_URL' }), trVi), vi['apiForm.invalidUrl']);
+    assert.equal(formatFriendlyError(classifyApiError({ code: 'INVALID_URL' }), trEn), en['apiForm.invalidUrl']);
   });
 });
 

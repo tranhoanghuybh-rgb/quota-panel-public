@@ -7,6 +7,7 @@ import { compareSemver, createReleaseChecker, parseSemver, RELEASE_HTML_PREFIX, 
 
 export const ALERT_THRESHOLDS_KEY = 'quota-panel.alertThresholds';
 export const LOCALE_KEY = 'quota-panel.locale';
+const MAX_BACKUP_FILE_BYTES = 512 * 1024;
 const VALID_LOCALES = new Set(['auto', 'vi', 'en']);
 const payloadOf = msg => (msg?.payload && typeof msg.payload === 'object' ? msg.payload : msg);
 const fmtVer = p => (p ? `${p.major}.${p.minor}.${p.patch}` : null);
@@ -36,7 +37,8 @@ function deriveReleaseView(rawState, currentVersion) {
   const rawUpdate = Boolean(last?.ok && cur && latest && releaseUrl && compareSemver(latest, cur) > 0);
   const dismissed = Boolean(rawUpdate && dis && compareSemver(latest, dis) <= 0);
   return {
-    ok: last ? Boolean(last.ok) : true, hasUpdate: dismissed ? false : rawUpdate, currentVersion: fmtVer(cur) ?? String(currentVersion || ''),
+    ok: last ? Boolean(last.ok) : true, hasUpdate: dismissed ? false : rawUpdate, rawHasUpdate: rawUpdate,
+    currentVersion: fmtVer(cur) ?? String(currentVersion || ''),
     latestVersion: fmtVer(latest), releaseUrl, checkedAt: typeof last?.checkedAt === 'string' ? last.checkedAt : null,
     dismissed, dismissedVersion: fmtVer(dis), throttled: Boolean(last),
   };
@@ -137,9 +139,29 @@ async function handleApplyRestore(ctx, msg, panel) {
   }
 }
 
+async function handlePickBackupFile(ctx, msg, panel) {
+  try {
+    const uris = await ctx.vscode?.window?.showOpenDialog?.({ canSelectMany: false, filters: { JSON: ['json'] } });
+    if (!Array.isArray(uris) || !uris[0]) {
+      return post(panel, { type: 'backupFilePicked', callId: msg?.callId, ok: false, cancelled: true });
+    }
+    const bytes = await ctx.vscode?.workspace?.fs?.readFile?.(uris[0]);
+    if (!bytes || typeof bytes.byteLength !== 'number' || bytes.byteLength > MAX_BACKUP_FILE_BYTES) {
+      return post(panel, { type: 'backupFilePicked', callId: msg?.callId, ok: false, reason: 'too_large' });
+    }
+    const rawText = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8');
+    post(panel, { type: 'backupFilePicked', callId: msg?.callId, ok: true, rawText });
+  } catch {
+    post(panel, { type: 'backupFilePicked', callId: msg?.callId, ok: false, reason: 'read_failed' });
+  }
+}
+
 async function runReleaseCheck(ctx, { force = false, panel = null, callId } = {}) {
   const res = await ctx.releaseChecker.check({ force: Boolean(force) });
-  ctx.release = { ...res, dismissedVersion: (await ctx.releaseChecker.getState()).dismissedVersion };
+  const cur = parseSemver(res?.currentVersion ?? ctx.currentVersion());
+  const latest = res?.ok ? parseSemver(res?.latestVersion) : null;
+  const rawHasUpdate = Boolean(res?.ok && cur && latest && isAllowedReleaseUrl(res?.releaseUrl) && compareSemver(latest, cur) > 0);
+  ctx.release = { ...res, rawHasUpdate, dismissedVersion: (await ctx.releaseChecker.getState()).dismissedVersion };
   const target = typeof panel === 'function' ? panel() : panel;
   if (target) postPhase2(ctx, target, callId);
   return { ...ctx.release };
@@ -148,10 +170,15 @@ async function runReleaseCheck(ctx, { force = false, panel = null, callId } = {}
 const MESSAGE_DISPATCH = new Map([
   ['addNativeCliAccount', (ctx, msg, panel) => handleAddNativeCli(ctx, msg, panel, { payloadOf, post })],
   ['exportConfigBackup', handleExportBackup],
+  ['pickBackupFile', handlePickBackupFile],
   ['applyConfigRestore', handleApplyRestore],
   ['saveAlertThresholds', async (ctx, msg, panel) => {
-    await saveThresholds(ctx, payloadOf(msg)?.thresholds);
-    postPhase2(ctx, panel, msg?.callId);
+    try {
+      await saveThresholds(ctx, payloadOf(msg)?.thresholds);
+      postPhase2(ctx, panel, msg?.callId);
+    } catch {
+      post(panel, { type: 'phase2State', callId: msg?.callId, ok: false, thresholds: ctx.thresholds, release: ctx.release });
+    }
   }],
   ['previewConfigRestore', (ctx, msg, panel) => {
     const v = validateBackupPayload(payloadOf(msg)?.rawText ?? '');

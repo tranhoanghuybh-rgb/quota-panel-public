@@ -55,6 +55,32 @@ describe('formatStatusBar (QUOTA-03-AC01)', () => {
     assert.match(res.tooltip, /Acc chính/);
     assert.match(res.tooltip, /78%/);
     assert.match(res.tooltip, /Bấm để mở Quota Panel/);
+
+    const enSingle = formatStatusBar({
+      accounts: [{ id: 'codex1', engine: 'codex1', status: 'READY', quota: [{ usedPercent: 22 }] }],
+      snapshot: { order: ['codex1'], rows: [{ id: 'codex1', name: 'Codex 1', enabled: true }] },
+      locale: 'en',
+      orchestratorOn: true,
+    });
+    assert.match(enSingle.tooltip, /Routing tasks for 1 account/);
+    assert.doesNotMatch(enSingle.tooltip, /1 accounts/);
+
+    const enPlural = formatStatusBar({
+      accounts: [
+        { id: 'codex1', engine: 'codex1', status: 'READY', quota: [{ usedPercent: 22 }] },
+        { id: 'codex2', engine: 'codex2', status: 'READY', quota: [{ usedPercent: 10 }] },
+      ],
+      snapshot: {
+        order: ['codex1', 'codex2'],
+        rows: [
+          { id: 'codex1', name: 'Codex 1', enabled: true },
+          { id: 'codex2', name: 'Codex 2', enabled: true },
+        ],
+      },
+      locale: 'en',
+      orchestratorOn: true,
+    });
+    assert.match(enPlural.tooltip, /Routing tasks across 2 accounts/);
   });
 
   it('safely truncates long aliases (including Unicode/surrogate pairs) to <= 16 chars', () => {
@@ -165,6 +191,111 @@ describe('formatStatusBar (QUOTA-03-AC01)', () => {
     }));
     const res = formatStatusBar({ accounts, locale: 'en' });
     assert.match(res.tooltip, /\+2/);
+  });
+
+  it('uses localized human status labels in tooltip with zero raw uppercase enum codes', () => {
+    const rawEnumRe = /\b(?:READY|BUSY|COOLDOWN|RESTING|UNAUTHORIZED|LOGIN_REQUIRED|UNAVAILABLE|DISCONNECTED|ERROR)\b/;
+    const accounts = [
+      { id: 'codex1', status: 'READY', quota: [{ usedPercent: 20 }] },
+      { id: 'codex2', status: 'BUSY', quota: [{ usedPercent: 40 }] },
+      { id: 'codex3', status: 'COOLDOWN', quota: [{ usedPercent: 100 }] },
+      { id: 'ds1', engine: 'openai-compatible', status: 'UNAUTHORIZED' },
+      { id: 'or1', engine: 'openai-compatible', status: 'UNAVAILABLE' },
+    ];
+    const viRes = formatStatusBar({ accounts, locale: 'vi' });
+    assert.equal(rawEnumRe.test(viRes.tooltip), false, `VI tooltip leaked raw enum: ${viRes.tooltip}`);
+    assert.match(viRes.tooltip, /Sẵn sàng/);
+    assert.match(viRes.tooltip, /Đang chạy/);
+    assert.match(viRes.tooltip, /Tạm nghỉ/);
+    assert.match(viRes.tooltip, /Cần đăng nhập/);
+    assert.match(viRes.tooltip, /Cần kiểm tra/);
+
+    const enRes = formatStatusBar({ accounts, locale: 'en' });
+    assert.equal(rawEnumRe.test(enRes.tooltip), false, `EN tooltip leaked raw enum: ${enRes.tooltip}`);
+    assert.match(enRes.tooltip, /Ready/);
+    assert.match(enRes.tooltip, /Active/);
+    assert.match(enRes.tooltip, /Resting/);
+    assert.match(enRes.tooltip, /Sign-in needed/);
+    assert.match(enRes.tooltip, /Needs attention/);
+
+    // Friendly offline/first-run summaries without raw Worker Bridge / external-accounts jargon.
+    const offlineEn = formatStatusBar({ workerReady: false, locale: 'en' });
+    assert.doesNotMatch(offlineEn.tooltip, /Worker Bridge unavailable/);
+    const emptyEn = formatStatusBar({ isFirstRun: true, locale: 'en' });
+    assert.doesNotMatch(emptyEn.tooltip, /No external accounts yet/);
+  });
+
+  it('detects broken API keys, auth errors, and payment failures without flagging native rows', () => {
+    const missingKey = formatStatusBar({
+      snapshot: {
+        order: ['deepseek-1'],
+        rows: [{ id: 'deepseek-1', name: 'DeepSeek', engine: 'openai-compatible', provider: 'deepseek', enabled: true, status: 'READY' }],
+      },
+      quota: { credentialStates: { 'deepseek-1': false }, balancesById: {} },
+      locale: 'en',
+    });
+    assert.equal(missingKey.severity, 'error');
+    assert.equal(missingKey.text, '$(warning) AI · Check');
+    assert.match(missingKey.tooltip, /Sign-in needed/);
+    assert.doesNotMatch(missingKey.tooltip, /\bUNAUTHORIZED\b/);
+
+    const authBal = formatStatusBar({
+      snapshot: {
+        order: ['or-1'],
+        rows: [{ id: 'or-1', name: 'OpenRouter', engine: 'openai-compatible', enabled: true, status: 'READY' }],
+      },
+      quota: { credentialStates: { 'or-1': true }, balancesById: { 'or-1': { state: 'auth' } } },
+      locale: 'vi',
+    });
+    assert.equal(authBal.severity, 'error');
+    assert.match(authBal.tooltip, /Cần đăng nhập/);
+
+    const paymentBal = formatStatusBar({
+      snapshot: {
+        order: ['or-2'],
+        rows: [{ id: 'or-2', name: 'OpenRouter Pay', engine: 'openai-compatible', enabled: true, status: 'READY' }],
+      },
+      quota: { credentialStates: { 'or-2': true }, balancesById: { 'or-2': { state: 'invalid', reason: 'payment' } } },
+      locale: 'en',
+    });
+    assert.equal(paymentBal.severity, 'error');
+
+    const nativeRow = formatStatusBar({
+      accounts: [{ id: 'codex1', status: 'READY', quota: [{ usedPercent: 10 }] }],
+      snapshot: {
+        order: ['codex1'],
+        rows: [{ id: 'codex1', name: 'Codex 1', engine: 'codex', enabled: true }],
+      },
+      quota: { credentialStates: { codex1: false }, balancesById: {} },
+      locale: 'en',
+    });
+    assert.equal(nativeRow.severity, 'normal');
+    assert.equal(nativeRow.text, '$(dashboard) AI: 90% · Codex 1');
+  });
+
+  it('merges extra native CLI accounts (claude1/gemini1) not in snapshot.rows while respecting snapshot.hidden', () => {
+    const merged = formatStatusBar({
+      accounts: [
+        { id: 'claude1', engine: 'claude', pool: 'claude', status: 'READY' },
+        { id: 'gemini1', engine: 'gemini', pool: 'gemini', status: 'COOLDOWN' },
+        { id: 'gemini2', engine: 'gemini', pool: 'gemini', status: 'READY' },
+      ],
+      snapshot: {
+        order: ['codex', 'cline'],
+        rows: [
+          { id: 'codex', name: 'Codex', pool: 'codex', engine: 'codex', enabled: true },
+          { id: 'cline', name: 'Cline', pool: 'cline', engine: 'cline', enabled: true },
+        ],
+        hidden: ['gemini2'],
+      },
+      aliases: { claude1: 'Claude Work', gemini1: 'Gemini Lab' },
+      locale: 'en',
+    });
+    assert.equal(merged.severity, 'normal');
+    assert.equal(merged.text, '$(dashboard) AI · Claude Work');
+    assert.match(merged.tooltip, /Claude Work: Ready/);
+    assert.match(merged.tooltip, /Gemini Lab: Resting/);
+    assert.doesNotMatch(merged.tooltip, /gemini2/);
   });
 });
 
@@ -319,5 +450,24 @@ describe('createFailoverTracker (ORCH-04-AC02)', () => {
     assert.equal(tracker.observe({ accounts, snapshot }).notified, false);
     tracker.reset();
     assert.equal(tracker.observe({ accounts, snapshot }).notified, true);
+  });
+
+  it('keeps gemini API pool isolated from gemini1 CLI cooldown/error status in Status Bar', () => {
+    const snapshot = {
+      order: ['gemini'],
+      rows: [
+        { id: 'gemini', name: 'Gemini API', engine: 'openai-compatible', provider: 'gemini', enabled: true },
+      ],
+      hidden: [],
+    };
+    const accounts = [
+      { id: 'gemini1', engine: 'gemini', status: 'COOLDOWN', quota: [] },
+    ];
+    const quota = { accounts, credentialStates: { gemini: true } };
+    const res = formatStatusBar({ accounts, snapshot, quota, locale: 'en', orchestratorOn: true });
+    assert.equal(res.severity, 'normal');
+    assert.equal(res.text, '$(dashboard) AI · Gemini API');
+    assert.match(res.tooltip, /Gemini API: Ready/);
+    assert.match(res.tooltip, /gemini1: Resting/);
   });
 });

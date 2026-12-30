@@ -28,7 +28,7 @@ Thư mục `docs/specs/` là nguồn chân lý duy nhất (Single Source of Trut
   - `ORCH-04`: Kiểm tra thông mạch 1 chạm (`Ping` chỉ-đọc) và thông báo tự chuyển tài khoản đúng 1 lần.
 - **`QUOTA` — Giao diện 3 Tab, Hạn mức & Trải nghiệm Lần đầu (Đợt 1)**
   - `QUOTA-01`: Giao diện lần đầu trắng sạch, khung 3 Tab gọn (0 cuộn ngang `280/360/600px`) và dải 3 nút hành động đầu trang (`☕ Mời cà phê / Buy a coffee` nổi bật + `Hướng dẫn nhanh / Quick Guide` + đổi nhanh `VI/EN`, `v1.2.1`).
-  - `QUOTA-02`: Thẻ hạn mức 2 tầng, tóm tắt chi phí ngày từ bảng giá đóng gói và Skeleton / chống bấm đúp.
+  - `QUOTA-02`: Thẻ hạn mức 2 tầng kèm thanh năng lượng mini, bấm mở rộng chi tiết token/hạn mức/số dư thực (`quota-details.mjs`), tóm tắt chi phí ngày từ bảng giá đóng gói và Skeleton / chống bấm đúp.
   - `QUOTA-03`: Thanh trạng thái (Status Bar) 1 chạm và thông báo `Mở ngay` sau cài đặt.
 - **`ACCT` — Quản lý Tài khoản, Phân nhóm & Đăng nhập Đa tài khoản (Đợt 1)**
   - `ACCT-01`: Luồng `+ Thêm tài khoản` phân nhóm theo cách trả tiền (*Gói tháng* vs *API Key*).
@@ -51,7 +51,7 @@ Thư mục `docs/specs/` là nguồn chân lý duy nhất (Single Source of Trut
   - `SET-01`: Tùy chỉnh/Khôi phục luật Nano, Nhờ Antigravity cài CLI/Python thiếu và Dọn sạch rule trước khi gỡ.
   - `SET-02`: Sao chép thông tin chẩn đoán an toàn (che tuyệt đối key/token/HOME).
   - `SET-03`: Ngưỡng cảnh báo hạn mức và số dư tài khoản (Đợt 2).
-  - `SET-04`: Sao lưu/Khôi phục cấu hình `0%` key và kiểm tra bản Release mới (Đợt 2).
+  - `SET-04`: Sao lưu/Khôi phục cấu hình `0%` key (hỗ trợ chọn tệp `.json`), kiểm tra bản Release mới và chấm báo cập nhật trên tab Cài đặt (Đợt 2).
 - **`SEC` — Bảo mật, Vệ sinh Public & Toàn vẹn Gói (Đợt 0 & Đợt 1)**
   - `SEC-01`: Cổng vệ sinh Public & chống lộ bí mật ở `pre-commit`.
   - `SEC-02`: Lưu khóa độc quyền qua SecretStorage / OS Keyring và chống rò rỉ trong log/test/ảnh.
@@ -89,4 +89,4 @@ Thư mục `docs/specs/` là nguồn chân lý duy nhất (Single Source of Trut
 - **Giao diện tối giản (Minimalist UI):** Bố cục phẳng theo chuẩn VS Code Webview (`--vscode-*`), chỉ hiện thông tin cần thiết ngay lúc dùng, không tạo thẻ ảo; giữ `0` cuộn ngang ở `280/360/600px` × `Dark/Light` và vùng bấm `>= 24 × 24 CSS px`.
 - **Ngôn từ đơn giản chuẩn quốc tế (`VI / EN`) & Tinh chỉnh UX trực tiếp (`v1.2.1`):** Diễn đạt đời thường, ngắn gọn, dễ hiểu cho người mới ở cả tiếng Việt và tiếng Anh (không dùng biệt ngữ kỹ thuật nặng); tự động nhận diện ngôn ngữ ngoại tuyến qua ngôn ngữ IDE/hệ thống và múi giờ Việt Nam, dải 3 nút đầu trang (`☕ Mời cà phê / Buy a coffee` nổi bật + `Hướng dẫn nhanh` + đổi nhanh `VI/EN`), đồng bộ song ngữ trọn vẹn host + DOM webview tĩnh, cô lập `HOME` tạm an toàn cho `bridgeStatus` và khớp `100%` khóa từ điển qua cổng kiểm tra tự động.
 - **Thao tác 1 chạm & Luồng `<= 2–3` bước:** Mở panel từ Status Bar trong 1 chạm, Ping thông mạch trong 1 chạm, nút sửa lỗi trực tiếp ngay trên thẻ; mọi luồng chính (cài đặt, thêm tài khoản/API, đổi ưu tiên, kiểm tra kết nối) gọn trong tối đa `2–3` bước.
-- **Tối ưu hiển thị & tiết kiệm tài nguyên (Lazy Render & Smart Polling):** Chỉ render DOM cho tab đang mở (lazy render), không làm mới toàn bộ DOM khi trạng thái không đổi; chỉ polling khi sidebar hiển thị và có tài khoản đang bật, tự giảm/dừng polling khi ẩn panel để tiết kiệm CPU, RAM và hạn mức API; mọi thao tác bất đồng bộ có Skeleton nhẹ và khóa chống bấm đúp.
+- **Tối ưu hiển thị & tiết kiệm tài nguyên (Lazy Render & Smart Polling):** Chỉ render DOM cho tab đang mở (lazy render), gộp render đơn mỗi lượt cập nhật quota (`deferRender` + `preserveTab` bảo toàn form/popover đang mở), khóa timeout IPC 30s chống treo nút, dọn sạch listener khi chuyển tab; chỉ polling khi sidebar hiển thị và có tài khoản đang bật, tự giảm/dừng polling khi ẩn panel để tiết kiệm CPU, RAM và hạn mức API; mọi thao tác bất đồng bộ có Skeleton nhẹ và khóa chống bấm đúp.

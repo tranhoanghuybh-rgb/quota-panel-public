@@ -49,6 +49,23 @@ function findRuntime(row, accounts) {
   }) ?? null;
 }
 
+function resolveQuotaCooldown(runtime, nowSec) {
+  if (!Array.isArray(runtime.quota)) return { exhaustedMax: 0, futureMin: 0 };
+  const exhausted = [];
+  const future = [];
+  const isCooldown = String(runtime.status || '').toUpperCase() === 'COOLDOWN';
+  for (const w of runtime.quota) {
+    if (!Number.isFinite(w?.resetsAt) || w.resetsAt <= nowSec) continue;
+    const diff = w.resetsAt - nowSec;
+    if (Number.isFinite(w.usedPercent) && w.usedPercent >= 100) exhausted.push(diff);
+    else if (isCooldown) future.push(diff);
+  }
+  return {
+    exhaustedMax: exhausted.length ? Math.max(...exhausted) : 0,
+    futureMin: future.length ? Math.min(...future) : 0,
+  };
+}
+
 function resolveCooldownSeconds(runtime) {
   if (!runtime) return 0;
   const nowMs = Date.now();
@@ -59,14 +76,9 @@ function resolveCooldownSeconds(runtime) {
   if (Number.isFinite(runtime.cooldownRemainingSeconds) && runtime.cooldownRemainingSeconds > 0) {
     candidates.push(Math.ceil(runtime.cooldownRemainingSeconds));
   }
-  const nowSec = Math.floor(nowMs / 1000);
-  if (Array.isArray(runtime.quota)) {
-    for (const w of runtime.quota) {
-      if (Number.isFinite(w?.resetsAt) && w.resetsAt > nowSec && (runtime.status === 'COOLDOWN' || w.usedPercent >= 100)) {
-        candidates.push(w.resetsAt - nowSec);
-      }
-    }
-  }
+  const { exhaustedMax, futureMin } = resolveQuotaCooldown(runtime, Math.floor(nowMs / 1000));
+  if (exhaustedMax > 0) return Math.max(exhaustedMax, ...candidates);
+  if (futureMin > 0) candidates.push(futureMin);
   return candidates.length ? Math.min(...candidates) : 0;
 }
 
@@ -113,6 +125,7 @@ function enrichRow(row, quota, aliases) {
     capacity: Number(runtime?.capacity) || Number(row.max_parallel) || 1,
     quota: runtime?.quota ?? [],
     balance,
+    clineUsage: (row.engine === 'cline' || row.id === 'cline') ? (quota?.cline?.usage ?? null) : null,
     hasSavedKey: quota?.credentialStates?.[row.id] === true,
     cooldownSeconds,
     resting: status === 'COOLDOWN' || cooldownSeconds > 0,
@@ -177,6 +190,12 @@ function updateSettingsStatus(ui, msg) {
   if (live && live.textContent !== ui.settingsStatus) live.textContent = ui.settingsStatus;
 }
 
+function openCoffeeModal(coffeeDialog) {
+  const status = coffeeDialog?.querySelector?.('#coffee-status') ?? globalThis.document?.querySelector?.('#coffee-status');
+  if (status) status.textContent = '';
+  coffeeDialog?.showModal?.();
+}
+
 export function buildSettingsTabProps({ ui, locale, t, renderAll, openQuickGuide, confirmDialogAction, rawRule, coffeeDialog }) {
   const { extra } = ui;
   return {
@@ -187,11 +206,7 @@ export function buildSettingsTabProps({ ui, locale, t, renderAll, openQuickGuide
     },
     handlers: {
       onStatusChange: msg => updateSettingsStatus(ui, msg),
-      onChangeLocale: pref => {
-        ui.localePreference = pref;
-        renderAll();
-        extra.setLocale?.(pref);
-      },
+      onChangeLocale: pref => { ui.settingsStatus = ''; ui.localePreference = pref; renderAll(); extra.setLocale?.(pref); },
       onPing: async () => {
         const results = await extra.pingWorkers?.();
         ui.pingResults = Array.isArray(results) ? results : [];
@@ -199,6 +214,7 @@ export function buildSettingsTabProps({ ui, locale, t, renderAll, openQuickGuide
       },
       onSaveThresholds: next => extra.saveAlertThresholds?.(next),
       onExportBackup: () => extra.exportConfigBackup?.(),
+      onPickBackupFile: () => ui.extra.pickBackupFile?.(),
       onPreviewRestore: raw => extra.previewConfigRestore?.(raw),
       onApplyRestore: raw => extra.applyConfigRestore?.(raw),
       onCheckUpdate: async () => (await extra.checkReleaseUpdate?.(true))?.release ?? { ok: false },
@@ -209,7 +225,7 @@ export function buildSettingsTabProps({ ui, locale, t, renderAll, openQuickGuide
       onResetRule: () => confirmDialogAction(t, 'settings.resetRuleBtn', 'settings.resetRuleConfirm', () => extra.resetRule?.()),
       onInstallMissingTools: () => extra.copyAgentPrompt?.('install_cli'),
       onCopyDiagnostics: () => extra.copyDiagnostics?.(),
-      onOpenSupport: ({ mode }) => { if (mode === 'vietqr') coffeeDialog?.showModal?.(); },
+      onOpenSupport: ({ mode } = {}) => { if (mode === 'vietqr') openCoffeeModal(coffeeDialog); },
       onCleanupRule: () => confirmDialogAction(t, 'settings.cleanupBtn', 'settings.cleanupConfirm', () => extra.cleanupRule?.(), true),
       onEditRawRule: () => void rawRule.open(),
     },

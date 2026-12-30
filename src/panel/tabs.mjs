@@ -1,16 +1,10 @@
 import { node } from './formatters.mjs';
 
 export const TABS = Object.freeze(['quota', 'accounts', 'settings']);
+const TAB_KEYS = Object.freeze({ quota: 'tab.quota', accounts: 'tab.accounts', settings: 'tab.settings' });
+const panelCleanups = new WeakMap();
 
-const TAB_KEYS = Object.freeze({
-  quota: 'tab.quota',
-  accounts: 'tab.accounts',
-  settings: 'tab.settings',
-});
-
-function resolveActiveTab(tab) {
-  return TABS.includes(tab) ? tab : TABS[0];
-}
+const resolveActiveTab = tab => (TABS.includes(tab) ? tab : TABS[0]);
 
 function safeText(t, key, fallback) {
   const value = typeof t === 'function' ? t(key) : '';
@@ -22,6 +16,20 @@ function isVietnamese(opts) {
     return /^vi(?:$|[-_])/i.test(opts.locale.trim());
   }
   return typeof opts?.t === 'function' && opts.t('common.cancel') === 'Hủy';
+}
+
+function runPanelCleanup(target) {
+  const cleanup = target && panelCleanups.get(target);
+  if (!cleanup) return;
+  panelCleanups.delete(target);
+  cleanup();
+}
+
+export function registerPanelCleanup(container, fn) {
+  if (!container || typeof fn !== 'function') return;
+  const prev = panelCleanups.get(container);
+  if (!prev) { panelCleanups.set(container, fn); return; }
+  if (prev !== fn) panelCleanups.set(container, () => { prev(); fn(); });
 }
 
 function resolveHeaderRoot(container, doc) {
@@ -43,7 +51,6 @@ function buildOrchSwitch({ t, orchestratorOn, busy, onToggleOrch, doc }) {
   button.setAttribute('aria-checked', String(Boolean(orchestratorOn)));
   button.setAttribute('aria-label', t('header.orchLabel'));
   button.disabled = Boolean(busy);
-
   let inFlight = false;
   button.addEventListener('click', () => {
     if (button.disabled || inFlight) return;
@@ -67,9 +74,8 @@ function buildTopRow(opts) {
   const orchWrap = node('div', '', 'qp-orch-wrap', doc);
   const count = Number.isFinite(enabledCount) && enabledCount > 0 ? Math.trunc(enabledCount) : 0;
   const statusText = orchestratorOn
-    ? t('header.orchStatusOn', { count })
+    ? (count === 1 ? safeText(t, 'header.orchStatusOnOne', t('header.orchStatusOn', { count })) : t('header.orchStatusOn', { count }))
     : t('header.orchStatusOff');
-
   const status = node('span', statusText, 'qp-orch-status', doc);
   status.title = statusText;
   status.dataset.state = orchestratorOn ? 'on' : 'off';
@@ -78,43 +84,38 @@ function buildTopRow(opts) {
   return row;
 }
 
+function buildLangButton({ t, isVi, onToggleLocale, doc }) {
+  const langBtn = node('button', '', 'qp-btn qp-btn-ghost qp-lang-btn', doc);
+  langBtn.id = 'qp-lang-toggle-btn';
+  langBtn.type = 'button';
+  const langLabel = safeText(t, isVi ? 'header.switchToEn' : 'header.switchToVi', isVi ? 'Switch to English' : 'Chuyển sang tiếng Việt');
+  langBtn.setAttribute('aria-label', langLabel);
+  langBtn.title = langLabel;
+  langBtn.dataset.locale = isVi ? 'vi' : 'en';
+  const viSpan = node('span', 'VI', 'qp-lang-code', doc);
+  viSpan.dataset.active = String(isVi);
+  const enSpan = node('span', 'EN', 'qp-lang-code', doc);
+  enSpan.dataset.active = String(!isVi);
+  langBtn.append(viSpan, node('span', '/', 'qp-lang-sep', doc), enSpan);
+  langBtn.addEventListener('click', () => onToggleLocale?.(isVi ? 'en' : 'vi'));
+  return langBtn;
+}
+
 function buildActionsRow(opts) {
   const { t, onOpenCoffee, onOpenGuide, onToggleLocale, doc } = opts;
   const isVi = isVietnamese(opts);
   const row = node('div', '', 'qp-header-actions', doc);
-
-  const coffeeLabel = safeText(t, 'header.coffee', isVi ? 'Mời cà phê' : 'Buy a coffee');
-  const coffeeBtn = node('button', `☕ ${coffeeLabel}`, 'qp-btn qp-coffee-btn', doc);
+  const coffeeBtn = node('button', `☕ ${safeText(t, 'header.coffee', isVi ? 'Mời cà phê' : 'Buy a coffee')}`, 'qp-btn qp-coffee-btn', doc);
   coffeeBtn.id = 'qp-coffee-btn';
   coffeeBtn.type = 'button';
+  coffeeBtn.setAttribute('aria-haspopup', 'dialog');
+  coffeeBtn.setAttribute('aria-controls', 'coffee-dialog');
   coffeeBtn.addEventListener('click', () => onOpenCoffee?.());
-
   const guideBtn = node('button', t('header.quickGuide'), 'qp-btn qp-btn-ghost qp-guide-btn', doc);
   guideBtn.id = 'qp-quick-guide-btn';
   guideBtn.type = 'button';
   guideBtn.addEventListener('click', () => onOpenGuide?.());
-
-  const langBtn = node('button', '', 'qp-btn qp-btn-ghost qp-lang-btn', doc);
-  langBtn.id = 'qp-lang-toggle-btn';
-  langBtn.type = 'button';
-  const langLabel = safeText(
-    t,
-    isVi ? 'header.switchToEn' : 'header.switchToVi',
-    isVi ? 'Switch to English' : 'Chuyển sang tiếng Việt',
-  );
-  langBtn.setAttribute('aria-label', langLabel);
-  langBtn.title = langLabel;
-  langBtn.dataset.locale = isVi ? 'vi' : 'en';
-
-  const viSpan = node('span', 'VI', 'qp-lang-code', doc);
-  viSpan.dataset.active = String(isVi);
-  const sepSpan = node('span', '/', 'qp-lang-sep', doc);
-  const enSpan = node('span', 'EN', 'qp-lang-code', doc);
-  enSpan.dataset.active = String(!isVi);
-  langBtn.append(viSpan, sepSpan, enSpan);
-  langBtn.addEventListener('click', () => onToggleLocale?.(isVi ? 'en' : 'vi'));
-
-  row.append(coffeeBtn, guideBtn, langBtn);
+  row.append(coffeeBtn, guideBtn, buildLangButton({ t, isVi, onToggleLocale, doc }));
   return row;
 }
 
@@ -126,12 +127,11 @@ function nextTabIndex(key, index, total) {
   return -1;
 }
 
-function buildTabBar({ t, activeTab, onSelectTab, doc }) {
+function buildTabBar({ t, activeTab, onSelectTab, hasUpdate = false, doc }) {
   const bar = node('nav', '', 'qp-tabs', doc);
   bar.setAttribute('role', 'tablist');
   bar.setAttribute('aria-label', t('app.title'));
   const buttons = [];
-
   for (let i = 0; i < TABS.length; i += 1) {
     const tab = TABS[i];
     const selected = tab === activeTab;
@@ -143,15 +143,19 @@ function buildTabBar({ t, activeTab, onSelectTab, doc }) {
     btn.setAttribute('aria-selected', String(selected));
     btn.setAttribute('aria-controls', `qp-panel-${tab}`);
     btn.tabIndex = selected ? 0 : -1;
-    btn.addEventListener('click', () => {
-      if (tab !== activeTab) onSelectTab?.(tab);
-    });
+    if (hasUpdate === true && tab === 'settings') {
+      const dot = node('span', '', 'qp-tab-dot', doc);
+      dot.setAttribute('aria-hidden', 'true');
+      btn.append(dot);
+    }
+    btn.addEventListener('click', () => { if (tab !== activeTab) onSelectTab?.(tab); });
     btn.addEventListener('keydown', event => {
       const targetIndex = nextTabIndex(event.key, i, TABS.length);
       if (targetIndex < 0) return;
       event.preventDefault();
-      buttons[targetIndex]?.focus?.();
-      onSelectTab?.(TABS[targetIndex]);
+      const nextTab = TABS[targetIndex];
+      onSelectTab?.(nextTab);
+      (doc.querySelector?.(`#qp-tab-${nextTab}`) || buttons[targetIndex])?.focus?.();
     });
     buttons.push(btn);
     bar.append(btn);
@@ -160,19 +164,21 @@ function buildTabBar({ t, activeTab, onSelectTab, doc }) {
 }
 
 export function renderHeader(options = {}) {
-  const { container, t, activeTab = 'quota', onSelectTab, doc = globalThis.document } = options;
+  const { container, t, activeTab = 'quota', onSelectTab, hasUpdate = false, doc = globalThis.document } = options;
   const current = resolveActiveTab(activeTab);
   const header = resolveHeaderRoot(container, doc);
   header.append(
     buildTopRow({ ...options, doc }),
     buildActionsRow({ ...options, doc }),
-    buildTabBar({ t, activeTab: current, onSelectTab, doc }),
+    buildTabBar({ t, activeTab: current, onSelectTab, hasUpdate: hasUpdate === true, doc }),
   );
   return header;
 }
 
 export function renderTabPanel({ container, activeTab = 'quota', renderers = {}, doc = globalThis.document }) {
   const current = resolveActiveTab(activeTab);
+  for (const child of [...(container.children || [])]) runPanelCleanup(child);
+  runPanelCleanup(container);
   container.replaceChildren();
   const panel = node('section', '', 'qp-tabpanel', doc);
   panel.id = `qp-panel-${current}`;
@@ -181,6 +187,9 @@ export function renderTabPanel({ container, activeTab = 'quota', renderers = {},
   panel.setAttribute('aria-labelledby', `qp-tab-${current}`);
   panel.tabIndex = 0;
   container.append(panel);
-  if (typeof renderers[current] === 'function') renderers[current](panel);
+  if (typeof renderers[current] === 'function') {
+    const cleanup = renderers[current](panel);
+    if (typeof cleanup === 'function') registerPanelCleanup(container, cleanup);
+  }
   return panel;
 }

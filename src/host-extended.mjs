@@ -1,18 +1,20 @@
+import { accessSync, constants as fsConstants, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { posix, win32 } from 'node:path';
 import { readAliases, resolveDisplayName, setAlias } from './aliases.mjs';
 import { buildAgentPrompt, PROMPT_KINDS } from './agent-prompts.mjs';
 import { buildSafeDiagnostics } from './diagnostics.mjs';
 import { createFailoverTracker } from './failover.mjs';
 import { classifyWorkspaceState } from './first-run.mjs';
 import { createTranslator, detectIncognitoShortcut, detectSystemLocale, LOCALE_PREFERENCES, resolveLocale } from './i18n/index.mjs';
+import { resolveNativeCliLaunch } from './native-cli-launch.mjs';
 import { classifyApiError } from './providers/errors.mjs';
 import { probeApiConnection } from './providers/models.mjs';
 import { normalizeApiBaseUrl } from './providers/normalize.mjs';
 import { createSecretStore, validateApiKey } from './secret-store.mjs';
 import { formatStatusBar } from './status-bar.mjs';
 import { pingEnabledWorkers } from './worker-ping.mjs';
-import {
-  classifySaveError, readSecretForRow, removeSecretForRow, resolveCredentialStates, resolveRowOrigin,
-} from './host-credentials.mjs';
+import { classifySaveError, readSecretForRow, removeSecretForRow, resolveCredentialStates, resolveRowOrigin } from './host-credentials.mjs';
 import {
   buildPoolSchema, checkDuplicateCodexLifecycle, cleanupManagedRuleAndSkill, createOpenRouterTracker,
   delegatePhase2Lifecycle, dismissReadyBannerLifecycle, evaluateAlertsLifecycle, HAD_ACCOUNTS_KEY,
@@ -21,10 +23,39 @@ import {
 } from './host-lifecycle.mjs';
 
 const LOCALE_KEY = 'quota-panel.locale';
+const NATIVE_CLI_ID_RE = /^(?:claude|gemini)[1-9]\d*$/;
+const postNotice = (panel, callId, action, ok, message) => void panel.postMessage({ type: 'hostNotice', callId, action, ok, message });
 
-const postNotice = (panel, callId, action, ok, message) => {
-  void panel.postMessage({ type: 'hostNotice', callId, action, ok, message });
-};
+function findOnPath(name, env, isWin) {
+  const pathKey = Object.keys(env || {}).find(k => k.toUpperCase() === 'PATH');
+  const dirs = String(pathKey ? env[pathKey] : '').split(isWin ? ';' : ':').map(d => d.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean);
+  const joinPath = isWin ? win32.join : posix.join;
+  for (const dir of dirs) {
+    for (const file of isWin ? [`${name}.exe`, `${name}.cmd`, `${name}.bat`] : [name]) {
+      const full = joinPath(dir, file);
+      try { if (!isWin) accessSync(full, fsConstants.X_OK); if (statSync(full).isFile()) return full; } catch {}
+    }
+  }
+  return null;
+}
+
+function detectMissingCliTools(ctx) {
+  const missing = [];
+  try {
+    const env = ctx.platform?.safeEnv?.() ?? process.env;
+    const home = ctx.paths?.home ?? homedir();
+    const codex = ctx.platform?.resolveCodexBinary?.();
+    const codexCmd = typeof codex === 'string' ? codex : codex?.command;
+    if (!(codexCmd && (ctx.isWindows || posix.isAbsolute(codexCmd)))) missing.push('codex');
+    for (const tool of ['claude', 'gemini']) {
+      const cmd = ctx.isWindows ? tool : (env?.[`${tool.toUpperCase()}_BIN_OVERRIDE`] || findOnPath(tool, env, false) || tool);
+      if (!resolveNativeCliLaunch({ provider: tool, command: cmd, args: [], home, isWin: ctx.isWindows, env })) missing.push(tool);
+    }
+    const winNpm = ctx.isWindows ? `${env?.APPDATA ?? ''}\\npm;${home}\\AppData\\Roaming\\npm` : '';
+    if (!findOnPath('cline', env, ctx.isWindows) && !(winNpm && findOnPath('cline', { PATH: winNpm }, true))) missing.push('cline');
+  } catch {}
+  return missing;
+}
 
 function getLocaleInfo(ctx) {
   const raw = ctx.context.globalState?.get(LOCALE_KEY);
@@ -51,8 +82,7 @@ async function handleSaveApi(ctx, msg, panel) {
   const create = Boolean(msg.create);
   const norm = normalizeApiBaseUrl(msg.pool?.baseUrl ?? msg.pool?.base_url ?? '', { providerId: msg.pool?.provider });
   if (!norm.ok) {
-    const error = classifyApiError({ code: norm.errorCode });
-    void panel.postMessage({ type: 'saveApiResult', callId: msg.callId, ok: false, error });
+    void panel.postMessage({ type: 'saveApiResult', callId: msg.callId, ok: false, error: classifyApiError({ code: norm.errorCode }) });
     return;
   }
   const pool = buildPoolSchema(msg.pool, norm, create, (snapshot?.rows || []).map(r => r.id));
@@ -61,22 +91,16 @@ async function handleSaveApi(ctx, msg, panel) {
   const prevOrigin = prevRow ? resolveRowOrigin(prevRow) : null;
   try {
     const cleanKey = rawKey ? validateApiKey(rawKey) : '';
-    const next = await ctx.savePoolAction(msg.revision ?? snapshot?.revision, pool, {
-      create, credential: cleanKey, origin: norm.origin,
-    });
+    const next = await ctx.savePoolAction(msg.revision ?? snapshot?.revision, pool, { create, credential: cleanKey, origin: norm.origin });
     if (cleanKey && ctx.secretStore) {
       await ctx.secretStore.store(pool.id, norm.origin, cleanKey);
-      if (prevOrigin && prevOrigin !== norm.origin) {
-        await ctx.secretStore.remove(pool.id, prevOrigin).catch(() => {});
-      }
+      if (prevOrigin && prevOrigin !== norm.origin) await ctx.secretStore.remove(pool.id, prevOrigin).catch(() => {});
     }
     if (next) await ctx.onSnapshotUpdated(next);
     void panel.postMessage({ type: 'saveApiResult', callId: msg.callId, ok: true, snapshot: next });
     await reconcileOrchestratorLifecycle(ctx, panel);
   } catch (error) {
-    void panel.postMessage({
-      type: 'saveApiResult', callId: msg.callId, ok: false, error: classifySaveError(error, ctx.isWindows),
-    });
+    void panel.postMessage({ type: 'saveApiResult', callId: msg.callId, ok: false, error: classifySaveError(error, ctx.isWindows) });
   }
 }
 
@@ -88,23 +112,16 @@ async function handleRuleAction(ctx, msg, panel) {
     try {
       const cur = await ctx.readRuleAction().catch(() => null);
       const nextRule = cur?.revision ? await ctx.saveRuleAction(cur.revision, bundled) : null;
-      if (nextRule?.state) {
-        ctx.ruleState = nextRule.state;
-        ctx.onRuleChanged?.(nextRule);
-      }
+      if (nextRule?.state) { ctx.ruleState = nextRule.state; ctx.onRuleChanged?.(nextRule); }
       void panel.postMessage({ type: 'ruleUpdated', rule: nextRule, ruleCustomized: false });
       postNotice(panel, msg.callId, 'resetRule', true, t('settings.ruleResetDone'));
-    } catch {
-      postNotice(panel, msg.callId, 'resetRule', false, t('error.unknown'));
-    }
+    } catch { postNotice(panel, msg.callId, 'resetRule', false, t('error.unknown')); }
     return;
   }
   try {
     await cleanupManagedRuleAndSkill(ctx);
     postNotice(panel, msg.callId, 'cleanupRule', true, t('settings.cleanupDone'));
-  } catch {
-    postNotice(panel, msg.callId, 'cleanupRule', false, t('error.unknown'));
-  }
+  } catch { postNotice(panel, msg.callId, 'cleanupRule', false, t('error.unknown')); }
 }
 
 async function handleClipboardAction(ctx, msg, panel) {
@@ -119,12 +136,14 @@ async function handleClipboardAction(ctx, msg, panel) {
     return;
   }
   const kind = PROMPT_KINDS.includes(msg.kind) ? msg.kind : 'customize_rule';
-  const prompt = buildAgentPrompt(kind, {
-    locale, platform: ctx.platformName, missingTools: msg.missingTools ?? [],
-    diagnostics: kind === 'diagnose' ? buildDiag() : '',
-  });
+  const missingTools = Array.isArray(msg.missingTools) && msg.missingTools.length
+    ? msg.missingTools : (kind === 'install_cli' ? detectMissingCliTools(ctx) : []);
+  const prompt = buildAgentPrompt(kind, { locale, platform: ctx.platformName, missingTools, diagnostics: kind === 'diagnose' ? buildDiag() : '' });
   await ctx.vscode.env?.clipboard?.writeText(prompt);
-  postNotice(panel, msg.callId, 'copyAgentPrompt', true, kind === 'install_cli' ? t('settings.installCliCopied') : t('toast.copied'));
+  const customMsg = t('settings.customizeRuleCopied');
+  const notice = kind === 'install_cli' ? t('settings.installCliCopied')
+    : (kind === 'customize_rule' ? (customMsg !== 'settings.customizeRuleCopied' ? customMsg : t('settings.installCliCopied')) : t('toast.copied'));
+  postNotice(panel, msg.callId, 'copyAgentPrompt', true, notice);
 }
 
 async function handleLocaleOrAlias(ctx, msg, panel) {
@@ -139,15 +158,11 @@ async function handleLocaleOrAlias(ctx, msg, panel) {
   }
   const { t } = getLocaleInfo(ctx);
   try {
-    ctx.aliases = await setAlias(ctx.paths.aliasesFile, ctx.paths.aliasesLock, msg.id, msg.alias ?? null, {
-      platform: ctx.platformName,
-    });
+    ctx.aliases = await setAlias(ctx.paths.aliasesFile, ctx.paths.aliasesLock, msg.id, msg.alias ?? null, { platform: ctx.platformName });
     ctx.onLocaleChanged?.();
     void panel.postMessage({ type: 'aliases', aliases: ctx.aliases });
     postNotice(panel, msg.callId, 'setAlias', true, t('toast.saved'));
-  } catch {
-    postNotice(panel, msg.callId, 'setAlias', false, t('error.unknown'));
-  }
+  } catch { postNotice(panel, msg.callId, 'setAlias', false, t('error.unknown')); }
 }
 
 async function handlePingAndLogin(ctx, msg, panel) {
@@ -162,8 +177,7 @@ async function handlePingAndLogin(ctx, msg, panel) {
       pingNativeWorker: row => pingNativeRow(row, quota?.accounts, info.t),
     });
     const results = rawResults.map(item => ({
-      ...item,
-      name: resolveDisplayName(item.id, rowById.get(item.id)?.name ?? item.id, ctx.aliases),
+      ...item, name: resolveDisplayName(item.id, rowById.get(item.id)?.name ?? item.id, ctx.aliases),
       reason: item.ok ? null : (item.reason || item.message || null),
     }));
     void panel.postMessage({ type: 'pingResults', callId: msg.callId, results });
@@ -196,6 +210,7 @@ async function pushReadyMetadata(ctx, panel) {
   void panel.postMessage({ type: 'locale', preference: info.preference, locale: info.locale, shortcut: info.shortcut });
   void panel.postMessage({ type: 'aliases', aliases: ctx.aliases });
   void panel.postMessage({ type: 'phase2State', ...ctx.phase2.getPhase2State() });
+  void panel.postMessage({ type: 'missingTools', missingTools: detectMissingCliTools(ctx) });
 }
 
 function observeFailoverState(ctx, opts) {
@@ -211,15 +226,12 @@ function formatHostStatus(ctx, opts = {}) {
   const accounts = Object.hasOwn(opts, 'accounts') ? opts.accounts : quota?.accounts;
   const had = Boolean(ctx.context.globalState?.get(HAD_ACCOUNTS_KEY));
   const ws = snapshot ? classifyWorkspaceState({ snapshot, quota, hadConfiguredAccounts: had }) : null;
+  const hidden = new Set(Array.isArray(snapshot?.hidden) ? snapshot.hidden : []);
+  const hasExtraCli = Array.isArray(accounts) && accounts.some(a => NATIVE_CLI_ID_RE.test(String(a?.id ?? '')) && !hidden.has(a.id));
   return formatStatusBar({
-    ...opts,
-    accounts,
-    snapshot,
-    quota,
-    aliases: ctx.aliases,
-    locale: getLocaleInfo(ctx).locale,
-    isWindows: ctx.isWindows,
-    isFirstRun: opts.isFirstRun ?? Boolean(ws?.isFirstRun),
+    ...opts, accounts, snapshot, quota, aliases: ctx.aliases,
+    locale: getLocaleInfo(ctx).locale, isWindows: ctx.isWindows,
+    isFirstRun: opts.isFirstRun ?? Boolean(ws?.isFirstRun && !hasExtraCli),
     orchestratorOn: opts.orchestratorOn ?? (ctx.ruleState === 'enabled'),
   });
 }

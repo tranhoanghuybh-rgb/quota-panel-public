@@ -1,8 +1,9 @@
-import { node } from './formatters.mjs';
+import { formatResetDate, node } from './formatters.mjs';
 import { createButton } from './onboarding.mjs';
 
 const DEFAULTS = Object.freeze({ enabled: true, lowQuotaPercent: 20, lowBalanceUsd: 2 });
 const cleanVer = raw => (typeof raw === 'string' ? raw.trim().replace(/^v/i, '') : '');
+const afterAsync = (val, onOk, onErr) => (val && typeof val.then === 'function' ? val.then(onOk, onErr) : onOk(val));
 
 function setAttrs(el, attrs) {
   for (const [k, v] of Object.entries(attrs)) {
@@ -35,11 +36,6 @@ function clampThresholds(raw) {
   };
 }
 
-function afterAsync(val, onOk, onErr) {
-  if (val && typeof val.then === 'function') return val.then(onOk, onErr);
-  return onOk(val);
-}
-
 function writeStatus(statusEl, onStatusChange, text) {
   if (statusEl) statusEl.textContent = text;
   onStatusChange?.(text);
@@ -67,11 +63,7 @@ function guardedBtn(doc, opts, fn, keepDisabled = null) {
       btn.removeAttribute('aria-busy');
     };
     let res;
-    try {
-      res = fn(btn);
-    } catch {
-      return done();
-    }
+    try { res = fn(btn); } catch { return done(); }
     if (res && typeof res.then === 'function') res.then(done, done);
     else done();
   });
@@ -90,6 +82,10 @@ export function buildAlertsSection(t, thresholds, onSaveThresholds, statusEl, do
   const toggleRow = box('label', 'qp-checkbox-row', [enableInput, node('span', t('settings.alertsEnable'), 'qp-checkbox-label', doc)], doc, { for: 'qp-alerts-enabled' });
   const quota = buildNumberField('qp-alerts-quota', t('settings.alertsQuotaLabel'), init.lowQuotaPercent, { min: '1', max: '90', step: '1', inputmode: 'numeric' }, doc);
   const balance = buildNumberField('qp-alerts-balance', t('settings.alertsBalanceLabel'), init.lowBalanceUsd, { min: '0.1', max: '1000', step: '0.1', inputmode: 'decimal' }, doc);
+  const syncDisabled = () => { quota.input.disabled = balance.input.disabled = !enableInput.checked; };
+  syncDisabled();
+  enableInput.addEventListener('change', syncDisabled);
+  const rangeHint = node('p', t('settings.alertsRangeHint'), 'qp-field-hint qp-muted', doc);
   const saveBtn = guardedBtn(doc, { text: t('settings.alertsSaveBtn'), className: 'qp-btn qp-btn-primary qp-alerts-save', action: 'save-alerts' }, () => {
     const next = clampThresholds({ enabled: Boolean(enableInput.checked), lowQuotaPercent: quota.input.value, lowBalanceUsd: balance.input.value });
     quota.input.value = String(next.lowQuotaPercent);
@@ -100,7 +96,7 @@ export function buildAlertsSection(t, thresholds, onSaveThresholds, statusEl, do
       () => setStatus(statusEl, { ok: false }, '', t('error.unknown'), onStatusChange),
     );
   });
-  return box('section', 'qp-card qp-settings-card qp-alerts-card', [node('h3', t('settings.alertsTitle'), 'qp-group-title', doc), toggleRow, quota.wrap, balance.wrap, saveBtn], doc, { 'data-section': 'alerts' });
+  return box('section', 'qp-card qp-settings-card qp-alerts-card', [node('h3', t('settings.alertsTitle'), 'qp-group-title', doc), toggleRow, quota.wrap, balance.wrap, rangeHint, saveBtn], doc, { 'data-section': 'alerts' });
 }
 
 function extractPreviewCounts(res) {
@@ -169,11 +165,23 @@ function buildRestoreDetails(t, handlers, statusEl, doc) {
   previewEl.hidden = true;
   const ctrl = createRestoreBox(previewEl, t);
   input.addEventListener('input', ctrl.reset);
-  const previewBtn = guardedBtn(doc, { text: t('settings.backupPreviewBtn'), className: 'qp-btn qp-btn-secondary', action: 'preview-backup' }, () => {
+  const runPreview = () => {
     const raw = input.value.trim();
+    if (!raw) return ctrl.fail(t('settings.backupEmpty'));
     const onDone = res => (res && res.ok !== false ? ctrl.ready(raw, res) : ctrl.fail(res?.message));
-    return raw ? afterAsync((handlers?.onPreviewRestore ?? handlers?.onPreviewBackup)?.(raw), onDone, () => ctrl.fail()) : ctrl.fail();
+    return afterAsync((handlers?.onPreviewRestore ?? handlers?.onPreviewBackup)?.(raw), onDone, () => ctrl.fail());
+  };
+  const pickBtn = guardedBtn(doc, { text: t('settings.backupPickFileBtn'), className: 'qp-btn qp-btn-secondary', action: 'pick-backup-file' }, () => {
+    if (typeof handlers?.onPickBackupFile !== 'function') return null;
+    return afterAsync(handlers.onPickBackupFile(), res => {
+      if (!res || res.cancelled) return null;
+      const text = typeof res === 'string' ? res : (res.ok !== false && typeof res.rawText === 'string' ? res.rawText : null);
+      if (text === null) return res.ok === false ? ctrl.fail(res.message || t('error.unknown')) : null;
+      input.value = text;
+      return runPreview();
+    }, () => ctrl.fail(t('error.unknown')));
   });
+  const previewBtn = guardedBtn(doc, { text: t('settings.backupPreviewBtn'), className: 'qp-btn qp-btn-secondary', action: 'preview-backup' }, runPreview);
   ctrl.state.applyBtn = guardedBtn(doc, { text: t('settings.backupApplyBtn'), className: 'qp-btn qp-btn-primary', action: 'apply-backup', disabled: true }, () => {
     if (!ctrl.state.raw) return null;
     return afterAsync((handlers?.onApplyRestore ?? handlers?.onApplyBackup)?.(ctrl.state.raw), res => {
@@ -183,7 +191,7 @@ function buildRestoreDetails(t, handlers, statusEl, doc) {
       writeStatus(statusEl, handlers?.onStatusChange, formatAppliedStatus(res, t));
     }, () => ctrl.fail(t('error.unknown')));
   }, () => !ctrl.state.raw);
-  const body = box('div', 'qp-btn-stack qp-advanced-body', [input, box('div', 'qp-form-actions', [previewBtn, ctrl.state.applyBtn], doc), previewEl], doc);
+  const body = box('div', 'qp-btn-stack qp-advanced-body', [pickBtn, input, box('div', 'qp-form-actions', [previewBtn, ctrl.state.applyBtn], doc), previewEl], doc);
   return box('details', 'qp-backup-restore', [node('summary', t('settings.backupRestoreBtn'), 'qp-advanced-summary', doc), body], doc, { 'data-section': 'backup-restore' });
 }
 
@@ -199,10 +207,20 @@ export function buildBackupSection(t, handlers = {}, statusEl, doc = globalThis.
   return box('section', 'qp-card qp-settings-card qp-backup-card', [node('h3', t('settings.backupTitle'), 'qp-group-title', doc), note, exportBtn, buildRestoreDetails(t, handlers, statusEl, doc)], doc, { 'data-section': 'backup' });
 }
 
-function renderUpdateBanner(host, state, t, handlers, doc) {
+function formatCheckedAt(raw, t) {
+  if (raw == null || raw === '') return '';
+  const ts = raw instanceof Date ? raw.getTime() : (typeof raw === 'number' ? raw : Date.parse(String(raw)));
+  return Number.isFinite(ts) ? formatResetDate(new Date(ts), t('common.cancel') === 'Hủy' ? 'vi' : 'en') : '';
+}
+
+const isUpdateVisible = (state, ignoreDismissed) => Boolean(
+  (state?.hasUpdate || state?.rawHasUpdate) && (ignoreDismissed || !state?.dismissed) && cleanVer(state?.latestVersion),
+);
+
+function renderUpdateBanner(host, state, t, handlers, doc, ignoreDismissed = false) {
   host.replaceChildren();
   const ver = cleanVer(state?.latestVersion);
-  host.hidden = !(state?.hasUpdate && !state?.dismissed && ver);
+  host.hidden = !isUpdateVisible(state, ignoreDismissed);
   if (host.hidden) return;
   const openBtn = guardedBtn(doc, { text: t('settings.updateOpenBtn'), className: 'qp-btn qp-btn-primary', action: 'open-release' }, () => (handlers?.onOpenRelease ?? handlers?.onOpenUpdate)?.(state));
   const dismissBtn = guardedBtn(doc, { text: t('settings.updateDismissBtn'), className: 'qp-btn qp-btn-ghost', action: 'dismiss-update' }, () => (
@@ -217,29 +235,26 @@ function renderUpdateBanner(host, state, t, handlers, doc) {
 
 export function buildUpdateSection(t, updateState, handlers = {}, statusEl, doc = globalThis.document) {
   const versionTag = node('span', '', 'qp-tag qp-update-version', doc);
-  const paintVer = raw => {
-    const v = cleanVer(raw);
-    versionTag.textContent = v ? `v${v}` : '';
-    versionTag.hidden = !v;
-  };
+  const checkedEl = node('p', '', 'qp-muted qp-update-checked', doc);
+  const paintVer = raw => { const v = cleanVer(raw); versionTag.textContent = v ? `v${v}` : ''; versionTag.hidden = !v; };
+  const paintChecked = raw => { const formatted = formatCheckedAt(raw, t); checkedEl.textContent = formatted ? t('settings.lastChecked', { time: formatted }) : ''; checkedEl.hidden = !formatted; };
   paintVer(updateState?.currentVersion);
+  paintChecked(updateState?.checkedAt);
   const bannerHost = node('div', '', 'qp-update-banner-host', doc);
-  renderUpdateBanner(bannerHost, updateState, t, handlers, doc);
+  renderUpdateBanner(bannerHost, updateState, t, handlers, doc, false);
   const checkBtn = guardedBtn(doc, { text: t('settings.updateCheckBtn'), className: 'qp-btn qp-btn-secondary qp-update-check-btn', action: 'check-update' }, btn => {
     btn.textContent = t('settings.updateChecking');
     const finish = (ok, res) => {
       btn.textContent = t('settings.updateCheckBtn');
       if (res?.currentVersion) paintVer(res.currentVersion);
+      if (res?.checkedAt !== undefined) paintChecked(res.checkedAt);
       if (!ok || (res && res.ok === false)) return setStatus(statusEl, ok ? res : { ok: false }, '', t('error.unknown'), handlers?.onStatusChange);
-      renderUpdateBanner(bannerHost, res, t, handlers, doc);
+      renderUpdateBanner(bannerHost, res, t, handlers, doc, true);
       const next = cleanVer(res?.latestVersion);
-      setStatus(statusEl, null, res?.hasUpdate && !res?.dismissed && next ? t('settings.updateAvailable', { version: next }) : t('settings.updateUpToDate'), '', handlers?.onStatusChange);
+      setStatus(statusEl, null, isUpdateVisible(res, true) ? t('settings.updateAvailable', { version: next }) : t('settings.updateUpToDate'), '', handlers?.onStatusChange);
     };
-    try {
-      return afterAsync((handlers?.onCheckUpdate ?? handlers?.onCheckUpdates)?.(), res => finish(true, res), () => finish(false));
-    } catch {
-      return finish(false);
-    }
+    try { return afterAsync((handlers?.onCheckUpdate ?? handlers?.onCheckUpdates)?.(), res => finish(true, res), () => finish(false)); }
+    catch { return finish(false); }
   });
-  return box('section', 'qp-card qp-settings-card qp-update-card', [box('div', 'qp-card-tier1', [node('h3', t('settings.updateTitle'), 'qp-group-title', doc), versionTag], doc), checkBtn, bannerHost], doc, { 'data-section': 'update' });
+  return box('section', 'qp-card qp-settings-card qp-update-card', [box('div', 'qp-card-tier1', [node('h3', t('settings.updateTitle'), 'qp-group-title', doc), versionTag], doc), checkBtn, checkedEl, bannerHost], doc, { 'data-section': 'update' });
 }

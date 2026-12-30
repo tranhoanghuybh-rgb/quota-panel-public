@@ -252,6 +252,7 @@ function createMockDoc() {
     dispatchEvent(ev) {
       for (const fn of [...(listeners.get(ev.type) || [])]) fn(ev);
     },
+    listenerCount: type => (listeners.get(type)?.size ?? 0),
     querySelector: sel => doc.body.querySelector(sel),
     querySelectorAll: sel => doc.body.querySelectorAll(sel),
   };
@@ -408,8 +409,8 @@ describe('tabs.mjs: compact 2-row header, keyboard nav, anti-double-click & lazy
     assert.equal(byId.get('open-login').textContent, 'Mở bằng trình duyệt đã chọn');
     assert.equal(byId.get('copy-login').textContent, 'Sao chép liên kết');
     assert.equal(byId.get('configure-deepseek').textContent, 'Cấu hình DeepSeek');
-    assert.equal(byId.get('rule-summary').textContent, 'Rule toàn máy');
-    assert.equal(byId.get('rule-edit').textContent, 'Sửa rule');
+    assert.equal(byId.get('rule-summary').textContent, 'Quy tắc chia việc toàn máy');
+    assert.equal(byId.get('rule-edit').textContent, 'Sửa quy tắc');
     assert.equal(byId.get('rule-save').textContent, 'Lưu');
     assert.equal(byId.get('rule-cancel').textContent, 'Hủy');
     assert.equal(byId.get('rule-reload').textContent, 'Tải phiên bản mới');
@@ -495,6 +496,14 @@ describe('tabs.mjs: compact 2-row header, keyboard nav, anti-double-click & lazy
     assert.equal(status.textContent, 'Installation cancelled.');
     assert.equal(btn.dataset.state, 'retry');
     assert.equal(btn.textContent, 'Try again');
+
+    // Coffee dialog close restores focus to window.__qpCoffeeTrigger and clears it.
+    const customTrigger = { isConnected: true, focused: false, focus() { this.focused = true; } };
+    elements.get('#coffee-open').setAttribute = () => {};
+    win.__qpCoffeeTrigger = customTrigger;
+    elements.get('#coffee-dialog').dispatchEvent(new Event('close'));
+    assert.equal(customTrigger.focused, true);
+    assert.equal(win.__qpCoffeeTrigger, null);
   });
 
   it('prevents double-click on orchestrator switch while toggle is in flight', async () => {
@@ -683,7 +692,7 @@ describe('onboarding.mjs & quota-tab.mjs: first-run clean slate, skeleton, 2-tie
     assert.match(root.querySelector('.qp-daily-cost').textContent, /Today: ~\$0\.08 · 150k tokens/);
 
     const fixBtn = cards[3].querySelector('[data-action="fix-account"]');
-    assert.equal(fixBtn.textContent, 'Fix now');
+    assert.equal(fixBtn.textContent, 'Update key');
     fixBtn.dispatchEvent({ type: 'click' });
     assert.equal(fixBtn.disabled, true);
     fixBtn.dispatchEvent({ type: 'click' });
@@ -709,6 +718,228 @@ describe('onboarding.mjs & quota-tab.mjs: first-run clean slate, skeleton, 2-tie
       doc,
     });
     assert.match(viRoot.querySelector('.qp-quota-card').getAllText(), /Số dư: 14,50 USD/);
+  });
+
+  it('renders mini energy bars, click-to-expand details (Cline/Codex/OpenRouter/DeepSeek/Antigravity), and expandedIds persistence', () => {
+    const doc = createMockDoc();
+    const { t } = createTranslator({ preference: 'en' });
+    const root = doc.createElement('div');
+    const reset5h = Math.floor(Date.now() / 1000) + 7200;
+    const resetWk = Math.floor(Date.now() / 1000) + 86400 * 3;
+    const expandedIds = new Set(['codex1', 'antigravity']);
+    const toggled = [];
+
+    const state = {
+      runMode: 'configured',
+      locale: 'en',
+      lowBalanceUsd: 2,
+      antigravity: [{ label: 'Claude / Gemini', windows: [{ window: '5h', remaining: 80, resetTime: '2026-12-30T15:30:00Z' }] }],
+      accounts: [
+        {
+          id: 'cline', displayName: 'Cline', status: 'READY', maxSlots: 2,
+          clineUsage: {
+            today: { inputTokens: 12000, outputTokens: 3400, cacheReadTokens: 5000, cacheWriteTokens: 1000, estimatedUsd: 0.12 },
+            total: { inputTokens: 120000, outputTokens: 45000, cacheReadTokens: 80000, cacheWriteTokens: 10000, estimatedUsd: 1.45 },
+          },
+        },
+        {
+          id: 'codex1', displayName: 'Codex 1', status: 'READY', maxSlots: 4,
+          quota: [
+            { windowMinutes: 300, usedPercent: 25, resetsAt: reset5h },
+            { windowMinutes: 10080, usedPercent: 60, resetsAt: resetWk },
+          ],
+        },
+        {
+          id: 'or1', displayName: 'OpenRouter', status: 'READY', maxSlots: 2, model: 'anthropic/claude-3.7-sonnet',
+          balance: { state: 'ok', totalCredits: 25, totalUsage: 10.5, remaining: 14.5, asOf: '2026-12-30T10:00:00Z' },
+        },
+        {
+          id: 'ds1', displayName: 'DeepSeek', status: 'READY', maxSlots: 2,
+          balance: { state: 'ok', balances: [{ currency: 'USD', total: '12.50', toppedUp: '10.00', granted: '2.50' }], asOf: '2026-12-30T10:00:00Z' },
+        },
+      ],
+    };
+
+    const render = () => renderQuotaTab({
+      container: root, t, state, expandedIds,
+      onToggleExpand: id => {
+        toggled.push(id);
+        if (expandedIds.has(id)) expandedIds.delete(id);
+        else expandedIds.add(id);
+        render();
+      },
+      doc,
+    });
+    render();
+
+    // Mini energy bars rendered as <progress class="qp-progress qp-energy-bar"> on every card.
+    const cards = root.querySelectorAll('.qp-quota-card');
+    assert.equal(cards.length, 4);
+    for (const card of cards) {
+      const bar = card.querySelector('progress.qp-progress.qp-energy-bar');
+      assert.ok(bar, 'Every quota card must render a mini energy bar');
+      assert.equal(bar.max, 100);
+    }
+    assert.equal(cards[1].querySelector('progress.qp-progress.qp-energy-bar').value, 40);
+    assert.equal(cards[2].querySelector('progress.qp-progress.qp-energy-bar').value, 58);
+
+    // Pre-expanded Antigravity & Codex details persist across render.
+    const agCard = root.querySelector('[data-card="antigravity"]');
+    assert.equal(agCard.querySelector('.qp-ag-toggle').getAttribute('aria-expanded'), 'true');
+    assert.ok(agCard.querySelector('.qp-ag-details'));
+    assert.match(agCard.querySelector('.qp-ag-details').getAllText(), /Resets:/);
+
+    assert.equal(cards[1].querySelector('.qp-card-toggle').getAttribute('aria-expanded'), 'true');
+    const codexDetails = cards[1].querySelector('.qp-card-details');
+    assert.ok(codexDetails);
+    assert.match(codexDetails.getAllText(), /5h/);
+    assert.match(codexDetails.getAllText(), /Weekly/);
+    assert.match(codexDetails.getAllText(), /Resets:/);
+
+    // Click to expand Cline, OpenRouter, and DeepSeek details.
+    cards[0].querySelector('.qp-card-toggle').dispatchEvent({ type: 'click' });
+    assert.equal(toggled.at(-1), 'cline');
+    const clineTable = root.querySelectorAll('.qp-quota-card')[0].querySelector('table.qp-detail-table');
+    assert.ok(clineTable);
+    assert.match(clineTable.getAllText(), /Today/);
+    assert.match(clineTable.getAllText(), /Total/);
+    assert.match(clineTable.getAllText(), /12K/);
+    assert.match(clineTable.getAllText(), /\$1\.45/);
+
+    root.querySelectorAll('.qp-quota-card')[2].querySelector('.qp-card-toggle').dispatchEvent({ type: 'click' });
+    const orDetails = root.querySelectorAll('.qp-quota-card')[2].querySelector('.qp-card-details');
+    assert.match(orDetails.getAllText(), /Total credits/);
+    assert.match(orDetails.getAllText(), /\$25\.00/);
+    assert.match(orDetails.getAllText(), /\$10\.50/);
+    assert.match(orDetails.getAllText(), /\$14\.50/);
+
+    root.querySelectorAll('.qp-quota-card')[3].querySelector('.qp-card-toggle').dispatchEvent({ type: 'click' });
+    const dsDetails = root.querySelectorAll('.qp-quota-card')[3].querySelector('.qp-card-details');
+    assert.match(dsDetails.getAllText(), /Topped up/);
+    assert.match(dsDetails.getAllText(), /10\.00 USD/);
+    assert.match(dsDetails.getAllText(), /Granted/);
+    assert.match(dsDetails.getAllText(), /2\.50 USD/);
+
+    // Re-rendering keeps expandedIds open until toggled closed.
+    render();
+    assert.equal(root.querySelectorAll('.qp-quota-card')[0].querySelector('.qp-card-toggle').getAttribute('aria-expanded'), 'true');
+    assert.equal(root.querySelectorAll('.qp-quota-card')[1].querySelector('.qp-card-toggle').getAttribute('aria-expanded'), 'true');
+    root.querySelector('[data-card="antigravity"]').querySelector('.qp-ag-toggle').dispatchEvent({ type: 'click' });
+    assert.equal(expandedIds.has('antigravity'), false);
+    assert.equal(root.querySelector('[data-card="antigravity"]').querySelector('.qp-ag-details'), null);
+  });
+
+  it('handles resting pill, BUSY % left, Antigravity unavailable, zero-usage daily cost, and First-Run install tools CTA', async () => {
+    const doc = createMockDoc();
+    const { t: tEn } = createTranslator({ preference: 'en' });
+    const { t: tVi } = createTranslator({ preference: 'vi' });
+    const root = doc.createElement('div');
+
+    renderQuotaTab({
+      container: root,
+      t: tEn,
+      state: {
+        runMode: 'configured',
+        locale: 'en',
+        antigravity: [],
+        dailyCost: { hasUsage: false, totalUsd: 0, totalTokens: 0 },
+        accounts: [
+          { id: 'rest1', displayName: 'Resting Pool', status: 'COOLDOWN', cooldownSeconds: 600, maxSlots: 2 },
+          { id: 'busy1', displayName: 'Busy Codex', status: 'BUSY', remainingPct: 68, running: 2, usedSlots: 2, maxSlots: 4 },
+        ],
+      },
+      doc,
+    });
+
+    assert.equal(root.querySelector('.qp-ag-empty').textContent, tEn('quota.antigravityUnavailable'));
+    assert.equal(root.querySelector('.qp-daily-cost'), null);
+
+    const cards = root.querySelectorAll('.qp-quota-card');
+    const restPill = cards[0].querySelector('.qp-pill');
+    assert.equal(restPill.textContent, 'Resting');
+    assert.equal(restPill.dataset.tone, 'resting');
+    assert.doesNotMatch(cards[0].getAllText(), /Connected/);
+
+    assert.match(cards[1].getAllText(), /68% left/);
+    assert.match(cards[1].getAllText(), /2 running/);
+
+    // VI resting pill & Antigravity unavailable.
+    const viRoot = doc.createElement('div');
+    renderQuotaTab({
+      container: viRoot,
+      t: tVi,
+      state: {
+        runMode: 'configured',
+        locale: 'vi',
+        antigravity: [],
+        accounts: [{ id: 'rest1', displayName: 'Codex 2', status: 'COOLDOWN', resting: true, maxSlots: 2 }],
+      },
+      doc,
+    });
+    assert.equal(viRoot.querySelector('.qp-ag-empty').textContent, tVi('quota.antigravityUnavailable'));
+    assert.equal(viRoot.querySelector('.qp-pill').textContent, 'Tạm nghỉ');
+
+    // First-Run card renders prominent Ask Antigravity to install tools CTA when onInstallTools is provided.
+    const firstRunRoot = doc.createElement('div');
+    let installCalls = 0;
+    renderFirstRunCard({
+      container: firstRunRoot,
+      t: tEn,
+      shortcut: 'Ctrl+Shift+N',
+      onInstallTools: async () => { installCalls += 1; return { ok: true }; },
+      doc,
+    });
+    const toolsBtn = firstRunRoot.querySelector('[data-action="install-tools"]');
+    assert.ok(toolsBtn);
+    assert.equal(toolsBtn.textContent, '✨ Ask Antigravity to install tools');
+    toolsBtn.dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(installCalls, 1);
+    assert.match(toolsBtn.textContent, /Copied! Paste \(Ctrl\+V\)/);
+
+    // renderQuotaTab forwards shortcut (and falls back to state.shortcut) to renderFirstRunCard.
+    for (const [label, opts] of [
+      ['top-level shortcut', { shortcut: 'Cmd+Shift+N', state: { runMode: 'first_run_clean', locale: 'en' } }],
+      ['state.shortcut fallback', { state: { runMode: 'first_run_clean', locale: 'en', shortcut: 'Cmd+Shift+N' } }],
+    ]) {
+      const macRoot = doc.createElement('div');
+      renderQuotaTab({
+        container: macRoot,
+        t: tEn,
+        ...opts,
+        onInstallTools: async () => ({ ok: true }),
+        doc,
+      });
+      const macBtn = macRoot.querySelector('[data-action="install-tools"]');
+      assert.ok(macBtn, `Missing install-tools button for ${label}`);
+      macBtn.dispatchEvent({ type: 'click' });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.match(macBtn.textContent, /Copied! Paste \(Cmd\+V\)/, `Expected Cmd+V for ${label}`);
+    }
+
+    // Rejected onInstallTools promise must be handled cleanly without unhandledRejection or copied flash.
+    const errRoot = doc.createElement('div');
+    const unhandled = [];
+    const onUnhandled = reason => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      renderFirstRunCard({
+        container: errRoot,
+        t: tEn,
+        shortcut: 'Ctrl+Shift+N',
+        onInstallTools: () => Promise.reject(new Error('clipboard unavailable')),
+        doc,
+      });
+      const failBtn = errRoot.querySelector('[data-action="install-tools"]');
+      const originalText = failBtn.textContent;
+      failBtn.dispatchEvent({ type: 'click' });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(unhandled.length, 0);
+      assert.equal(failBtn.disabled, false);
+      assert.equal(failBtn.textContent, originalText);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 });
 
@@ -778,7 +1009,7 @@ describe('accounts-tab.mjs: reorder, anti-double-click toggle, card popover Esc/
     assert.ok(menu);
     assert.deepEqual(
       menu.querySelectorAll('[role="menuitem"]').map(el => el.textContent),
-      ['Đổi tên', 'Sửa', 'Xóa'],
+      ['Đổi tên', 'Sửa', 'Gỡ'],
     );
     assert.equal(menuBtn0.getAttribute('aria-expanded'), 'true');
 
@@ -794,7 +1025,7 @@ describe('accounts-tab.mjs: reorder, anti-double-click toggle, card popover Esc/
     assert.ok(menu.classList.contains('qp-popover-up'));
     assert.deepEqual(
       menu.querySelectorAll('[role="menuitem"]').map(el => el.textContent),
-      ['Đổi tên', 'Sửa', 'Nhân bản', 'Xóa'],
+      ['Đổi tên', 'Sửa', 'Nhân bản', 'Gỡ'],
     );
     doc.dispatchEvent({ type: 'click', target: doc.body });
     assert.equal(rows[1].querySelector('[role="menu"]'), null);
@@ -817,6 +1048,108 @@ describe('accounts-tab.mjs: reorder, anti-double-click toggle, card popover Esc/
     assert.equal(restoreBtn.textContent, 'Hiện lại');
     restoreBtn.dispatchEvent({ type: 'click' });
     assert.deepEqual(restored, ['codex2']);
+  });
+
+  it('supports popover keyboard nav (ArrowDown/ArrowUp/Home/End/Escape/Tab), zero listener leak, readOnly, resting status & missingTools banner', async () => {
+    const doc = createMockDoc();
+    const { t: tEn } = createTranslator({ preference: 'en' });
+    const { t: tVi } = createTranslator({ preference: 'vi' });
+    const host = doc.createElement('div');
+    doc.body.append(host);
+
+    // Multiple re-renders via renderTabPanel must never leak document listeners.
+    let installedTools = null;
+    for (let i = 0; i < 4; i += 1) {
+      renderTabPanel({
+        container: host,
+        activeTab: 'accounts',
+        renderers: {
+          accounts: panel => renderAccountsTab({
+            container: panel,
+            t: tEn,
+            shortcut: 'Ctrl+Shift+N',
+            state: {
+              accounts: [
+                { id: 'ds1', displayName: 'DeepSeek', provider: 'deepseek', engine: 'openai-compatible', enabled: true, status: 'COOLDOWN', resting: true },
+              ],
+              missingTools: ['codex', 'cline'],
+            },
+            onInstallTools: async tools => { installedTools = tools; return { ok: true }; },
+            doc,
+          }),
+        },
+        doc,
+      });
+    }
+    assert.equal(doc.listenerCount('click'), 1);
+    assert.equal(doc.listenerCount('keydown'), 1);
+
+    // Resting row shows 'Resting' (never 'Connected').
+    const row0 = host.querySelector('.qp-account-row');
+    assert.equal(row0.querySelector('.qp-account-status').textContent, 'Resting');
+
+    // Missing tools banner CTA fires onInstallTools and flashes copied label.
+    const banner = host.querySelector('.qp-tools-banner');
+    assert.ok(banner);
+    assert.match(banner.getAllText(), /codex, cline/);
+    const installBtn = banner.querySelector('[data-action="install-tools"]');
+    assert.equal(installBtn.textContent, '✨ Ask Antigravity to install');
+    installBtn.dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(installedTools, ['codex', 'cline']);
+    assert.match(installBtn.textContent, /Copied! Paste \(Ctrl\+V\)/);
+
+    // Popover keyboard nav: open focuses first item, ArrowDown/Up/End/Home move focus, Escape restores, Tab closes.
+    const menuBtn = row0.querySelector('[data-action="more-actions"]');
+    menuBtn.dispatchEvent({ type: 'click' });
+    const items = row0.querySelectorAll('[role="menuitem"]');
+    assert.equal(items.length, 4);
+    assert.equal(doc.activeElement, items[0]);
+    doc.dispatchEvent({ type: 'keydown', key: 'ArrowDown', preventDefault() {} });
+    assert.equal(doc.activeElement, items[1]);
+    doc.dispatchEvent({ type: 'keydown', key: 'End', preventDefault() {} });
+    assert.equal(doc.activeElement, items[3]);
+    doc.dispatchEvent({ type: 'keydown', key: 'ArrowDown', preventDefault() {} });
+    assert.equal(doc.activeElement, items[0]);
+    doc.dispatchEvent({ type: 'keydown', key: 'Home', preventDefault() {} });
+    assert.equal(doc.activeElement, items[0]);
+    doc.dispatchEvent({ type: 'keydown', key: 'Escape', preventDefault() {} });
+    assert.equal(row0.querySelector('[role="menu"]'), null);
+    assert.equal(doc.activeElement, menuBtn);
+
+    menuBtn.dispatchEvent({ type: 'click' });
+    assert.ok(row0.querySelector('[role="menu"]'));
+    doc.dispatchEvent({ type: 'keydown', key: 'Tab', preventDefault() {} });
+    assert.equal(row0.querySelector('[role="menu"]'), null);
+
+    // Switching away cleans up document listeners completely.
+    renderTabPanel({ container: host, activeTab: 'quota', renderers: { quota: () => {} }, doc });
+    assert.equal(doc.listenerCount('click'), 0);
+    assert.equal(doc.listenerCount('keydown'), 0);
+
+    // Read-only mode + VI resting status check.
+    const roRoot = doc.createElement('div');
+    renderAccountsTab({
+      container: roRoot,
+      t: tVi,
+      state: {
+        readOnly: true,
+        accounts: [{ id: 'codex1', displayName: 'Codex 1', pool: 'codex', enabled: true, status: 'COOLDOWN' }],
+        hidden: ['codex2'],
+        aliases: { codex2: 'Acc Phụ' },
+      },
+      onRestore: () => {},
+      doc,
+    });
+    assert.ok(roRoot.querySelector('[data-read-only-hint="true"]'));
+    assert.equal(roRoot.querySelector('.qp-account-status').textContent, 'Tạm nghỉ');
+    assert.equal(roRoot.querySelector('[data-action="toggle-enabled"]').disabled, true);
+    assert.equal(roRoot.querySelector('[data-action="more-actions"]').disabled, true);
+    assert.equal(roRoot.querySelector('[data-action="move-up"]').disabled, true);
+    assert.equal(roRoot.querySelector('[data-action="move-down"]').disabled, true);
+    assert.equal(roRoot.querySelector('.qp-drag-handle').draggable, false);
+    assert.equal(roRoot.querySelector('[data-action="restore-account"]').disabled, true);
+    assert.match(roRoot.querySelector('.qp-hidden-row').getAllText(), /Acc Phụ/);
   });
 
   it('shows reassuring safe delete copy and last-account warning only when isLastEnabled', async () => {
@@ -891,22 +1224,36 @@ describe('add-account-modal.mjs: payment-model grouping, deploy.com in Top 6, ze
       btn.dispatchEvent({ type: 'click' });
     }
     assert.deepEqual(chosenPlans, ['codex', 'claude', 'gemini']);
-    assert.match(planButtons[1].getAllText(), /Claude Code/i);
-    assert.match(planButtons[2].getAllText(), /Gemini CLI/i);
+    assert.match(planButtons[1].getAllText(), /Claude Pro \/ Max/i);
+    assert.match(planButtons[2].getAllText(), /Gemini \(Google\)/i);
 
     const enDoc = createMockDoc();
     const { t: tEn } = createTranslator({ preference: 'en' });
     const enRoot = enDoc.createElement('div');
     const enPlans = [];
+    const installCalls = [];
     renderAddAccountPicker({
-      container: enRoot, t: tEn, onChoosePlan: p => enPlans.push(p.id), doc: enDoc,
+      container: enRoot, t: tEn, shortcut: 'Cmd+Shift+N',
+      missingTools: ['claude', 'gemini'],
+      onInstallTools: tools => { installCalls.push(tools); return { ok: true }; },
+      onChoosePlan: p => enPlans.push(p.id), doc: enDoc,
     });
-    const enPlanBtns = enRoot.querySelector('[data-group="plan"]').querySelectorAll('.qp-provider-btn');
-    assert.match(enPlanBtns[1].getAllText(), /Claude Code CLI/i);
-    assert.match(enPlanBtns[2].getAllText(), /Gemini CLI/i);
+    const enPlanGroup = enRoot.querySelector('[data-group="plan"]');
+    const enPlanBtns = enPlanGroup.querySelectorAll('.qp-provider-btn');
+    assert.match(enPlanBtns[1].getAllText(), /Claude Pro \/ Max/i);
+    assert.match(enPlanBtns[1].getAllText(), /Not installed/);
+    assert.match(enPlanBtns[2].getAllText(), /Gemini \(Google\)/i);
+    assert.match(enPlanBtns[2].getAllText(), /Not installed/);
     enPlanBtns[1].dispatchEvent({ type: 'click' });
     enPlanBtns[2].dispatchEvent({ type: 'click' });
     assert.deepEqual(enPlans, ['claude', 'gemini']);
+
+    const modalInstallBtn = enPlanGroup.querySelector('[data-action="install-tools"]');
+    assert.ok(modalInstallBtn);
+    assert.equal(modalInstallBtn.textContent, '✨ Ask Antigravity to install');
+    modalInstallBtn.dispatchEvent({ type: 'click' });
+    assert.deepEqual(installCalls, [['claude', 'gemini']]);
+    assert.match(modalInstallBtn.textContent, /Copied! Paste \(Cmd\+V\)/);
 
     const top6 = apiGroup.querySelector('[data-api-list="popular"]').querySelectorAll('.qp-provider-btn');
     assert.equal(top6.length, 6);
@@ -1072,6 +1419,69 @@ describe('api-form.mjs: password DOM wipe, live URL normalization, model discove
     assert.equal(errEl.textContent.includes(TEST_CRED), false);
     assert.equal(nameInput.value, 'DeepSeek Chính');
   });
+
+  it('preserves API key on invalid URL submit, uses titleAdd on duplicate (create: true), renders Back & Close, Cancel/Save order, and distinct LOCAL_HOST_BLOCKED / INSECURE_HTTP messages', () => {
+    const doc = createMockDoc();
+    const { t } = createTranslator({ preference: 'en' });
+    const root = doc.createElement('div');
+    let backs = 0;
+    let cancels = 0;
+
+    const form = renderApiForm({
+      container: root,
+      t,
+      preset: getProviderPreset('deepseek'),
+      initialPool: { id: 'deepseek-copy', name: 'DeepSeek copy', provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1' },
+      create: true,
+      onBack: () => { backs += 1; },
+      onCancel: () => { cancels += 1; },
+      doc,
+    });
+
+    assert.equal(form.querySelector('#qp-api-title').textContent, 'Connect DeepSeek');
+    const actionBtns = form.querySelector('.qp-form-actions').children;
+    assert.deepEqual(actionBtns.map(b => b.dataset.action), ['cancel', 'save']);
+
+    const backBtn = form.querySelector('[data-action="back"]');
+    const closeBtn = form.querySelector('[data-action="close"]');
+    assert.ok(backBtn);
+    assert.match(backBtn.textContent, /^← /);
+    assert.ok(closeBtn);
+    assert.equal(closeBtn.textContent, '×');
+
+    const keyInput = form.querySelector('#qp-api-key');
+    const urlInput = form.querySelector('#qp-api-url');
+    const urlPreview = form.querySelector('#qp-api-url-preview');
+    const errEl = form.querySelector('#qp-api-error');
+
+    // Invalid localhost URL shows LOCAL_HOST_BLOCKED and preserves API key on submit.
+    keyInput.value = TEST_CRED;
+    urlInput.value = 'https://localhost:8080/v1';
+    urlInput.dispatchEvent({ type: 'input' });
+    assert.equal(urlPreview.textContent, t('apiForm.localBlocked'));
+    form.dispatchEvent({ type: 'submit' });
+    assert.equal(errEl.textContent, t('apiForm.localBlocked'));
+    assert.equal(keyInput.value, TEST_CRED);
+
+    // Insecure http:// shows distinct INSECURE_HTTP message and still preserves API key.
+    urlInput.value = 'http://api.example.com/v1';
+    urlInput.dispatchEvent({ type: 'input' });
+    assert.equal(urlPreview.textContent, t('apiForm.insecureHttp'));
+    form.dispatchEvent({ type: 'submit' });
+    assert.equal(errEl.textContent, t('apiForm.insecureHttp'));
+    assert.equal(keyInput.value, TEST_CRED);
+    assert.notEqual(t('apiForm.localBlocked'), t('apiForm.insecureHttp'));
+
+    // Back & Close buttons wipe key and fire respective handlers.
+    backBtn.dispatchEvent({ type: 'click' });
+    assert.equal(keyInput.value, '');
+    assert.equal(backs, 1);
+
+    keyInput.value = TEST_CRED;
+    closeBtn.dispatchEvent({ type: 'click' });
+    assert.equal(keyInput.value, '');
+    assert.equal(cancels, 1);
+  });
 });
 
 describe('settings-tab.mjs: language switch, Ping, assistant actions, VI/EN coffee & advanced cleanup', () => {
@@ -1168,7 +1578,13 @@ describe('settings-tab.mjs: language switch, Ping, assistant actions, VI/EN coff
     assert.equal(ruleDetails.open, false);
     assert.equal(ruleDetails.hidden, true);
 
-    root.querySelector('[data-action="quick-guide"]').dispatchEvent({ type: 'click' });
+    const installCliBtn = root.querySelector('[data-action="install-cli"]');
+    assert.ok(installCliBtn);
+    assert.ok(installCliBtn.classList.contains('qp-tools-btn'));
+    assert.match(installCliBtn.textContent, /^✨ /);
+    installCliBtn.dispatchEvent({ type: 'click' });
+    assert.equal(root.querySelector('[data-section="assistant"]').querySelector('.qp-card-status').textContent, t('settings.installCliCopied'));
+
     root.querySelector('[data-action="customize-rule"]').dispatchEvent({ type: 'click' });
     root.querySelector('[data-action="support"]').dispatchEvent({ type: 'click' });
     assert.ok(events.some(e => e[0] === 'support' && e[1] === 'vietqr' && e[2] === 'vi'));
@@ -1180,7 +1596,7 @@ describe('settings-tab.mjs: language switch, Ping, assistant actions, VI/EN coff
     adv.querySelector('[data-action="edit-raw-rule"]').dispatchEvent({ type: 'click' });
     assert.ok(events.some(e => e[0] === 'raw-rule'));
 
-    // EN mode reveals soft international text instead of VietQR.
+    // EN mode reveals soft international text (settings.supportIntlNote) instead of VietQR.
     const enDoc = createMockDoc();
     const { t: tEn } = createTranslator({ preference: 'en' });
     const enRoot = enDoc.createElement('div');
@@ -1194,6 +1610,7 @@ describe('settings-tab.mjs: language switch, Ping, assistant actions, VI/EN coff
     });
     const intlBox = enRoot.querySelector('[data-support-mode="international"]');
     assert.equal(intlBox.hidden, true);
+    assert.equal(intlBox.textContent, tEn('settings.supportIntlNote'));
     enRoot.querySelector('[data-action="support"]').dispatchEvent({ type: 'click' });
     assert.equal(intlBox.hidden, false);
     assert.deepEqual(enModes, ['international']);
@@ -1202,13 +1619,14 @@ describe('settings-tab.mjs: language switch, Ping, assistant actions, VI/EN coff
     assert.ok(root.querySelector('[data-section="alerts"]'));
     assert.ok(root.querySelector('[data-section="backup"]'));
 
-    // MINOR-4a: statusEl is positioned right after Backup and before Assistant (visible near Update/Alerts/Backup)
+    // Card order: Assistant first, statusEl positioned right after Backup and before Update.
     const sectionOrder = root.children.map(el => el.dataset.section || el.className);
+    assert.equal(sectionOrder[0], 'assistant');
     const backupIdx = sectionOrder.indexOf('backup');
-    const assistantIdx = sectionOrder.indexOf('assistant');
+    const updateIdx = sectionOrder.indexOf('update');
     const statusIdx = sectionOrder.findIndex(v => v.includes('qp-settings-status'));
     assert.equal(statusIdx, backupIdx + 1);
-    assert.ok(statusIdx < assistantIdx);
+    assert.ok(statusIdx < updateIdx);
 
     // MINOR-2: statusMessage hydrates across re-renders so trailing host updates do not wipe restore status
     const hydratedRoot = doc.createElement('div');
@@ -1248,6 +1666,8 @@ describe('phase2-settings.mjs: alerts thresholds, 0%-key backup/restore preview 
     const saveBtn = section.querySelector('[data-action="save-alerts"]');
 
     assert.equal(checkbox.checked, false);
+    assert.equal(quotaInput.disabled, true);
+    assert.equal(balanceInput.disabled, true);
     assert.equal(quotaInput.value, '90');
     assert.equal(balanceInput.value, '0.1');
     assert.equal(quotaInput.getAttribute('min'), '1');
@@ -1256,6 +1676,9 @@ describe('phase2-settings.mjs: alerts thresholds, 0%-key backup/restore preview 
     assert.equal(balanceInput.getAttribute('max'), '1000');
 
     checkbox.checked = true;
+    checkbox.dispatchEvent({ type: 'change' });
+    assert.equal(quotaInput.disabled, false);
+    assert.equal(balanceInput.disabled, false);
     quotaInput.value = '0';
     balanceInput.value = '1234.567';
     saveBtn.dispatchEvent({ type: 'click' });
@@ -1418,6 +1841,30 @@ describe('phase2-settings.mjs: alerts thresholds, 0%-key backup/restore preview 
     assert.equal(previewEl2.dataset.tone, 'error');
     assert.equal(previewEl2.textContent, 'Registry revision conflict');
     assert.doesNotMatch(previewEl2.textContent, /invalid or contains sensitive data/i);
+
+    // Pick backup file button loads file text into textarea and auto-runs preview.
+    let pickedCalls = 0;
+    const pickedStatus = doc.createElement('p');
+    const pickedSec = buildBackupSection(
+      createTranslator({ preference: 'en' }).t,
+      {
+        onPickBackupFile: async () => {
+          pickedCalls += 1;
+          return { ok: true, rawText: '{"schemaVersion":1,"containsSecrets":false,"data":{"pools":[]}}' };
+        },
+        onPreviewRestore: () => ({ ok: true, plan: { poolsToAdd: [{ id: 'ds1' }], poolsToUpdate: [], apiPoolsNeedingKey: [{ id: 'ds1' }] } }),
+      },
+      pickedStatus,
+      doc,
+    );
+    const pickBtn = pickedSec.querySelector('[data-action="pick-backup-file"]');
+    assert.ok(pickBtn);
+    pickBtn.dispatchEvent({ type: 'click' });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(pickedCalls, 1);
+    assert.match(pickedSec.querySelector('#qp-backup-input').value, /schemaVersion/);
+    assert.equal(pickedSec.querySelector('[data-action="apply-backup"]').disabled, false);
   });
 
   it('buildPanelViewModel surfaces claude1/gemini1 accounts and cooldownUntil timers cleanly', () => {
@@ -1536,6 +1983,7 @@ describe('Security & CSS invariants across all Wave 1D-2 modules', () => {
       './panel/tabs.mjs',
       './panel/static-i18n.mjs',
       './panel/onboarding.mjs',
+      './panel/quota-details.mjs',
       './panel/quota-tab.mjs',
       './panel/accounts-tab.mjs',
       './panel/add-account-modal.mjs',
@@ -1574,6 +2022,107 @@ describe('Security & CSS invariants across all Wave 1D-2 modules', () => {
     const declBodies = [...css.matchAll(/\{([^{}]+)\}/g)].map(m => m[1]).join('\n');
     const propHexes = [...declBodies.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map(m => m[0].toLowerCase());
     assert.deepEqual(propHexes, ['#ffffff']);
+
+    // Approved CSS & build audit invariants.
+    assert.ok(css.includes(':where('));
+    assert.match(css, /::backdrop\s*\{[^}]*rgb\(0 0 0 \/ 55%\)/);
+    assert.doesNotMatch(css, /::backdrop\s*\{[^}]*CanvasText/);
+    assert.match(css, /\.qp-guide-steps\s*\{[^}]*list-style:\s*none\b/);
+    assert.equal(css.includes('.qp-energy-fill'), false, 'Dead .qp-energy-fill* selectors must be removed');
+    assert.match(css, /\.qp-progress\[data-level="active"\]\s*\{\s*--tone:\s*var\(--accent\);\s*\}/);
+    assert.match(css, /\.qp-progress\[data-level="idle"\]\s*\{\s*--tone:\s*color-mix\(in srgb,\s*var\(--good\)\s*60%,\s*transparent\);\s*\}/);
+    assert.ok(
+      css.indexOf('.qp-energy-bar { margin-top: 4px; }') > css.indexOf('progress, .qp-progress'),
+      '.qp-energy-bar margin-top override must follow .qp-progress in cascade order',
+    );
+
+    const buildSrc = readFileSync(new URL('./build.mjs', import.meta.url), 'utf8');
+    assert.match(buildSrc, /#pool-list\s+li\s*\{\s*overflow-x:\s*auto;\s*\}/);
+    assert.doesNotMatch(buildSrc, /\b(?:body|main)\s*\{[^}]*overflow-x:\s*auto\b/);
+
+    const htmlSrc = readFileSync(new URL('./panel.html', import.meta.url), 'utf8');
+    assert.match(htmlSrc, /<p id="rule-error" class="qp-form-error" role="alert" hidden><\/p>\s*<button id="rule-save"/);
+
+    const vscodeSrc = readFileSync(new URL('./panel-vscode.mjs', import.meta.url), 'utf8');
+    assert.match(vscodeSrc, /deferRender:\s*true/);
+    assert.match(vscodeSrc, /30_000/);
+    assert.match(vscodeSrc, /pickBackupFile/);
+    assert.match(vscodeSrc, /backupFilePicked/);
+    assert.match(vscodeSrc, /missingTools/);
+    assert.match(vscodeSrc, /if\s*\(data\.type === 'pingResults'\)\s*\{[\s\S]*?const wasCall = resolveCall\(data\.callId,\s*data\.results\);[\s\S]*?management\.setPingResults\(data\.results,\s*\{\s*silent:\s*wasCall\s*\}\);/);
+  });
+
+  it('preserves Settings tab DOM across silent pingResults, unchanged-threshold phase2State release updates, and MCP showQuota polls', async () => {
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+    const doc = createMockDoc();
+    doc.documentElement = { lang: '' };
+    for (const [tag, id] of [
+      ['button', 'coffee-open'], ['dialog', 'coffee-dialog'], ['p', 'coffee-status'],
+      ['button', 'coffee-close'], ['button', 'coffee-copy'], ['ul', 'accounts'],
+      ['header', 'qp-header'], ['div', 'qp-tab-content'], ['dialog', 'qp-modal-dialog'],
+      ['dialog', 'qp-guide-dialog'], ['dialog', 'qp-confirm-dialog'], ['p', 'login-message'],
+      ['p', 'stale-message'], ['p', 'state'], ['button', 'add'],
+    ]) {
+      const el = doc.createElement(tag);
+      el.id = id;
+      doc.body.append(el);
+    }
+    globalThis.document = doc;
+    globalThis.window = new EventTarget();
+    try {
+      const { setupManagement, showQuota } = await import('./panel.mjs?test=preserve-settings');
+      const management = setupManagement(async () => ({ status: 'ok', result: { state: 'enabled', revision: 'a'.repeat(64) } }));
+      const baseThresholds = { enabled: true, lowQuotaPercent: 20, lowBalanceUsd: 2 };
+      management.setPhase2State({ thresholds: baseThresholds, release: { hasUpdate: false, currentVersion: '1.2.0' } });
+
+      // Switch to Settings tab and mutate unsaved form/details state.
+      doc.querySelector('#qp-tab-settings').dispatchEvent({ type: 'click' });
+      const quotaInput = doc.querySelector('#qp-alerts-quota');
+      const backupInput = doc.querySelector('#qp-backup-input');
+      const restoreDetails = doc.querySelector('details[data-section="backup-restore"]');
+      assert.ok(quotaInput && backupInput && restoreDetails);
+      quotaInput.value = '35';
+      backupInput.value = '{"draft":true}';
+      restoreDetails.open = true;
+
+      // 1) Silent pingResults (from callId) must preserve Settings DOM intact.
+      management.setPingResults([{ id: 'codex1', name: 'Codex 1', ok: true, latencyMs: 42 }], { silent: true });
+      assert.equal(doc.querySelector('#qp-alerts-quota'), quotaInput);
+      assert.equal(quotaInput.value, '35');
+      assert.equal(backupInput.value, '{"draft":true}');
+      assert.equal(restoreDetails.open, true);
+
+      // 2) Background phase2State release check with unchanged thresholds refreshes header update dot WITHOUT wiping Settings.
+      management.setPhase2State({
+        thresholds: { enabled: true, lowQuotaPercent: 20, lowBalanceUsd: 2 },
+        release: { hasUpdate: true, currentVersion: '1.2.0', latestVersion: '1.3.0' },
+      });
+      assert.equal(doc.querySelector('#qp-alerts-quota'), quotaInput);
+      assert.equal(quotaInput.value, '35');
+      assert.equal(backupInput.value, '{"draft":true}');
+      assert.equal(restoreDetails.open, true);
+      assert.ok(doc.querySelector('#qp-tab-settings .qp-tab-dot') || doc.querySelector('#qp-tab-settings').querySelector('.qp-tab-dot'));
+
+      // 3) MCP 60s showQuota poll must preserve Settings DOM intact.
+      showQuota({ accounts: [] });
+      assert.equal(doc.querySelector('#qp-alerts-quota'), quotaInput);
+      assert.equal(quotaInput.value, '35');
+
+      // 4) Unsolicited phase2State with CHANGED thresholds (e.g., Backup Restore) DOES re-render Settings with new values.
+      management.setPhase2State({
+        thresholds: { enabled: true, lowQuotaPercent: 15, lowBalanceUsd: 5 },
+        release: { hasUpdate: true, currentVersion: '1.2.0', latestVersion: '1.3.0' },
+      });
+      assert.notEqual(doc.querySelector('#qp-alerts-quota'), quotaInput);
+      assert.equal(doc.querySelector('#qp-alerts-quota').value, '15');
+      assert.equal(doc.querySelector('#qp-alerts-balance').value, '5');
+    } finally {
+      if (prevDoc === undefined) delete globalThis.document;
+      else globalThis.document = prevDoc;
+      if (prevWin === undefined) delete globalThis.window;
+      else globalThis.window = prevWin;
+    }
   });
 
   it('classifies Gemini/Claude Cloud API pools (engine openai-compatible) as API, never native plan', async () => {

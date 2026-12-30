@@ -8,12 +8,35 @@ const MAX_TOOLTIP_ACCOUNTS = 5;
 const CTRL_RE = /[\x00-\x1f\x7f-\x9f]/g;
 const HEALTHY_STATUSES = new Set(['READY', 'BUSY']);
 const RESTING_STATUSES = new Set(['COOLDOWN', 'RESTING', 'RATE_LIMITED', 'EXHAUSTED']);
+const PLAN_POOLS = new Set(['codex', 'claude', 'gemini', 'gemini-cli']);
+const API_ENGINES = new Set(['openai-compatible', 'anthropic']);
+const NATIVE_PLAN_ENGINE_RE = /^(?:codex|claude|gemini)(?:[1-9]\d*|-cli)?$/;
+const NATIVE_CLI_ID_RE = /^(?:claude|gemini)[1-9]\d*$/;
 
 const pickLocale = locale => (typeof locale === 'string' && locale.trim() ? normalizeLocale(locale) : 'vi');
 const isExternalRow = row => Boolean(
   row && typeof row === 'object' && typeof row.id === 'string' && row.id
   && row.id !== 'antigravity' && row.pool !== 'antigravity',
 );
+
+function isNativeRow(row) {
+  const eng = String(row?.engine ?? '').toLowerCase();
+  if (API_ENGINES.has(eng)) return false;
+  if (eng) return PLAN_POOLS.has(eng) || NATIVE_PLAN_ENGINE_RE.test(eng) || eng === 'cline';
+  const pool = String(row?.pool ?? '').toLowerCase();
+  return PLAN_POOLS.has(pool) || pool === 'cline' || row?.id === 'cline'
+    || NATIVE_PLAN_ENGINE_RE.test(String(row?.id ?? '').toLowerCase());
+}
+
+function resolveRowStatus(row, runtime, quota) {
+  const bal = quota?.balancesById?.[row.id];
+  if ((!isNativeRow(row) && quota?.credentialStates?.[row.id] === false)
+    || bal?.state === 'auth'
+    || bal?.reason === 'payment') {
+    return 'UNAUTHORIZED';
+  }
+  return String(runtime?.status ?? row.status ?? 'READY').toUpperCase();
+}
 
 function truncateAlias(name) {
   const clean = String(name ?? '').replace(CTRL_RE, '').trim();
@@ -38,13 +61,13 @@ function extractRemainingPct(account) {
 
 function findRuntimeAccount(row, accountList) {
   const idLower = row.id.toLowerCase();
-  const direct = accountList.find(acc => (
-    String(acc?.id ?? '').toLowerCase() === idLower
-    || String(acc?.engine ?? '').toLowerCase() === idLower
-  ));
-  if (direct) return direct;
-  if (idLower !== 'codex') return null;
-  return accountList.find(acc => String(acc?.pool ?? '').toLowerCase() === 'codex') ?? null;
+  const exact = accountList.find(acc => String(acc?.id ?? '').toLowerCase() === idLower);
+  if (exact) return exact;
+  if (API_ENGINES.has(String(row?.engine ?? '').toLowerCase())) return null;
+  return accountList.find(acc => (
+    String(acc?.engine ?? '').toLowerCase() === idLower
+    || (idLower === 'codex' && String(acc?.pool ?? '').toLowerCase() === 'codex')
+  )) ?? null;
 }
 
 function orderSnapshotRows(snapshot) {
@@ -64,8 +87,21 @@ function toEntry(id, fallbackName, statusSource, quotaSource, aliases) {
   };
 }
 
+function extraNativeCliRows(accountList, presentIds, hidden) {
+  return accountList
+    .filter(acc => NATIVE_CLI_ID_RE.test(String(acc?.id ?? '')) && !presentIds.has(acc.id) && !hidden.has(acc.id))
+    .map(acc => {
+      const kind = acc.id.startsWith('claude') ? 'claude' : 'gemini';
+      return {
+        id: acc.id, name: acc.name ?? acc.id, pool: kind, engine: kind,
+        enabled: acc.enabled !== false, status: acc.status,
+      };
+    });
+}
+
 function buildEntries(accounts, snapshot, aliases, quota) {
   const accountList = Array.isArray(accounts) ? accounts.filter(acc => acc && typeof acc === 'object') : [];
+  const hidden = new Set(Array.isArray(snapshot?.hidden) ? snapshot.hidden : []);
   const phantomCtx = {
     credentialStates: quota?.credentialStates ?? {},
     balancesById: quota?.balancesById ?? {},
@@ -73,34 +109,51 @@ function buildEntries(accounts, snapshot, aliases, quota) {
     accounts: accountList,
   };
   const snapshotRows = orderSnapshotRows(snapshot).filter(row => !isPhantomDefaultRow(row, phantomCtx));
-  if (snapshotRows.length > 0) {
-    const entries = snapshotRows.filter(row => row.enabled !== false).map(row => {
+  const extraCli = snapshot ? extraNativeCliRows(accountList, new Set(snapshotRows.map(r => r.id)), hidden) : [];
+  const mergedRows = orderSnapshotRows({ rows: [...snapshotRows, ...extraCli], order: snapshot?.order });
+  if (mergedRows.length > 0) {
+    const entries = mergedRows.filter(row => row.enabled !== false).map(row => {
       const runtime = findRuntimeAccount(row, accountList);
-      return toEntry(row.id, row.name ?? runtime?.name ?? row.id, runtime?.status ?? row.status, runtime ?? row, aliases);
+      return toEntry(row.id, row.name ?? runtime?.name ?? row.id, resolveRowStatus(row, runtime, quota), runtime ?? row, aliases);
     });
-    return { configuredCount: snapshotRows.length, entries };
+    return { configuredCount: mergedRows.length, entries };
   }
   const entries = accountList
     .filter(acc => {
       const id = typeof acc.id === 'string' && acc.id ? acc.id : acc.engine;
-      return typeof id === 'string' && id && id !== 'antigravity' && acc.enabled !== false;
+      return typeof id === 'string' && id && id !== 'antigravity' && !hidden.has(id) && acc.enabled !== false;
     })
     .map(acc => {
       const id = typeof acc.id === 'string' && acc.id ? acc.id : acc.engine;
-      return toEntry(id, acc.name ?? id, acc.status, acc, aliases);
+      return toEntry(id, acc.name ?? id, resolveRowStatus({ ...acc, id }, acc, quota), acc, aliases);
     });
   return { configuredCount: entries.length, entries };
 }
 
+function formatStatusLabel(status, t, isVi) {
+  const code = String(status ?? '').toUpperCase();
+  if (code === 'READY') return t('quota.idle');
+  if (code === 'BUSY') return isVi ? 'Đang chạy' : 'Active';
+  if (code === 'PAUSED') return t('quota.paused');
+  if (RESTING_STATUSES.has(code)) {
+    const short = t('quota.restingShort');
+    return short && short !== 'quota.restingShort' ? short : (isVi ? 'Tạm nghỉ' : 'Resting');
+  }
+  if (code === 'LOGIN_REQUIRED' || code === 'UNAUTHORIZED') return t('accounts.statusNeedsLogin');
+  return t('accounts.statusError');
+}
+
 function formatTooltipLines(entries, { t, isVi, isWindows, workerReady, orchestratorOn, summaryLine }) {
   const lines = [summaryLine];
-  if (orchestratorOn && entries.length > 0) lines.push(t('header.orchStatusOn', { count: entries.length }));
+  if (orchestratorOn && entries.length > 0) {
+    lines.push(entries.length === 1 ? t('header.orchStatusOnOne') : t('header.orchStatusOn', { count: entries.length }));
+  }
   if (isWindows && !workerReady) {
-    lines.push(isVi ? 'Chế độ Windows · Cần kiểm tra Worker Bridge' : 'Windows mode · Check Worker Bridge');
+    lines.push(isVi ? 'Chế độ Windows · Cần kiểm tra bộ điều phối AI' : 'Windows mode · Check AI orchestrator');
   }
   for (const entry of entries.slice(0, MAX_TOOLTIP_ACCOUNTS)) {
     const pctText = entry.remainingPct !== null ? ` (${entry.remainingPct}%)` : '';
-    lines.push(`• ${entry.name}: ${entry.status}${pctText}`);
+    lines.push(`• ${entry.name}: ${formatStatusLabel(entry.status, t, isVi)}${pctText}`);
   }
   if (entries.length > MAX_TOOLTIP_ACCOUNTS) lines.push(`+${entries.length - MAX_TOOLTIP_ACCOUNTS}`);
   lines.push(t('statusBar.tooltip'));
@@ -112,14 +165,14 @@ function resolvePresentation({ entries, configuredCount, accounts, workerReady, 
     return {
       text: isVi ? '$(warning) AI · Cần kiểm tra' : '$(warning) AI · Check',
       severity: 'error',
-      summaryLine: isVi ? 'Worker Bridge chưa sẵn sàng' : 'Worker Bridge unavailable',
+      summaryLine: isVi ? 'Không thể kết nối bộ điều phối AI' : 'Cannot reach AI orchestrator',
     };
   }
   if (isFirstRun || configuredCount === 0) {
     return {
       text: '$(dashboard) Quota',
       severity: 'normal',
-      summaryLine: isVi ? 'Quota Panel · Chưa có tài khoản ngoài' : 'Quota Panel · No external accounts yet',
+      summaryLine: `Quota Panel · ${t('empty.title')}`,
     };
   }
   if (entries.length === 0) {

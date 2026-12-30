@@ -1,3 +1,4 @@
+import { buildAgentPrompt } from './agent-prompts.mjs';
 import { buildClaudeLoginCommand, discoverClaudeProfiles, parseClaudeProfileId } from './claude-cli.mjs';
 import { buildGeminiLoginCommand, discoverGeminiProfiles, parseGeminiProfileId } from './gemini-cli.mjs';
 import { cleanupEmptyProfileDir, resolveNativeCliLaunch } from './native-cli-launch.mjs';
@@ -60,8 +61,15 @@ async function reportMissingCli(ctx, meta, fail) {
   const isVi = ctx.locale() === 'vi';
   const message = isVi ? `Chưa tìm thấy ${meta.label}. Cài bằng: ${meta.install}` : `${meta.label} not found. Install with: ${meta.install}`;
   const copyBtn = isVi ? 'Sao chép lệnh cài' : 'Copy install command';
-  if (await ctx.vscode?.window?.showWarningMessage?.(message, copyBtn) === copyBtn) {
+  const askAntigravityBtn = isVi ? 'Nhờ Antigravity cài' : 'Ask Antigravity to install';
+  const choice = await ctx.vscode?.window?.showWarningMessage?.(message, copyBtn, askAntigravityBtn);
+  if (choice === copyBtn) {
     await ctx.vscode?.env?.clipboard?.writeText?.(meta.install);
+  } else if (choice === askAntigravityBtn) {
+    const prompt = buildAgentPrompt('install_cli', {
+      locale: ctx.locale(), platform: ctx.platformName, missingTools: [meta.title],
+    });
+    await ctx.vscode?.env?.clipboard?.writeText?.(prompt);
   }
   return fail('cli_not_found', { installCommand: meta.install, message });
 }

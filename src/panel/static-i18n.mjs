@@ -7,20 +7,20 @@ const isViTranslator = t => tr(t, 'common.cancel', 'Hủy') === 'Hủy';
 
 const TEXT_ENTRIES = Object.freeze([
   ['#bridge-install-title', 'bridge.title', 'Chưa có bộ điều phối worker', 'Worker orchestrator not installed'],
-  ['#bridge-install-desc', 'bridge.desc', 'Extension đã kèm sẵn bộ cài. Bấm Cài đặt để cài lên máy này.', 'This extension includes the installer. Click Install to set it up on this machine.'],
-  ['#bridge-install-steps', 'bridge.steps', 'Đăng nhập Codex qua Thêm tài khoản. Nhập khóa DeepSeek khi cấu hình API.', 'Sign in to Codex via Add account. Enter your DeepSeek key when configuring the API.'],
+  ['#bridge-install-desc', 'bridge.desc', 'Tiện ích đã kèm sẵn bộ cài. Bấm Cài đặt để cài lên máy này.', 'The installer is bundled with this extension. Click Install to set it up on this device.'],
+  ['#bridge-install-steps', 'bridge.steps', 'Sau khi cài xong, bấm "+ Thêm tài khoản / API" để kết nối tài khoản đầu tiên.', 'Once installed, click "+ Add account / API" to connect your first account.'],
   ['#coffee-title', 'coffee.title', 'Mời cà phê', 'Buy a coffee'],
-  ['#coffee-thanks', 'coffee.thanks', 'Cảm ơn bạn đã dùng Quota Panel! Nếu thấy hữu ích, mời mình ly cà phê nhé ☕', 'Thank you for using Quota Panel! If you find it useful, buy me a coffee ☕'],
-  ['#coffee-copy', 'coffee.copyBtn', 'Sao chép STK', 'Copy account number'],
+  ['#coffee-thanks', 'coffee.thanks', 'Cảm ơn bạn đã dùng Quota Panel! Nếu thấy hữu ích, mời tác giả ly cà phê nhé ☕', 'Thanks for using Quota Panel! If it saves you time, buy the author a coffee ☕'],
+  ['#coffee-copy', 'coffee.copyBtn', 'Sao chép STK', 'Copy account no.'],
   ['#login-url-label', 'panel.loginLinkLabel', 'Liên kết đăng nhập', 'Sign-in link'],
   ['#open-login', 'panel.openSelectedBrowser', 'Mở bằng trình duyệt đã chọn', 'Open in selected browser'],
   ['#copy-login', 'panel.copyLink', 'Sao chép liên kết', 'Copy link'],
   ['#configure-deepseek', 'panel.configureDeepSeek', 'Cấu hình DeepSeek', 'Configure DeepSeek'],
-  ['#rule-summary', 'rule.summary', 'Rule toàn máy', 'Global rule'],
-  ['#rule-edit', 'rule.editBtn', 'Sửa rule', 'Edit rule'],
+  ['#rule-summary', 'rule.summary', 'Quy tắc chia việc toàn máy', 'Global orchestration rule'],
+  ['#rule-edit', 'rule.editBtn', 'Sửa quy tắc', 'Edit rule'],
   ['#rule-save', 'common.save', 'Lưu', 'Save'],
   ['#rule-cancel', 'common.cancel', 'Hủy', 'Cancel'],
-  ['#rule-reload', 'rule.reloadBtn', 'Tải phiên bản mới', 'Load newer version'],
+  ['#rule-reload', 'rule.reloadBtn', 'Tải phiên bản mới', 'Reload latest version'],
   ['#add', 'empty.addAccount', '+ Thêm tài khoản / API', '+ Add account / API'],
 ]);
 
@@ -29,13 +29,13 @@ export function buildStaticLabels(t) {
   return {
     copied: tr(t, 'coffee.copied', vi ? 'Đã sao chép ✓' : 'Copied ✓'),
     copyFailed: tr(t, 'coffee.copyFailed', vi ? 'Không thể sao chép. Vui lòng sao chép STK thủ công.' : 'Could not copy. Please copy the account number manually.'),
-    installing: tr(t, 'bridge.installing', vi ? 'Đang cài…' : 'Installing…'),
-    ready: tr(t, 'bridge.ready', vi ? 'Đã cài bộ điều phối worker.' : 'Worker orchestrator installed.'),
-    installedCounts: tr(t, 'bridge.installedCounts', vi ? 'Đã cài {installed} file, sao lưu {backedUp} file' : 'Installed {installed} file(s), backed up {backedUp} file(s)'),
+    installing: tr(t, 'bridge.installing', vi ? 'Đang cài…' : 'Installing...'),
+    ready: tr(t, 'bridge.ready', vi ? 'Bộ điều phối worker đã sẵn sàng.' : 'Worker orchestrator is ready.'),
+    installedCounts: tr(t, 'bridge.installedCounts', vi ? 'Đã cài {installed} tệp, sao lưu {backedUp} tệp.' : 'Installed {installed} file(s), backed up {backedUp}.'),
     cancelled: tr(t, 'bridge.cancelled', vi ? 'Đã hủy cài đặt.' : 'Installation cancelled.'),
     failed: tr(t, 'bridge.failed', vi ? 'Cài đặt không thành công. Vui lòng thử lại.' : 'Installation failed. Please try again.'),
     installBtn: tr(t, 'bridge.installBtn', vi ? 'Cài đặt' : 'Install'),
-    retryBtn: tr(t, 'bridge.retryBtn', vi ? 'Thử lại' : 'Retry'),
+    retryBtn: tr(t, 'bridge.retryBtn', vi ? 'Thử lại' : 'Try again'),
   };
 }
 
@@ -54,15 +54,15 @@ function syncSpecialNodes(doc, t, labels, vi) {
   }
   const ruleText = doc.querySelector?.('#rule-text');
   if (ruleText) {
-    const label = tr(t, 'rule.summary', vi ? 'Rule toàn máy' : 'Global rule');
-    const ph = tr(t, 'rule.placeholder', vi ? 'Dán rule vào đây' : 'Paste rule here');
+    const label = tr(t, 'rule.summary', vi ? 'Quy tắc chia việc toàn máy' : 'Global orchestration rule');
+    const ph = tr(t, 'rule.placeholder', vi ? 'Dán nội dung quy tắc vào đây' : 'Paste rule content here');
     ruleText.setAttribute?.('aria-label', label);
     ruleText.placeholder = ph;
     ruleText.setAttribute?.('placeholder', ph);
   }
   const state = doc.querySelector?.('#state');
   if (state?.classList?.contains('loading')) {
-    state.textContent = tr(t, 'panel.loadingAccounts', vi ? 'Đang tải tài khoản…' : 'Loading accounts…');
+    state.textContent = tr(t, 'panel.loadingAccounts', vi ? 'Đang tải tài khoản…' : 'Loading accounts...');
   }
 }
 

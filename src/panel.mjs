@@ -2,7 +2,9 @@ const lbl = () => window.__qpStaticLabels || {};
 const coffeeOpen = document.querySelector('#coffee-open');
 const coffeeDialog = document.querySelector('#coffee-dialog');
 const coffeeStatus = document.querySelector('#coffee-status');
+window.__qpCoffeeTrigger = null;
 coffeeOpen.addEventListener('click', () => {
+  window.__qpCoffeeTrigger = coffeeOpen;
   coffeeStatus.textContent = '';
   coffeeDialog.showModal();
   coffeeOpen.setAttribute('aria-expanded', 'true');
@@ -16,7 +18,9 @@ coffeeDialog.addEventListener('click', event => {
 });
 coffeeDialog.addEventListener('close', () => {
   coffeeOpen.setAttribute('aria-expanded', 'false');
-  (document.querySelector('#qp-coffee-btn') || coffeeOpen).focus?.();
+  const trigger = window.__qpCoffeeTrigger;
+  window.__qpCoffeeTrigger = null;
+  ((trigger && trigger.isConnected !== false ? trigger : null) || document.querySelector('#qp-coffee-btn') || coffeeOpen)?.focus?.();
 });
 document.querySelector('#coffee-copy').addEventListener('click', async () => {
   let copied = false;
@@ -109,44 +113,36 @@ import {
 } from './panel/view-model.mjs';
 
 const els = {
-  header: document.querySelector('#qp-header'),
-  tabContent: document.querySelector('#qp-tab-content'),
-  modalDialog: document.querySelector('#qp-modal-dialog'),
-  guideDialog: document.querySelector('#qp-guide-dialog'),
-  confirmDialog: document.querySelector('#qp-confirm-dialog'),
-  loginMessage: document.querySelector('#login-message'),
-  staleMessage: document.querySelector('#stale-message'),
-  state: document.querySelector('#state'),
+  header: document.querySelector('#qp-header'), tabContent: document.querySelector('#qp-tab-content'),
+  modalDialog: document.querySelector('#qp-modal-dialog'), guideDialog: document.querySelector('#qp-guide-dialog'),
+  confirmDialog: document.querySelector('#qp-confirm-dialog'), loginMessage: document.querySelector('#login-message'),
+  staleMessage: document.querySelector('#stale-message'), state: document.querySelector('#state'),
   add: document.querySelector('#add'),
 };
 
 const ui = {
-  activeTab: 'quota',
-  localePreference: 'auto',
-  hostLocale: 'vi',
-  shortcut: detectIncognitoShortcut(),
-  loading: true,
-  snapshot: null,
-  quota: null,
-  aliases: {},
-  rule: null,
-  ruleCustomized: false,
-  pingResults: null,
-  phase2: { thresholds: null, release: null },
-  settingsStatus: '',
-  showReadyBanner: false,
-  lastReceived: null,
-  latestSequence: 0,
-  ackSequence: 0,
-  ruleRequested: false,
-  triggerAddAccount: null,
-  request: null,
-  extra: {},
+  activeTab: 'quota', localePreference: 'auto',
+  hostLocale: (typeof navigator !== 'undefined' && navigator.language) || 'en',
+  shortcut: detectIncognitoShortcut(), loading: true, snapshot: null, quota: null, aliases: {},
+  expandedCards: new Set(), missingTools: [], rule: null, ruleCustomized: false, pingResults: null,
+  phase2: { thresholds: null, release: null }, settingsStatus: '', showReadyBanner: false,
+  lastReceived: null, latestSequence: 0, ackSequence: 0, ruleRequested: false,
+  triggerAddAccount: null, request: null, extra: {},
 };
 
-function getTranslator() {
-  return createTranslator({ preference: ui.localePreference, hostLocale: ui.hostLocale });
-}
+const getTranslator = () => createTranslator({ preference: ui.localePreference, hostLocale: ui.hostLocale });
+const openCoffeeDialog = trigger => {
+  window.__qpCoffeeTrigger = trigger || null;
+  if (coffeeStatus) coffeeStatus.textContent = '';
+  coffeeDialog?.showModal?.();
+};
+const askInstallMissingTools = (tools = ui.missingTools) => ui.extra.copyAgentPrompt?.(
+  'install_cli', Array.isArray(tools) ? tools : ui.missingTools,
+);
+const sameThresholds = (a, b) => a === b || (
+  Boolean(a && b) && a.enabled === b.enabled
+  && a.lowQuotaPercent === b.lowQuotaPercent && a.lowBalanceUsd === b.lowBalanceUsd
+);
 
 function updateStale() {
   if (!els.staleMessage) return;
@@ -157,22 +153,19 @@ function updateStale() {
 
 function openQuickGuide() {
   if (!els.guideDialog) return;
-  const { t } = getTranslator();
-  renderQuickGuideDialog({ dialog: els.guideDialog, t, shortcut: ui.shortcut });
+  renderQuickGuideDialog({ dialog: els.guideDialog, t: getTranslator().t, shortcut: ui.shortcut });
 }
 
 function openApiModal(preset, initialPool = null, create = !initialPool) {
   if (!els.modalDialog) return;
   const { t } = getTranslator();
   let wipeForm = null;
-  const dismiss = bindDialogDismiss(els.modalDialog, () => {
-    wipeForm?.();
-    els.modalDialog.replaceChildren();
-  });
+  const dismiss = bindDialogDismiss(els.modalDialog, () => { wipeForm?.(); els.modalDialog.replaceChildren(); });
   const form = renderApiForm({
-    container: els.modalDialog, t,
+    container: els.modalDialog, t, create,
     preset: preset || getProviderPreset(initialPool?.provider) || getProviderPreset('custom'),
     initialPool, hasSavedKey: Boolean(initialPool?.hasSavedKey),
+    onBack: create ? () => openAddModal() : undefined,
     onTestConnection: payload => ui.extra.probeApiModels?.(payload) ?? { ok: false },
     onSave: async data => {
       const res = await ui.extra.saveApiWithSecret?.({ revision: ui.snapshot?.revision ?? null, pool: data, apiKey: data.apiKey, create });
@@ -190,9 +183,8 @@ function openAddModal() {
   const { t } = getTranslator();
   const dismiss = bindDialogDismiss(els.modalDialog, () => els.modalDialog.replaceChildren());
   renderAddAccountPicker({
-    container: els.modalDialog,
-    t,
-    shortcut: ui.shortcut,
+    container: els.modalDialog, t, shortcut: ui.shortcut,
+    missingTools: ui.missingTools, onInstallTools: askInstallMissingTools,
     onChoosePlan: async item => {
       dismiss(true);
       if (item?.id === 'claude' || item?.id === 'gemini') {
@@ -212,13 +204,8 @@ function reportActionFailure(res, isRule = false) {
   if (!res || ['ok', 'cancelled', 'superseded'].includes(res.status)) return;
   const { t } = getTranslator();
   const isConflict = res.status === 'conflict';
-  if (els.loginMessage) {
-    els.loginMessage.textContent = isConflict ? t('error.conflict') : (res.message || t('error.unknown'));
-  }
-  if (isConflict) {
-    if (isRule) void loadRuleState();
-    else ui.extra.requestRefresh?.();
-  }
+  if (els.loginMessage) els.loginMessage.textContent = isConflict ? t('error.conflict') : (res.message || t('error.unknown'));
+  if (isConflict) { if (isRule) void loadRuleState(); else ui.extra.requestRefresh?.(); }
   renderAll();
 }
 
@@ -256,21 +243,18 @@ async function toggleAccountEnabled(acc, nextEnabled) {
 }
 
 function handleAccountFixOrEdit(acc) {
-  if (isApiEngineAccount(acc)) {
-    openApiModal(getProviderPreset(acc.provider), acc, false);
-    return;
-  }
+  if (isApiEngineAccount(acc)) { openApiModal(getProviderPreset(acc.provider), acc, false); return; }
   if (acc.pool === 'cline' || acc.id === 'cline') {
-    void ui.request?.('configureCline', ui.snapshot?.revision, { id: acc.id });
-    return;
+    const req = ui.request?.('configureCline', ui.snapshot?.revision, { id: acc.id });
+    return req ? Promise.resolve(req).then(res => { applyRegistryResult(res); return res; }) : undefined;
   }
-  if (acc.pool === 'codex' || acc.engine === 'codex') {
-    void ui.triggerAddAccount?.();
-    return;
-  }
+  if (acc.pool === 'codex' || acc.engine === 'codex') return ui.triggerAddAccount?.();
   if (acc.engine === 'claude' || acc.engine === 'gemini') {
-    void ui.extra.addNativeCliAccount?.(acc.engine, acc.id);
-    return;
+    const req = ui.extra.addNativeCliAccount?.(acc.engine, acc.id);
+    return req ? Promise.resolve(req).then(res => {
+      if (els.loginMessage && res?.message) els.loginMessage.textContent = res.message;
+      return res;
+    }) : undefined;
   }
   openApiModal(getProviderPreset(acc.provider), acc, false);
 }
@@ -287,23 +271,27 @@ function confirmDialogAction(t, titleKey, bodyKey, action, danger = false) {
 function renderActiveTab(panel, vm, t, locale) {
   const enabledCount = vm.enabledCount;
   if (ui.activeTab === 'quota') {
-  renderQuotaTab({
-    container: panel, t,
-    state: {
-      loading: ui.loading, locale, runMode: vm.runMode, antigravity: vm.antigravity,
-      accounts: vm.accounts, dailyCost: vm.dailyCost, showReadyBanner: ui.showReadyBanner,
-    },
-    onAddAccount: openAddModal, onOpenGuide: openQuickGuide, onFixAccount: handleAccountFixOrEdit,
-    onDismissReady: () => {
-      ui.showReadyBanner = false;
-      ui.extra.dismissReadyBanner?.();
-    },
-  });
+    renderQuotaTab({
+      container: panel, t, shortcut: ui.shortcut, expandedIds: ui.expandedCards,
+      state: {
+        loading: ui.loading, locale, runMode: vm.runMode, antigravity: vm.antigravity,
+        accounts: vm.accounts, dailyCost: vm.dailyCost, showReadyBanner: ui.showReadyBanner,
+        lowBalanceUsd: ui.phase2.thresholds?.lowBalanceUsd,
+      },
+      onToggleExpand: id => { if (ui.expandedCards.has(id)) ui.expandedCards.delete(id); else ui.expandedCards.add(id); renderAll(); },
+      onAddAccount: openAddModal, onOpenGuide: openQuickGuide,
+      onInstallTools: askInstallMissingTools, onFixAccount: handleAccountFixOrEdit,
+      onDismissReady: () => { ui.showReadyBanner = false; ui.extra.dismissReadyBanner?.(); },
+    });
     return;
   }
   if (ui.activeTab === 'accounts') {
-    renderAccountsTab({
-      container: panel, t, state: { accounts: vm.accounts, hidden: vm.hidden },
+    return renderAccountsTab({
+      container: panel, t, shortcut: ui.shortcut, onInstallTools: askInstallMissingTools,
+      state: {
+        accounts: vm.accounts, hidden: vm.hidden, missingTools: ui.missingTools,
+        readOnly: ui.snapshot?.canWrite === false, aliases: ui.aliases,
+      },
       onAddAccount: openAddModal, onReorder: reorderAccount, onToggleEnabled: toggleAccountEnabled,
       onRename: acc => openRenameDialog({
         dialog: els.modalDialog, t, currentName: acc.displayName,
@@ -323,12 +311,12 @@ function renderActiveTab(panel, vm, t, locale) {
       }),
       onRestore: async id => applyRegistryResult(await ui.request?.('restoreCard', ui.snapshot?.revision, { id })),
     });
-    return;
   }
-  renderSettingsTab({
-    container: panel, t,
-    ...buildSettingsTabProps({ ui, locale, t, renderAll, openQuickGuide, confirmDialogAction, rawRule, coffeeDialog }),
-  });
+  const settingsProps = buildSettingsTabProps({ ui, locale, t, renderAll, openQuickGuide, confirmDialogAction, rawRule, coffeeDialog });
+  settingsProps.handlers.onOpenSupport = ({ mode } = {}) => {
+    if (mode === 'vietqr') openCoffeeDialog(document.querySelector('[data-action="support"]'));
+  };
+  renderSettingsTab({ container: panel, t, ...settingsProps });
 }
 
 const rawRule = createRawRuleController({
@@ -336,45 +324,57 @@ const rawRule = createRawRuleController({
   setRule: next => { ui.rule = next; ui.ruleCustomized = true; },
   getTranslator, loadRuleState,
   requestRuleSave: (rev, text) => ui.request?.('saveRule', rev, { text }),
-  onFailure: res => reportActionFailure(res, false),
+  onFailure: res => reportActionFailure(res, true),
   onSaved: () => renderAll(),
 });
 
-function renderAll() {
+function shouldPreserveTab(preserveTab) {
+  if (!preserveTab || !els.tabContent?.children?.length) return false;
+  if (ui.activeTab === 'settings') return true;
+  return ui.activeTab === 'accounts' && Boolean(document.querySelector('.qp-popover, .qp-drop-target'));
+}
+
+function renderAll({ preserveTab = false } = {}) {
   if (!els.header || !els.tabContent) return;
   const { t, locale } = getTranslator();
   document.documentElement.lang = locale;
   syncStaticDomLocale(document, t, window);
+  updateStale();
   const vm = buildPanelViewModel(ui);
   const canToggle = Boolean(ui.rule && ['enabled', 'disabled'].includes(ui.rule.state));
   renderHeader({
     container: els.header, t, locale, activeTab: ui.activeTab,
     orchestratorOn: ui.rule?.state === 'enabled',
     enabledCount: vm.enabledCount,
-    busy: !canToggle && ui.rule !== null,
+    busy: !canToggle,
+    hasUpdate: Boolean(ui.phase2.release?.hasUpdate),
     onToggleOrch: async nextOn => {
       if (!ui.rule || !ui.request) return;
       const res = await ui.request('setRuleEnabled', ui.rule.revision, { enabled: nextOn });
       if (res?.status === 'ok' && res.result) {
         ui.rule = res.result;
         if (els.loginMessage) els.loginMessage.textContent = '';
-        renderAll();
+        renderAll({ preserveTab: true });
         return;
       }
       reportActionFailure(res, true);
     },
-    onOpenCoffee: () => { if (coffeeStatus) coffeeStatus.textContent = ''; coffeeDialog?.showModal?.(); },
+    onOpenCoffee: () => openCoffeeDialog(document.querySelector('#qp-coffee-btn')),
     onOpenGuide: openQuickGuide,
-    onToggleLocale: next => { ui.localePreference = next; ui.extra.setLocale?.(next); renderAll(); },
+    onToggleLocale: next => {
+      if (els.loginMessage) els.loginMessage.textContent = '';
+      ui.settingsStatus = '';
+      ui.localePreference = next; ui.extra.setLocale?.(next); renderAll();
+    },
     onSelectTab: tab => {
+      if (els.loginMessage) els.loginMessage.textContent = '';
       if (tab !== 'settings') ui.settingsStatus = '';
-      ui.activeTab = tab;
-      renderAll();
+      ui.activeTab = tab; renderAll();
     },
   });
+  if (shouldPreserveTab(preserveTab)) return;
   renderTabPanel({
-    container: els.tabContent,
-    activeTab: ui.activeTab,
+    container: els.tabContent, activeTab: ui.activeTab,
     renderers: { [ui.activeTab]: panel => renderActiveTab(panel, vm, t, locale) },
   });
 }
@@ -382,13 +382,10 @@ function renderAll() {
 async function loadRuleState() {
   if (!ui.request) return;
   const res = await ui.request('readRule', null, {});
-  if (res?.status === 'ok') {
-    ui.rule = res.result;
-    renderAll();
-  }
+  if (res?.status === 'ok') { ui.rule = res.result; renderAll({ preserveTab: true }); }
 }
 
-export function showQuota(data) {
+export function showQuota(data, { deferRender = false } = {}) {
   ui.lastReceived = Date.now();
   ui.loading = false;
   ui.quota = data ?? { accounts: null };
@@ -396,13 +393,14 @@ export function showQuota(data) {
   accounts?.setAttribute('aria-busy', 'false');
   if (els.state) {
     const hasRows = Array.isArray(data?.accounts);
+    els.state.classList.remove('loading');
     els.state.hidden = true;
     if (!hasRows && !ui.snapshot) {
       els.state.textContent = getTranslator().t('error.unknown');
       els.state.hidden = false;
     }
   }
-  renderAll();
+  if (!deferRender) renderAll({ preserveTab: true });
 }
 
 export function setupPanel(addAccount, pendingMessage, errorMessage) {
@@ -453,32 +451,34 @@ export function setupManagement(request, extra = {}) {
       ui.snapshot = nextSnapshot;
       ui.quota = nextQuota;
       const canOrch = nextSnapshot?.canToggleRule === true || nextSnapshot?.canOrchestrate !== false;
-      if (canOrch && !ui.ruleRequested) {
-        ui.ruleRequested = true;
-        void loadRuleState();
-      }
-      renderAll();
+      if (canOrch && !ui.ruleRequested) { ui.ruleRequested = true; void loadRuleState(); }
+      renderAll({ preserveTab: true });
     },
     setLocaleState({ preference, locale, shortcut } = {}) {
       if (preference) ui.localePreference = preference;
       if (locale) ui.hostLocale = locale;
       if (shortcut) ui.shortcut = shortcut;
+      ui.settingsStatus = '';
       renderAll();
     },
     setAliases(next) {
       ui.aliases = next && typeof next === 'object' ? next : {};
-      renderAll();
+      renderAll({ preserveTab: true });
     },
-    setPingResults(results) {
+    setMissingTools(tools) {
+      ui.missingTools = Array.isArray(tools) ? tools : [];
+      if (ui.activeTab === 'accounts') renderAll({ preserveTab: true });
+    },
+    setPingResults(results, { silent = false } = {}) {
       ui.pingResults = Array.isArray(results) ? results : [];
-      if (ui.activeTab === 'settings') renderAll();
+      if (!silent && ui.activeTab === 'settings') renderAll();
     },
     setPhase2State({ thresholds, release } = {}, { silent = false } = {}) {
-      ui.phase2 = {
-        thresholds: thresholds ?? ui.phase2.thresholds,
-        release: release ?? ui.phase2.release,
-      };
-      if (!silent && ui.activeTab === 'settings') renderAll();
+      const prev = ui.phase2.thresholds;
+      const next = thresholds ?? prev;
+      const thresholdsChanged = !sameThresholds(prev, next);
+      ui.phase2 = { thresholds: next, release: release ?? ui.phase2.release };
+      renderAll({ preserveTab: silent || !(ui.activeTab === 'settings' && thresholdsChanged) });
     },
     setReadyBanner(show) {
       ui.showReadyBanner = Boolean(show);

@@ -38,6 +38,11 @@ const DIRECT_RULES = [
   { status: 403, code: 'FORBIDDEN', out: { code: 'FORBIDDEN', severity: 'error', i18nKey: 'err.forbidden', action: 'editKey' } },
 ];
 
+const CODE_I18N_MAP = Object.freeze(Object.assign(Object.create(null), {
+  LOCAL_HOST_BLOCKED: 'apiForm.localBlocked',
+  INSECURE_HTTP: 'apiForm.insecureHttp',
+}));
+
 const WAVE1A_I18N_MAP = Object.freeze(Object.assign(Object.create(null), {
   'err.auth': 'error.401',
   'err.payment': 'error.402',
@@ -167,6 +172,10 @@ function interpolate(template, params) {
 function resolveTranslatedText(classified, t, params) {
   const direct = tryTranslate(t, classified.i18nKey, params);
   if (direct) return direct;
+  if (classified.i18nKey === 'err.invalidUrl' && Object.hasOwn(CODE_I18N_MAP, classified.code)) {
+    const specific = tryTranslate(t, CODE_I18N_MAP[classified.code], params);
+    if (specific) return specific;
+  }
   const wave1aKey = Object.hasOwn(WAVE1A_I18N_MAP, classified.i18nKey) ? WAVE1A_I18N_MAP[classified.i18nKey] : '';
   const mapped = tryTranslate(t, wave1aKey, params);
   if (mapped) return mapped;

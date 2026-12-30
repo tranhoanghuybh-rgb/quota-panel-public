@@ -2,41 +2,52 @@ import { LOCALE_PREFERENCES } from '../i18n/index.mjs';
 import { node } from './formatters.mjs';
 import { buildAlertsSection, buildBackupSection, buildUpdateSection } from './phase2-settings.mjs';
 
-const LOCALE_KEYS = Object.freeze({
-  auto: 'settings.langAuto',
-  vi: 'settings.langVi',
-  en: 'settings.langEn',
-});
-
+const LOCALE_KEYS = Object.freeze({ auto: 'settings.langAuto', vi: 'settings.langVi', en: 'settings.langEn' });
 const detectIsVi = (t, locale) => (typeof locale === 'string' && locale.trim()
   ? /^vi(?:$|[-_])/i.test(locale.trim())
   : t('common.cancel') === 'Hủy');
+const pickErrorText = (res, fallback) => (typeof res?.message === 'string' && res.message.trim())
+  || (typeof res?.error === 'string' && res.error.trim()) || fallback || '';
 
-function createActionButton({ label, action, className, onClick, statusEl, doneMsg, onStatusChange, doc }) {
-  const btn = node('button', label, className, doc);
-  btn.type = 'button';
+function writeStatusLine(statusEl, msg, isError, onStatusChange) {
+  if (!msg) return;
+  if (statusEl) {
+    statusEl.textContent = msg;
+    if (isError) statusEl.dataset.tone = 'error';
+    else statusEl.removeAttribute('data-tone');
+  }
+  onStatusChange?.(msg);
+}
+
+function createActionButton({
+  label, action, className, onClick, statusEl, doneMsg = '', errMsg = '',
+  flashMs = 0, disabled = false, onStatusChange, doc,
+}) {
+  const btn = Object.assign(node('button', label, className, doc), { type: 'button', disabled: Boolean(disabled) });
   btn.dataset.action = action;
   let busy = false;
-  const reportDone = res => {
-    if (!doneMsg || (res && res.ok === false)) return;
-    if (statusEl) statusEl.textContent = doneMsg;
-    onStatusChange?.(doneMsg);
+  let flashTimer = null;
+  const flashDone = () => {
+    if (!(flashMs > 0 && doneMsg)) return;
+    clearTimeout(flashTimer);
+    btn.textContent = doneMsg;
+    flashTimer = setTimeout(() => { btn.textContent = label; }, flashMs);
+    flashTimer?.unref?.();
   };
+  const report = res => {
+    if (res && res.ok === false) return writeStatusLine(statusEl, pickErrorText(res, errMsg), true, onStatusChange);
+    writeStatusLine(statusEl, doneMsg, false, onStatusChange);
+    flashDone();
+  };
+  const reportErr = err => writeStatusLine(statusEl, pickErrorText(err, errMsg), true, onStatusChange);
   btn.addEventListener('click', () => {
     if (busy || btn.disabled) return;
-    const result = onClick?.();
-    if (!result || typeof result.then !== 'function') {
-      reportDone(result);
-      return;
-    }
+    let result;
+    try { result = onClick?.(); } catch (err) { return reportErr(err); }
+    if (!result || typeof result.then !== 'function') return report(result);
     busy = true;
     btn.disabled = true;
-    Promise.resolve(result)
-      .then(reportDone)
-      .finally(() => {
-        busy = false;
-        btn.disabled = false;
-      });
+    Promise.resolve(result).then(report, reportErr).finally(() => { busy = false; btn.disabled = Boolean(disabled); });
   });
   return btn;
 }
@@ -44,18 +55,15 @@ function createActionButton({ label, action, className, onClick, statusEl, doneM
 function buildLanguageSection(t, localePreference, onChangeLocale, doc) {
   const section = node('section', '', 'qp-card qp-settings-card', doc);
   section.dataset.section = 'language';
+  const row = node('div', '', 'qp-lang-inline', doc);
   const label = node('label', t('settings.languageLabel'), 'qp-label', doc);
   label.setAttribute('for', 'qp-lang-select');
-  const select = node('select', '', 'qp-select', doc);
-  select.id = 'qp-lang-select';
-  for (const pref of LOCALE_PREFERENCES) {
-    const opt = node('option', t(LOCALE_KEYS[pref]), '', doc);
-    opt.value = pref;
-    select.append(opt);
-  }
+  const select = Object.assign(node('select', '', 'qp-select', doc), { id: 'qp-lang-select' });
+  for (const pref of LOCALE_PREFERENCES) select.append(Object.assign(node('option', t(LOCALE_KEYS[pref]), '', doc), { value: pref }));
   select.value = LOCALE_PREFERENCES.includes(localePreference) ? localePreference : 'auto';
   select.addEventListener('change', () => onChangeLocale?.(select.value));
-  section.append(label, select);
+  row.append(label, select);
+  section.append(row);
   return section;
 }
 
@@ -71,9 +79,7 @@ function renderPingRows(listEl, results, t, doc) {
     item.dataset.tone = row?.ok ? 'ok' : 'fail';
     const ms = Number.isFinite(row?.latencyMs) ? row.latencyMs : (Number.isFinite(row?.ms) ? row.ms : 0);
     const reason = row?.reason || row?.message || t('error.unknown');
-    item.textContent = row?.ok
-      ? t('settings.pingOk', { name, ms })
-      : t('settings.pingFail', { name, reason });
+    item.textContent = row?.ok ? t('settings.pingOk', { name, ms }) : t('settings.pingFail', { name, reason });
     listEl.append(item);
   }
 }
@@ -81,14 +87,11 @@ function renderPingRows(listEl, results, t, doc) {
 function buildPingSection(t, initialResults, onPing, doc) {
   const section = node('section', '', 'qp-card qp-settings-card', doc);
   section.dataset.section = 'ping';
-  const pingBtn = node('button', `⚡ ${t('settings.pingBtn')}`, 'qp-btn qp-btn-primary qp-ping-btn', doc);
-  pingBtn.type = 'button';
+  const pingBtn = Object.assign(node('button', `⚡ ${t('settings.pingBtn')}`, 'qp-btn qp-btn-primary qp-ping-btn', doc), { type: 'button' });
   pingBtn.dataset.action = 'ping';
-
   const listEl = node('ul', '', 'qp-ping-list', doc);
   listEl.setAttribute('aria-live', 'polite');
   if (Array.isArray(initialResults)) renderPingRows(listEl, initialResults, t, doc);
-
   let busy = false;
   pingBtn.addEventListener('click', async () => {
     if (busy || pingBtn.disabled) return;
@@ -108,42 +111,44 @@ function buildPingSection(t, initialResults, onPing, doc) {
   return section;
 }
 
-function buildAssistantSection(t, state, handlers, statusEl, doc) {
+function buildAssistantSection(t, state, handlers, doc) {
   const section = node('section', '', 'qp-card qp-settings-card', doc);
   section.dataset.section = 'assistant';
   const head = node('div', '', 'qp-card-tier1', doc);
   head.append(
-    node('h3', t('settings.ruleSection'), 'qp-group-title', doc),
+    node('h3', t('settings.assistantTitle'), 'qp-group-title', doc),
     node('span', state?.ruleCustomized ? t('settings.ruleCustomBadge') : t('settings.ruleDefaultBadge'), 'qp-tag', doc),
   );
-
-  const specs = [
-    ['quick-guide', 'settings.quickGuideBtn', handlers.onOpenGuide, null],
-    ['customize-rule', 'settings.customizeRuleBtn', handlers.onCustomizeRule, null],
-    ['reset-rule', 'settings.resetRuleBtn', handlers.onResetRule, 'settings.ruleResetDone'],
-    ['install-cli', 'settings.installCliBtn', handlers.onInstallMissingTools, 'settings.installCliCopied'],
-    ['copy-diagnostics', 'settings.diagnosticsBtn', handlers.onCopyDiagnostics, 'settings.diagnosticsCopied'],
-  ];
+  const cardStatus = node('p', '', 'qp-card-status', doc);
+  cardStatus.setAttribute('role', 'status');
+  cardStatus.setAttribute('aria-live', 'polite');
+  const errMsg = t('error.unknown');
   const stack = node('div', '', 'qp-btn-stack', doc);
-  for (const [action, key, onClick, doneKey] of specs) {
-    stack.append(createActionButton({
-      label: t(key), action, className: 'qp-btn qp-btn-secondary',
-      onClick, statusEl, doneMsg: doneKey ? t(doneKey) : '', onStatusChange: handlers.onStatusChange, doc,
-    }));
-  }
-  section.append(head, stack);
+  stack.append(
+    createActionButton({
+      label: `✨ ${t('settings.installCliBtn')}`, action: 'install-cli', className: 'qp-btn qp-tools-btn',
+      onClick: handlers.onInstallMissingTools, statusEl: cardStatus, doneMsg: t('settings.installCliCopied'),
+      errMsg, flashMs: 3000, doc,
+    }),
+    createActionButton({
+      label: t('settings.customizeRuleBtn'), action: 'customize-rule', className: 'qp-btn qp-btn-secondary',
+      onClick: handlers.onCustomizeRule, statusEl: cardStatus, doneMsg: t('settings.customizeRuleCopied'), errMsg, doc,
+    }),
+    createActionButton({
+      label: t('settings.diagnosticsBtn'), action: 'copy-diagnostics', className: 'qp-btn qp-btn-secondary',
+      onClick: handlers.onCopyDiagnostics, statusEl: cardStatus, doneMsg: t('settings.diagnosticsCopied'), errMsg, doc,
+    }),
+  );
+  section.append(head, stack, cardStatus);
   return section;
 }
 
 function buildSupportSection(t, isVi, onOpenSupport, doc) {
   const section = node('section', '', 'qp-card qp-settings-card qp-support-card', doc);
   section.dataset.section = 'support';
-  const intlBox = node('p', t('settings.supportNote'), 'qp-callout qp-support-intl', doc);
+  const intlBox = Object.assign(node('p', t('settings.supportIntlNote'), 'qp-callout qp-support-intl', doc), { hidden: true });
   intlBox.dataset.supportMode = 'international';
-  intlBox.hidden = true;
-
-  const btn = node('button', `☕ ${t('settings.supportLink')}`, 'qp-btn qp-btn-ghost qp-support-btn', doc);
-  btn.type = 'button';
+  const btn = Object.assign(node('button', `☕ ${t('settings.supportLink')}`, 'qp-btn qp-btn-ghost qp-support-btn', doc), { type: 'button' });
   btn.dataset.action = 'support';
   btn.addEventListener('click', () => {
     const mode = isVi ? 'vietqr' : 'international';
@@ -151,26 +156,28 @@ function buildSupportSection(t, isVi, onOpenSupport, doc) {
     if (typeof onOpenSupport === 'function') onOpenSupport({ mode, locale: isVi ? 'vi' : 'en' });
     else if (isVi) doc.querySelector?.('#coffee-dialog')?.showModal?.();
   });
-
   section.append(node('p', t('settings.supportNote'), 'qp-muted', doc), btn, intlBox);
   return section;
 }
 
-function buildAdvancedSection(t, handlers, statusEl, doc) {
+function buildAdvancedSection(t, state, handlers, statusEl, doc) {
   const details = node('details', '', 'qp-card qp-advanced', doc);
   details.dataset.section = 'advanced';
   details.append(node('summary', t('settings.advancedSection'), 'qp-advanced-summary', doc));
-
   const stack = node('div', '', 'qp-btn-stack qp-advanced-body', doc);
   stack.append(
     createActionButton({
-      label: t('settings.cleanupBtn'), action: 'cleanup-rule',
-      className: 'qp-btn qp-btn-danger', onClick: handlers.onCleanupRule,
-      statusEl, doneMsg: t('settings.cleanupDone'), onStatusChange: handlers.onStatusChange, doc,
+      label: t('settings.resetRuleBtn'), action: 'reset-rule', className: 'qp-btn qp-btn-secondary',
+      onClick: handlers.onResetRule,
+      statusEl, doneMsg: t('settings.ruleResetDone'), onStatusChange: handlers.onStatusChange, doc,
     }),
     createActionButton({
-      label: `${t('accounts.edit')} · ${t('settings.ruleSection')}`, action: 'edit-raw-rule',
+      label: t('settings.editRawRuleBtn'), action: 'edit-raw-rule',
       className: 'qp-btn qp-btn-secondary', onClick: handlers.onEditRawRule, doc,
+    }),
+    createActionButton({
+      label: t('settings.cleanupBtn'), action: 'cleanup-rule', className: 'qp-btn qp-btn-danger',
+      onClick: handlers.onCleanupRule, statusEl, doneMsg: t('settings.cleanupDone'), onStatusChange: handlers.onStatusChange, doc,
     }),
   );
   details.append(stack);
@@ -183,24 +190,21 @@ export function renderSettingsTab({ container, t, state = {}, handlers = {}, doc
   const statusEl = node('p', typeof state?.statusMessage === 'string' ? state.statusMessage : '', 'qp-settings-status qp-muted', doc);
   statusEl.setAttribute('role', 'status');
   statusEl.setAttribute('aria-live', 'polite');
-
   const baseUpdate = state?.updateState ?? state?.releaseState ?? null;
   const updateState = baseUpdate && !baseUpdate.currentVersion && state?.currentVersion
     ? { ...baseUpdate, currentVersion: state.currentVersion }
     : (baseUpdate ?? (state?.currentVersion ? { currentVersion: state.currentVersion } : null));
-  const alertThresholds = state?.alertThresholds ?? state?.thresholds ?? null;
   const onSaveThresholds = handlers.onSaveThresholds ?? handlers.onSaveAlerts;
-
   container.append(
-    buildLanguageSection(t, state?.localePreference, handlers.onChangeLocale, doc),
+    buildAssistantSection(t, state, handlers, doc),
     buildPingSection(t, state?.pingResults, handlers.onPing, doc),
-    buildUpdateSection(t, updateState, handlers, statusEl, doc),
-    buildAlertsSection(t, alertThresholds, onSaveThresholds, statusEl, doc, handlers.onStatusChange),
+    buildAlertsSection(t, state?.alertThresholds ?? state?.thresholds ?? null, onSaveThresholds, statusEl, doc, handlers.onStatusChange),
     buildBackupSection(t, handlers, statusEl, doc),
     statusEl,
-    buildAssistantSection(t, state, handlers, statusEl, doc),
+    buildUpdateSection(t, updateState, handlers, statusEl, doc),
+    buildLanguageSection(t, state?.localePreference, handlers.onChangeLocale, doc),
     buildSupportSection(t, isVi, handlers.onOpenSupport, doc),
-    buildAdvancedSection(t, handlers, statusEl, doc),
+    buildAdvancedSection(t, state, handlers, statusEl, doc),
   );
   return container;
 }

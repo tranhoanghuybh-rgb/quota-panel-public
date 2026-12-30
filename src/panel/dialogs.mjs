@@ -1,10 +1,14 @@
 import { node } from './formatters.mjs';
-import { bindDialogDismiss, createButton, openDialogElement } from './onboarding.mjs';
+import {
+  bindDialogDismiss, createButton, openDialogElement, resetDialogAttrs, runWithBusyLock,
+} from './onboarding.mjs';
 
 export function openRenameDialog({ dialog, t, currentName = '', onSave, onCancel, doc = globalThis.document }) {
   dialog.replaceChildren();
+  resetDialogAttrs(dialog);
   dialog.className = 'qp-dialog qp-rename-dialog';
   dialog.setAttribute('aria-labelledby', 'qp-rename-title');
+  dialog.setAttribute('aria-describedby', 'qp-rename-hint');
   const dismiss = bindDialogDismiss(dialog, onCancel);
   const title = node('h2', t('accounts.rename'), 'qp-dialog-title', doc);
   title.id = 'qp-rename-title';
@@ -15,70 +19,83 @@ export function openRenameDialog({ dialog, t, currentName = '', onSave, onCancel
   input.value = currentName;
   input.placeholder = t('accounts.renamePrompt');
   input.setAttribute('aria-label', t('accounts.renamePrompt'));
+  const hint = node('p', t('accounts.renameHint'), 'qp-hint qp-muted', doc);
+  hint.id = 'qp-rename-hint';
+  const cancelBtn = createButton(doc, { text: t('common.cancel'), className: 'qp-btn qp-btn-secondary', action: 'cancel-rename', onClick: () => dismiss(true) });
+  const saveBtn = createButton(doc, { text: t('common.save'), className: 'qp-btn qp-btn-primary', action: 'save-rename', type: 'submit' });
   const actions = node('div', '', 'qp-dialog-actions', doc);
-  actions.append(
-    createButton(doc, { text: t('common.cancel'), className: 'qp-btn qp-btn-secondary', action: 'cancel-rename', onClick: () => dismiss(true) }),
-    createButton(doc, { text: t('common.save'), className: 'qp-btn qp-btn-primary', action: 'save-rename', type: 'submit' }),
-  );
-  form.addEventListener('submit', async e => {
+  actions.append(cancelBtn, saveBtn);
+  form.addEventListener('submit', e => {
     e.preventDefault();
-    await onSave?.(input.value.trim());
-    dismiss(false);
+    if (saveBtn.disabled) return;
+    Promise.resolve(runWithBusyLock(saveBtn, () => onSave?.(input.value.trim()))).finally(() => dismiss(false));
   });
-  form.append(title, input, actions);
+  form.append(title, input, hint, actions);
   dialog.append(form);
   openDialogElement(dialog);
   input.focus?.();
   return dialog;
 }
 
-export function openSimpleConfirmDialog({ dialog, t, titleText, bodyText, confirmText, danger = false, onConfirm, onCancel, doc = globalThis.document }) {
+export function openSimpleConfirmDialog({
+  dialog, t, titleText, bodyText, confirmText, danger = false, onConfirm, onCancel, doc = globalThis.document,
+}) {
   dialog.replaceChildren();
+  resetDialogAttrs(dialog);
   dialog.className = 'qp-dialog qp-confirm-dialog';
   dialog.setAttribute('role', 'alertdialog');
   dialog.setAttribute('aria-labelledby', 'qp-confirm-title');
+  dialog.setAttribute('aria-describedby', 'qp-confirm-body');
   const dismiss = bindDialogDismiss(dialog, onCancel);
   const title = node('h2', titleText, 'qp-dialog-title', doc);
   title.id = 'qp-confirm-title';
-  const cancelBtn = createButton(doc, {
-    text: t('common.cancel'), className: 'qp-btn qp-btn-secondary', action: 'cancel-confirm', onClick: () => dismiss(true),
-  });
+  const body = node('p', bodyText, 'qp-dialog-body', doc);
+  body.id = 'qp-confirm-body';
+  const cancelBtn = createButton(doc, { text: t('common.cancel'), className: 'qp-btn qp-btn-secondary', action: 'cancel-confirm', onClick: () => dismiss(true) });
   const okBtn = createButton(doc, {
-    text: confirmText || t('common.confirm'),
-    className: danger ? 'qp-btn qp-btn-danger' : 'qp-btn qp-btn-primary',
-    action: 'accept-confirm',
-    onClick: async () => {
-      await onConfirm?.();
-      dismiss(false);
-    },
+    text: confirmText || t('common.confirm'), className: danger ? 'qp-btn qp-btn-danger' : 'qp-btn qp-btn-primary', action: 'accept-confirm',
+    onClick: () => !okBtn.disabled && Promise.resolve(runWithBusyLock(okBtn, () => onConfirm?.())).finally(() => dismiss(false)),
   });
   const actions = node('div', '', 'qp-dialog-actions', doc);
   actions.append(cancelBtn, okBtn);
-  dialog.append(title, node('p', bodyText, 'qp-dialog-body', doc), actions);
+  dialog.append(title, body, actions);
   openDialogElement(dialog);
   cancelBtn.focus?.();
   return dialog;
 }
 
-function closeRawRule(els) {
-  if (els.ruleForm) els.ruleForm.hidden = true;
-  if (els.ruleReload) els.ruleReload.hidden = true;
-  if (els.ruleDetails) {
-    els.ruleDetails.open = false;
-    els.ruleDetails.hidden = true;
+function setRuleError(els, doc, msg = '') {
+  let errEl = els.ruleError ?? els.ruleForm?.querySelector?.('#rule-error') ?? doc?.querySelector?.('#rule-error');
+  if (!errEl && els.ruleForm) {
+    const d = els.ruleForm.ownerDocument ?? doc ?? globalThis.document;
+    if (!d?.createElement) return;
+    errEl = node('p', '', 'qp-form-error', d);
+    errEl.id = 'rule-error';
+    errEl.setAttribute('role', 'alert');
+    els.ruleForm.append(errEl);
   }
+  if (!errEl) return;
+  els.ruleError = errEl;
+  errEl.textContent = msg;
+  errEl.hidden = !msg;
 }
 
-async function openRawRule(els, { getRule, getTranslator, loadRuleState }) {
+function closeRawRule(els, doc) {
+  setRuleError(els, doc, '');
+  if (els.ruleForm) els.ruleForm.hidden = true;
+  if (els.ruleReload) els.ruleReload.hidden = true;
+  if (els.ruleDetails) { els.ruleDetails.open = false; els.ruleDetails.hidden = true; }
+}
+
+async function openRawRule(els, doc, { getRule, getTranslator, loadRuleState }) {
   if (!els.ruleForm || !els.ruleText) return;
-  if (!getRule()) await loadRuleState();
+  setRuleError(els, doc, '');
+  if (els.ruleReload) els.ruleReload.hidden = true;
+  await loadRuleState?.();
   const { t } = getTranslator();
   if (els.ruleSave) els.ruleSave.textContent = t('common.save');
   if (els.ruleCancel) els.ruleCancel.textContent = t('common.cancel');
-  if (els.ruleDetails) {
-    els.ruleDetails.hidden = false;
-    els.ruleDetails.open = true;
-  }
+  if (els.ruleDetails) { els.ruleDetails.hidden = false; els.ruleDetails.open = true; }
   els.ruleText.value = getRule()?.text ?? '';
   els.ruleForm.hidden = false;
   els.ruleText.focus();
@@ -92,45 +109,58 @@ function queryRuleEls(doc) {
     ruleSave: doc?.querySelector('#rule-save'),
     ruleCancel: doc?.querySelector('#rule-cancel'),
     ruleReload: doc?.querySelector('#rule-reload'),
+    ruleError: doc?.querySelector('#rule-error'),
   };
 }
 
+function handleRuleSaveResult(res, { els, doc, getTranslator, setRule, close, onFailure, onSaved }) {
+  if (res?.status === 'ok') { setRule(res.result); close(); onSaved(); return; }
+  const { t } = getTranslator();
+  if (res?.status === 'conflict') {
+    if (els.ruleReload) els.ruleReload.hidden = false;
+    setRuleError(els, doc, res.message || t('error.conflict'));
+    onFailure(res);
+    return;
+  }
+  if (res && !['cancelled', 'superseded'].includes(res.status)) setRuleError(els, doc, res.message || t('error.unknown'));
+  onFailure(res);
+}
+
 export function createRawRuleController(opts) {
-  const els = opts.els ?? queryRuleEls(opts.doc ?? globalThis.document);
-  const { getRule, setRule, loadRuleState, requestRuleSave, onFailure, onSaved } = opts;
-  const close = () => closeRawRule(els);
-  const open = () => openRawRule(els, opts);
+  const doc = opts.doc ?? globalThis.document;
+  const els = opts.els ?? queryRuleEls(doc);
+  const { getRule, setRule, getTranslator, loadRuleState, requestRuleSave, onFailure, onSaved } = opts;
+  const close = () => closeRawRule(els, doc);
+  const open = () => openRawRule(els, doc, opts);
+  let saving = false;
+  const onSubmit = async e => {
+    e.preventDefault();
+    if (saving) return;
+    const rule = getRule();
+    if (!rule) return;
+    setRuleError(els, doc, '');
+    saving = true;
+    if (els.ruleSave) { els.ruleSave.disabled = true; els.ruleSave.setAttribute('aria-busy', 'true'); }
+    try {
+      const res = await requestRuleSave(rule.revision, els.ruleText.value);
+      handleRuleSaveResult(res, { els, doc, getTranslator, setRule, close, onFailure, onSaved });
+    } catch (err) {
+      setRuleError(els, doc, err?.message || getTranslator().t('error.unknown'));
+    } finally {
+      saving = false;
+      if (els.ruleSave) { els.ruleSave.disabled = false; els.ruleSave.removeAttribute('aria-busy'); }
+    }
+  };
   const bind = () => {
     els.ruleCancel?.addEventListener('click', close);
-    els.ruleForm?.addEventListener('keydown', e => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        close();
-      }
-    });
+    els.ruleForm?.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); close(); } });
     els.ruleReload?.addEventListener('click', async () => {
+      setRuleError(els, doc, '');
       await loadRuleState();
       if (els.ruleText) els.ruleText.value = getRule()?.text ?? '';
       if (els.ruleReload) els.ruleReload.hidden = true;
     });
-    els.ruleForm?.addEventListener('submit', async e => {
-      e.preventDefault();
-      const rule = getRule();
-      if (!rule) return;
-      const res = await requestRuleSave(rule.revision, els.ruleText.value);
-      if (res?.status === 'conflict' && els.ruleReload) {
-        els.ruleReload.hidden = false;
-        onFailure(res);
-        return;
-      }
-      if (res?.status === 'ok') {
-        setRule(res.result);
-        close();
-        onSaved();
-        return;
-      }
-      onFailure(res);
-    });
+    els.ruleForm?.addEventListener('submit', onSubmit);
   };
   return { open, close, bind };
 }

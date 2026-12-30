@@ -91,6 +91,11 @@ export function activate(context, {
     });
     status.text = summary.text;
     status.tooltip = summary.tooltip;
+    if (typeof vscode.ThemeColor === 'function') {
+      status.backgroundColor = summary.severity === 'error'
+        ? new vscode.ThemeColor('statusBarItem.errorBackground')
+        : (summary.severity === 'warning' ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined);
+    }
   }
 
   async function refreshAfterMutation(reconcilePanel = null) {

@@ -42,7 +42,7 @@ async function buildPanel(entry, output, nonce = '') {
     .replace('<style>', `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'">
 <style nonce="${nonce}">
   :root { --color-text-primary: var(--vscode-foreground); --color-background-primary: var(--vscode-sideBar-background); }
-  li { overflow-x: auto; }`) : html.replace('/* vscode-login-style */', '')
+  #pool-list li { overflow-x: auto; }`) : html.replace('/* vscode-login-style */', '')
     .replace('<!-- vscode-login-controls -->', '')
     .replace('<!-- login-help-text -->',
       'Dùng hồ sơ trình duyệt riêng cho từng tài khoản khi mở liên kết từ terminal.');
