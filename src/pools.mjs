@@ -42,13 +42,13 @@ def trusted(entry):
                    and group.gr_gid in os.getgrouplist(user.pw_name, user.pw_gid)
                    for user in pwd.getpwall())):
         return False
+    if not hasattr(os, "getxattr"): return True
     try:
         acl = os.getxattr(entry, "system.posix_acl_access", follow_symlinks=False)
     except OSError as exc:
         return exc.errno in (errno.ENODATA, errno.ENOTSUP)
     return not any(tag in (0x02, 0x08) and perms & 0x02
                    for tag, perms, _ in struct.iter_unpack("<HHI", acl[4:]))
-
 
 if not all(trusted(entry) for entry in (path, path.parent, path.parent.parent, home)):
     sys.exit("Unsafe registry module")
@@ -250,12 +250,12 @@ def priority_write_error(snapshot):
 def public_snapshot(snapshot):
     cards = registry.card_rows(snapshot)
     for row in cards:
-        pool = snapshot["pools"][row["pool"]]
-        row["key_env"] = pool["key_env"]
+        pool = snapshot["pools"].get(row["pool"]) if row.get("engine") not in ("claude", "gemini") else None
+        row["key_env"] = pool["key_env"] if pool else None
         kind = "unsupported"
         if row["pool"] in ("codex", "cline"):
             kind = row["pool"]
-        elif (row["id"] == pool["id"] == "deepseek-official"
+        elif (pool and row["id"] == pool["id"] == "deepseek-official"
               and pool["engine"] == "openai-compatible" and pool["provider"] == "deepseek"
               and registry.api_credential_origin(pool) == "https://api.deepseek.com"):
             kind = "deepseekBalance"
@@ -404,7 +404,7 @@ function requestWindowsRegistry(request, workerClient) {
     if (field === 'pool') {
       if (!value || typeof value !== 'object' || Array.isArray(value) ||
           Object.entries(value).some(([key, entry]) => !publicPoolFields.has(key) ||
-            !['string', 'number', 'boolean'].includes(typeof entry))) {
+            (entry !== null && !['string', 'number', 'boolean'].includes(typeof entry)))) {
         throw new Error('Invalid pool schema');
       }
       args.pool = { ...value };

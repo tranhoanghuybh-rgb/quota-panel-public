@@ -4,8 +4,10 @@ import { mkdir, mkdtemp, readFile, rm, rmdir, symlink, writeFile } from 'node:fs
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { homeDir, pathApi } from './platform.mjs';
+import { augmentPosixPath } from './platform-paths.mjs';
 
 const authorizePrefix = 'https://auth.openai.com/oauth/authorize?';
+const WINDOWS_LOGIN_ARGS = ['-c', 'cli_auth_credentials_store="file"', 'login'];
 const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 
 export function isValidOpenAiAuthUrl(raw) {
@@ -25,15 +27,12 @@ function killWindowsTree(child) {
       shell: false, windowsHide: true, stdio: 'ignore',
     });
     killer.once('error', () => {});
-    killer.once('close', code => {
-      if (code !== 0) child.kill();
-      resolve();
-    });
+    killer.once('close', code => { if (code !== 0) child.kill(); resolve(); });
   });
 }
 
 function runWindowsBrowserLogin(binary, directory, browserArgs, signal) {
-  const cli = spawn(binary.command, [...binary.args, 'login'], {
+  const cli = spawn(binary.command, [...binary.args, ...WINDOWS_LOGIN_ARGS], {
     shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, CODEX_HOME: directory, BROWSER: pathApi.join(directory, 'no-browser') },
   });
@@ -74,10 +73,7 @@ function runWindowsBrowserLogin(binary, directory, browserArgs, signal) {
       let pending = '';
       stream.setEncoding('utf8');
       stream.on('data', chunk => {
-        if (opening || stopping) {
-          pending = '';
-          return;
-        }
+        if (opening || stopping) { pending = ''; return; }
         const lines = (pending + chunk).split('\n');
         pending = lines.pop().slice(-16_384);
         for (const line of lines) inspect(line);
@@ -117,7 +113,7 @@ export async function createWindowsBrowserLogin(binary, home = homeDir()) {
     options: {
       name: 'Đăng nhập Codex',
       shellPath: binary.command,
-      shellArgs: [...binary.args, 'login'],
+      shellArgs: [...binary.args, ...WINDOWS_LOGIN_ARGS],
       env: { CODEX_HOME: directory, BROWSER: null },
       isTransient: true,
     },
@@ -141,7 +137,7 @@ export async function createWindowsBrowserLogin(binary, home = homeDir()) {
 const terminalScript = String.raw`
 set -o pipefail
 run_bridge() {
-  if command -v script >/dev/null; then
+  if [[ "$(uname -s)" == Linux ]] && command -v script >/dev/null; then
     script -q -e -f -c 'exec "$QUOTA_CODEX_BRIDGE" --add-account' /dev/null
   else
     "$QUOTA_CODEX_BRIDGE" --add-account
@@ -151,13 +147,14 @@ url_pattern='https://auth\.openai\.com/oauth/authorize\?[a-zA-Z0-9._~:/?@!$&()*+
 run_bridge 2>&1 | while IFS= read -r line || [[ -n $line ]]; do
   printf '%s\n' "$line"
   if [[ $line =~ $url_pattern ]]; then
-    printf '%s' "$BASH_REMATCH" > "$QUOTA_BROWSER_DIR/url.tmp"
-    mv -f -- "$QUOTA_BROWSER_DIR/url.tmp" "$QUOTA_BROWSER_DIR/url"
+    printf '%s' "$BASH_REMATCH" > "$QUOTA_BROWSER_DIR/url.tmp.$$"
+    mv -f -- "$QUOTA_BROWSER_DIR/url.tmp.$$" "$QUOTA_BROWSER_DIR/url"
   fi
 done
 `;
 
 export async function createBrowserLogin(bridge, args, onUrl) {
+  const browserArgs = Array.isArray(args) ? args.filter(Boolean) : [];
   const directory = await mkdtemp(join(tmpdir(), 'quota-panel-'));
   const launcher = join(directory, 'open-browser');
   const urlFile = join(directory, 'url');
@@ -169,12 +166,11 @@ export async function createBrowserLogin(bridge, args, onUrl) {
     await rm(directory, { recursive: true, force: true }).catch(() => {});
   }
   try {
-    await writeFile(launcher, [
-      '#!/bin/sh',
-      `case "$1" in ${quote(authorizePrefix)}*) ;; *) exit 1 ;; esac`,
-      `exec ${args.map(quote).join(' ')} "$1" </dev/null >/dev/null 2>&1 &`,
-      '',
-    ].join('\n'), { mode: 0o700 });
+    const capture = 'if [ -n "$QUOTA_BROWSER_DIR" ]; then printf \'%s\' "$1" > "$QUOTA_BROWSER_DIR/url.tmp.$$" && mv -f -- "$QUOTA_BROWSER_DIR/url.tmp.$$" "$QUOTA_BROWSER_DIR/url"; fi';
+    const launch = browserArgs.length
+      ? `exec ${browserArgs.map(quote).join(' ')} "$1" </dev/null >/dev/null 2>&1 &` : 'exit 0';
+    await writeFile(launcher, ['#!/bin/sh', `case "$1" in ${quote(authorizePrefix)}*) ;; *) exit 1 ;; esac`,
+      capture, launch, ''].join('\n'), { mode: 0o700 });
     await symlink('open-browser', join(directory, 'xdg-open'));
     watcher = watch(directory, async (_event, filename) => {
       if (filename !== 'url') return;
@@ -182,6 +178,7 @@ export async function createBrowserLogin(bridge, args, onUrl) {
       if (!disposed && url.startsWith(authorizePrefix)) onUrl(url);
     });
     watcher.on('error', () => watcher.close());
+    const basePath = augmentPosixPath(process.env) || process.env.PATH || '/usr/bin:/bin';
     return {
       options: {
         name: 'Codex Bridge',
@@ -189,14 +186,15 @@ export async function createBrowserLogin(bridge, args, onUrl) {
         shellArgs: ['-c', terminalScript],
         env: {
           BROWSER: launcher,
-          PATH: `${directory}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+          PATH: `${directory}:${basePath}`,
           QUOTA_BROWSER_DIR: directory,
           QUOTA_CODEX_BRIDGE: bridge,
         },
       },
       open(url) {
+        if (!browserArgs.length) return Promise.reject(Object.assign(new Error('Browser unavailable'), { code: 'BROWSER_UNAVAILABLE' }));
         return new Promise((resolve, reject) => {
-          const [command, ...options] = args;
+          const [command, ...options] = browserArgs;
           const child = spawn(command, [...options, url], { detached: true, stdio: 'ignore' });
           child.once('error', reject);
           child.once('exit', code => code === 0 ? resolve() : reject(new Error('Browser launch failed')));

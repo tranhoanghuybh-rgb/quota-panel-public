@@ -1,96 +1,151 @@
-import { setupPanel, showQuota, setupManagement } from './panel.mjs';
+import { setupManagement, setupPanel, showQuota } from './panel.mjs';
+import { createHostIpc } from './panel/ipc.mjs';
+
+const CALL_TIMEOUT_MS = 30_000;
+const DIALOG_TIMEOUT_MS = 5 * 60_000;
+const RESOLVED_TYPES = new Set([
+  'probeResult', 'saveApiResult', 'backupExported', 'backupFilePicked',
+  'backupPreview', 'backupApplied', 'releaseUrlOpened', 'nativeCliAccountResult',
+]);
 
 const host = acquireVsCodeApi();
+const ipc = createHostIpc(host, window);
+const pendingCalls = new Map();
+let nextCallId = 0;
 let finishLogin;
+
 const loginLink = document.querySelector('#login-link');
 const loginUrl = document.querySelector('#login-url');
 const loginMessage = document.querySelector('#login-message');
 
-document.querySelector('#open-login').addEventListener('click', () => {
-  host.postMessage({ type: 'openLoginUrl' });
-});
-document.querySelector('#copy-login').addEventListener('click', () => {
-  host.postMessage({ type: 'copyLoginUrl' });
-});
-
-const restoreList = document.createElement('div');
-document.querySelector('#pool-list').after(restoreList);
-let latestSnapshot;
-
-function showHiddenCards(snapshot) {
-  restoreList.replaceChildren();
-  for (const id of snapshot?.hidden ?? []) {
-    const restore = document.createElement('button');
-    restore.type = 'button';
-    restore.textContent = `Hiện lại ${id}`;
-    restore.disabled = !snapshot.canWrite;
-    restore.addEventListener('click', async () => {
-      restore.disabled = true;
-      const result = await requestHost('restoreCard', snapshot.revision, { id });
-      if (result.status !== 'ok' && latestSnapshot === snapshot) {
-        restore.disabled = false;
-        loginMessage.textContent = result.message ?? '';
-      }
-    });
-    restoreList.append(restore);
-  }
-}
-
-const pending = new Map();
-let nextRequestId = 0;
-
-export function requestHost(type, revision = null, payload = {}) {
-  const channel = type.endsWith('Rule') || type === 'setRuleEnabled' ? 'rule' : 'registry';
-  pending.get(channel)?.resolve({ status: 'superseded' });
-  const requestId = String(++nextRequestId);
+function callHost(type, payload = {}, timeoutMs = CALL_TIMEOUT_MS) {
+  const callId = `c${++nextCallId}`;
   return new Promise(resolve => {
-    pending.set(channel, { requestId, type, resolve });
-    host.postMessage({ type, requestId, revision, payload });
+    const timer = timeoutMs > 0 ? setTimeout(() => {
+      if (!pendingCalls.has(callId)) return;
+      pendingCalls.delete(callId);
+      resolve({ ok: false, reason: 'timeout' });
+    }, timeoutMs) : null;
+    timer?.unref?.();
+    pendingCalls.set(callId, { resolve, timer });
+    try {
+      ipc.post({ type, callId, ...payload });
+    } catch {
+      pendingCalls.delete(callId);
+      clearTimeout(timer);
+      resolve({ ok: false, reason: 'post_failed' });
+    }
   });
 }
 
-window.addEventListener('message', ({ data }) => {
-  if (data?.type === 'hostResponse') {
-    for (const [channel, request] of pending) {
-      if (request.requestId === data.requestId && request.type === data.action) {
-        pending.delete(channel);
-        request.resolve(data);
-        break;
-      }
-    }
+function resolveCall(callId, value) {
+  if (!callId || !pendingCalls.has(callId)) return false;
+  const entry = pendingCalls.get(callId);
+  pendingCalls.delete(callId);
+  clearTimeout(entry.timer);
+  entry.resolve(value);
+  return true;
+}
+
+document.querySelector('#open-login')?.addEventListener('click', () => {
+  ipc.post({ type: 'openLoginUrl' });
+});
+document.querySelector('#copy-login')?.addEventListener('click', () => {
+  ipc.post({ type: 'copyLoginUrl' });
+});
+
+export function requestHost(type, revision = null, payload = {}) {
+  return ipc.requestHost(type, revision, payload);
+}
+
+const management = setupManagement(requestHost, {
+  requestRefresh: () => ipc.post({ type: 'ready' }),
+  setLocale: preference => ipc.post({ type: 'setLocale', preference }),
+  setAlias: (id, alias) => callHost('setAlias', { id, alias }),
+  probeApiModels: payload => callHost('probeApiModels', payload),
+  saveApiWithSecret: payload => callHost('saveApiWithSecret', payload),
+  pingWorkers: () => callHost('pingWorkers'),
+  copyDiagnostics: () => callHost('copyDiagnostics'),
+  copyAgentPrompt: (kind, missingTools = []) => callHost('copyAgentPrompt', { kind, missingTools }),
+  cleanupRule: () => callHost('cleanupRule'),
+  resetRule: () => callHost('resetRule'),
+  dismissReadyBanner: () => ipc.post({ type: 'dismissReadyBanner' }),
+  dismissToolsBanner: () => ipc.post({ type: 'dismissToolsBanner' }),
+  purgeNativeProfile: id => callHost('purgeNativeProfile', { id }),
+  addNativeCliAccount: (provider, account) => callHost('addNativeCliAccount', { payload: { provider, ...(account ? { account } : {}) } }),
+  saveAlertThresholds: thresholds => callHost('saveAlertThresholds', { payload: { thresholds } }),
+  exportConfigBackup: () => callHost('exportConfigBackup', { payload: {} }, DIALOG_TIMEOUT_MS),
+  pickBackupFile: () => callHost('pickBackupFile', { payload: {} }, DIALOG_TIMEOUT_MS),
+  previewConfigRestore: rawText => callHost('previewConfigRestore', { payload: { rawText } }),
+  applyConfigRestore: rawText => callHost('applyConfigRestore', { payload: { rawText } }),
+  checkReleaseUpdate: (force = true) => callHost('checkReleaseUpdate', { payload: { force } }),
+  dismissReleaseUpdate: version => callHost('dismissReleaseUpdate', { payload: { version } }),
+  openReleaseUrl: url => callHost('openReleaseUrl', { payload: { url } }),
+  openSupportUrl: () => callHost('openSupportUrl'),
+});
+
+function handleQuotaMessage(data) {
+  const capabilities = data.snapshot ?? {};
+  const { canLogin = true } = capabilities;
+  const addBtn = document.querySelector('#add');
+  if (addBtn) addBtn.hidden = !canLogin;
+  const deepseek = document.querySelector('#configure-deepseek');
+  if (deepseek) deepseek.hidden = capabilities.canReadBalance === false;
+  window.dispatchEvent(new Event('quota-capabilities'));
+  showQuota(capabilities.canReadQuota === false ? { ...data.quota, accounts: [] } : data.quota, { deferRender: true });
+  management.update(data.snapshot, data.quota, data.sequence);
+}
+
+ipc.onMessage(data => {
+  if (data.type === 'quota') return handleQuotaMessage(data);
+  if (data.type === 'locale') return management.setLocaleState(data);
+  if (data.type === 'aliases') return management.setAliases(data.aliases);
+  if (data.type === 'missingTools') return management.setMissingTools(data.missingTools, Boolean(data.dismissed));
+  if (data.type === 'readyBanner') return management.setReadyBanner(data.show);
+  if (data.type === 'ruleUpdated') return management.setRuleUpdated(data);
+  if (data.type === 'profilePurged') {
+    resolveCall(data.callId, data);
+    if (data.ok) ipc.post({ type: 'ready' });
     return;
   }
-  if (data.type === 'quota') {
-    const capabilities = data.snapshot ?? {};
-    const { canLogin = true } = capabilities;
-    document.querySelector('#add').hidden = !canLogin;
-    const deepseek = document.querySelector('#configure-deepseek');
-    if (deepseek) deepseek.hidden = capabilities.canReadBalance === false;
-    window.dispatchEvent(new Event('quota-capabilities'));
-    showQuota(capabilities.canReadQuota === false ? { ...data.quota, accounts: [] } : data.quota);
-    management.update(data.snapshot, data.quota, data.sequence);
-    if (latestSnapshot?.revision !== data.snapshot?.revision || latestSnapshot?.canWrite !== data.snapshot?.canWrite) {
-      latestSnapshot = data.snapshot;
-      showHiddenCards(latestSnapshot);
-    }
+  if (data.type === 'phase2State') {
+    const wasCall = resolveCall(data.callId, data);
+    management.setPhase2State(data, { silent: wasCall });
+    return;
+  }
+  if (RESOLVED_TYPES.has(data.type)) {
+    return void resolveCall(data.callId, data.type === 'probeResult' ? data.result : data);
+  }
+  if (data.type === 'pingResults') {
+    const wasCall = resolveCall(data.callId, data.results);
+    management.setPingResults(data.results, { silent: wasCall });
+    return;
+  }
+  if (data.type === 'hostNotice') {
+    resolveCall(data.callId, data);
+    management.showNotice(data);
+    return;
   }
   if (data.type === 'loginUrl') {
-    loginUrl.value = data.url ?? '';
-    if (!data.url && loginLink.contains(document.activeElement)) {
-      document.querySelector('#add').focus();
+    if (loginUrl) loginUrl.value = data.url ?? '';
+    if (!data.url && loginLink?.contains(document.activeElement)) {
+      (document.querySelector('.qp-add-btn') || document.querySelector('#qp-tab-accounts'))?.focus?.();
     }
-    loginLink.hidden = !data.url;
+    if (loginLink) loginLink.hidden = !data.url;
+    return;
   }
-  if (data.type === 'loginActionResult') loginMessage.textContent = data.message;
+  if (data.type === 'loginActionResult' && loginMessage) {
+    loginMessage.textContent = data.message;
+    return;
+  }
   if (data.type === 'addResult') {
     finishLogin?.(data.message);
     finishLogin = undefined;
   }
 });
 
-const management = setupManagement(requestHost);
 setupPanel(() => new Promise(resolve => {
   finishLogin = resolve;
-  host.postMessage({ type: 'addAccount' });
-}), 'Đang chọn trình duyệt…');
-host.postMessage({ type: 'ready' });
+  ipc.post({ type: 'addAccount' });
+}), t => t('panel.choosingBrowser'));
+ipc.post({ type: 'ready' });

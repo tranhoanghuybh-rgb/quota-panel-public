@@ -1,60 +1,33 @@
 """Native Codex worker and quota adapter."""
 
-import argparse
-import json
-import math
-import os
+import argparse, json, math, os, re, subprocess, sys
 from pathlib import Path
-import re
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 from time import monotonic, time
 from types import SimpleNamespace
 from uuid import uuid4
 
 if __package__:
-    from . import bridge_slots, bridge_state, discovery, paths, process, registry, winfs
+    from . import (bridge_budget, bridge_events, bridge_slots, bridge_state,
+                   discovery, paths, process, registry, winfs)
 else:
-    import bridge_slots
-    import bridge_state
-    import discovery
-    import paths
-    import process
-    import registry
-    import winfs
+    import bridge_budget, bridge_events, bridge_slots, bridge_state, discovery, paths, process, registry, winfs
 
-_ROLES = {
-    "arch": ("gpt-6.3-astra", "medium"),
-    "code": ("gpt-6.2-sol", "low"),
-    "ui": ("gpt-6.1-terra", "low"),
-    "fast": ("gpt-6-luna", "low"),
-}
+_ROLES = {"arch": ("gpt-6.3-astra", "medium"), "code": ("gpt-6.2-sol", "low"),
+          "ui": ("gpt-6.1-terra", "low"), "fast": ("gpt-6-luna", "low")}
 _SANDBOXES = ("read-only", "workspace-write", "danger-full-access")
 _ACCOUNT = re.compile(r"acc[1-9][0-9]{0,8}")
 _SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 _MAX_PROMPT = 2 * 1024 * 1024
 _FILE_AUTH = ["-c", 'cli_auth_credentials_store="file"']
-_SECRET_NAME = (
-    r"(?:authorization|cookie|set[-_ ]cookie|(?:openai[-_ ])?api[-_ ]key|"
-    r"access[-_ ]token|refresh[-_ ]token|id[-_ ]token|client[-_ ]secret|"
-    r"secret[-_ ]key|password|credentials?|token)"
-)
-_SECRET_KEY = re.compile(_SECRET_NAME, re.IGNORECASE)
-_SECRET_PAIR = re.compile(
-    rf"""(?i)(?<![\w-])({_SECRET_NAME}["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"?|'[^']*'?|(?:(?:bearer|basic)\s+)?[^\s,;}}\]]+)"""
-)
-_TOKEN = re.compile(
-    r"(?i)\b(?:bearer\s+[^\s,\"']+|sk-[a-z0-9_-]{4,}|"
-    r"gh[pousr]_[a-z0-9]{8,}|github_pat_[a-z0-9_]+|"
-    r"eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+)"
-)
 _QUOTA_CODES = {"usage_limit_reached", "rate_limit_exceeded", "insufficient_quota",
                 "quota_exhausted", "rate_limit_reached"}
-_QUOTA_TEXT = re.compile(r"(?i)\b(?:usage limit (?:has been )?reached|"
-                         r"you(?:'ve| have) hit your usage limit|quota exhausted)\b")
+_QUOTA_TEXT = re.compile(r"(?i)\b(?:usage[_ ]limit(?: has been)?[_ ]reached|"
+                         r"you(?:'ve| have) hit your usage limit|quota[_ ]exhausted|"
+                         r"rate_limit_exceeded|insufficient_quota)\b")
 _USAGE = dict(in_tok="input_tokens", cached_tok="cached_input_tokens",
               out_tok="output_tokens", reason_tok="reasoning_output_tokens")
+_redact = bridge_events.redact_value
 
 
 class _ArgumentParser(argparse.ArgumentParser):
@@ -88,6 +61,12 @@ def _session_id(session):
     return session
 
 
+def _check_budget(state_root, cwd, resume):
+    check = bridge_budget.check_run_budget(state_root, cwd, "codex", resume)
+    if not check.get("ok", True):
+        raise BridgeError("BUDGET_EXCEEDED", check.get("exit_code") or bridge_budget.EXIT_BUDGET_EXCEEDED)
+
+
 def _cli(home):
     command = discovery.find_codex_cli(home=home)
     if not command:
@@ -102,20 +81,6 @@ def _env(profile, temp):
                                    "TMPDIR": temp})
 
 
-def _redact(value):
-    if isinstance(value, str):
-        text = re.sub(r"\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\|$)|\[[0-?]*[ -/]*[@-~])", "", value)
-        text = re.sub(r"(?im)(\b(?:cookie|set-cookie)\s*:\s*)[^\r\n]+",
-                      r"\1[REDACTED]", text)
-        return _TOKEN.sub("[REDACTED]", _SECRET_PAIR.sub(r"\1[REDACTED]", text))
-    if isinstance(value, dict):
-        return {_redact(key): "[REDACTED]" if _SECRET_KEY.fullmatch(key) else _redact(item)
-                for key, item in value.items()}
-    if isinstance(value, list):
-        return [_redact(item) for item in value]
-    return value
-
-
 def _quota_worker(command):
     # The outer managed process owns the Job. Keep the server's stdin open until it replies.
     with subprocess.Popen(command + _FILE_AUTH + ["app-server"],
@@ -126,8 +91,7 @@ def _quota_worker(command):
             child.stdin.flush()
 
         try:
-            send({"id": 1, "method": "initialize", "params": {
-                "clientInfo": {"name": "quota-panel", "version": "1"}}})
+            send({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "quota-panel", "version": "1"}}})
             for _ in range(256):
                 line = child.stdout.readline(1_048_577)
                 if not line or len(line) > 1_048_576:
@@ -159,8 +123,7 @@ def check_codex_quota(profile_home, *, timeout_s=15.0):
             env = _env(profile, temp)
             command = [sys.executable, "-B", "-E", "-s", str(Path(__file__).resolve()),
                        "_quota-worker", *_cli(profile.parent)]
-            result = process.run_managed(command, cwd=profile, env=env,
-                                         timeout_s=_remaining(deadline),
+            result = process.run_managed(command, cwd=profile, env=env, timeout_s=_remaining(deadline),
                                          max_stdout=1_048_576, max_stderr=4096)
         if result.timed_out:
             return {"status": "timeout"}
@@ -187,18 +150,24 @@ def _exec_output(result, usage, json_output):
     data = result.stdout
     if result.truncated_stdout:
         data = data[:data.rfind(b"\n") + 1]
-    lines, session = [], None
+    lines, session, started_work = [], None, False
     stderr = result.stderr.decode("utf-8", "replace")
     quota = bool(_QUOTA_TEXT.search(stderr))
     for line in data.decode("utf-8", "replace").split("\n"):
+        if not line.strip():
+            continue
         try:
             event = json.loads(line)
             if not isinstance(event, dict):
+                started_work = True
                 continue
             cleaned = _redact(event)
         except (ValueError, RecursionError):
+            started_work = True
             continue
         kind = event.get("type")
+        if kind not in ("thread.started", "turn.started", "error", "turn.failed"):
+            started_work = True
         if kind == "thread.started":
             candidate = event.get("thread_id")
             if isinstance(candidate, str) and _SESSION.fullmatch(candidate) and candidate.casefold() != "last":
@@ -222,7 +191,7 @@ def _exec_output(result, usage, json_output):
             if isinstance(item, dict) and item.get("type") == "agent_message":
                 if isinstance(item.get("text"), str):
                     lines.append(item["text"])
-    return "\n".join(lines), _redact(stderr) if not result.truncated_stderr else "", session, quota
+    return "\n".join(lines), _redact(stderr) if not result.truncated_stderr else "", session, quota, started_work
 
 
 def _make_worktree(cwd, target, env, deadline):
@@ -244,7 +213,7 @@ def _make_worktree(cwd, target, env, deadline):
 
 def run_codex(prompt, *, cwd, profile_home, timeout_s=1800.0, plan=False,
               thinking=None, resume=None, worktree=False, sandbox=None, role="code",
-              model=None, allow_high=False, with_agents_md=None, max_tool_tokens=2000,
+              model=None, allow_high=False, with_agents_md=None, max_tool_tokens=None,
               with_user_config=False, persist=False, image=(), raw=False,
               json_output=False, worktree_dir=None):
     """Run one attempt and return sanitized output, status and usage."""
@@ -260,8 +229,9 @@ def run_codex(prompt, *, cwd, profile_home, timeout_s=1800.0, plan=False,
         raise BridgeError("INVALID_PROMPT")
     if role not in _ROLES or thinking not in (None, "low", "medium", "high"):
         raise BridgeError("INVALID_ROLE_OR_THINKING")
-    if type(max_tool_tokens) is not int or max_tool_tokens < 1:
+    if max_tool_tokens is not None and (type(max_tool_tokens) is not int or max_tool_tokens < 1):
         raise BridgeError("INVALID_TOOL_TOKEN_LIMIT")
+    max_tool_tokens = bridge_events.resolve_engine_tool_limit("codex", max_tool_tokens)
 
     cwd, profile = Path(cwd).resolve(strict=True), Path(profile_home)
     if not cwd.is_dir():
@@ -295,20 +265,23 @@ def run_codex(prompt, *, cwd, profile_home, timeout_s=1800.0, plan=False,
             target = Path(worktree_dir) if worktree_dir else profile / f"worktree-{uuid4().hex}"
             cwd = _make_worktree(cwd, target, env, deadline)
         # A rejected sandbox option is a terminal CLI error.
-        result = process.run_managed(command + args, cwd=cwd, env=env, stdin_bytes=prompt,
+        stdin_payload = bridge_events.wrap_prompt(prompt, raw=raw)
+        result = process.run_managed(command + args, cwd=cwd, env=env, stdin_bytes=stdin_payload,
                                      timeout_s=_remaining(deadline), max_stdout=8_388_608)
-    output, stderr, session, quota = _exec_output(result, usage, json_output or raw)
+    output, stderr, session, quota, started_work = _exec_output(result, usage, json_output)
+    safe_retry = False
     if result.timed_out:
         code, reason = 124, "TIMEOUT"
     elif result.returncode != 0:
         code, reason = (75, "QUOTA_EXHAUSTED") if quota else (result.returncode or 1, "CODEX_FAILED")
+        safe_retry = quota and not started_work and not result.truncated_stdout and not result.truncated_stderr
     elif result.truncated_stdout:
         code, reason = 1, "OUTPUT_LIMIT"
     else:
         code, reason = 0, None
     return dict(status="done", exit_code=code, cli_rc=result.returncode, reason=reason,
-                engine="codex", run_cwd=str(cwd), effects="unknown", safe_retry=False,
-                usage=usage, output=output, stderr=stderr, session=session)
+                engine="codex", run_cwd=str(cwd), effects="none" if safe_retry else "unknown",
+                safe_retry=safe_retry, usage=usage, output=output, stderr=stderr, session=session)
 
 
 def execute(ctx):
@@ -324,23 +297,23 @@ def execute(ctx):
                   log=str(ctx.attempt / "worker.log"), effects="none", safe_retry=False)
     try:
         if resume is not None:
-            bound = bridge_state.check_resume(ctx.roots, cwd, "codex", _session_id(resume),
-                                              ctx.deadline)
+            bound = bridge_state.check_resume(ctx.roots, cwd, "codex", _session_id(resume), ctx.deadline)
             if account not in ("auto", bound):
                 raise BridgeError("SESSION_ACCOUNT_MISMATCH")
-            account = bound
-        record["account"] = account
+            account = record["account"] = bound
+            _check_budget(ctx.roots.state, cwd, resume)
         supported = ("plan", "thinking", "resume", "worktree", "sandbox", "role", "model",
                      "allow_high", "with_agents_md", "max_tool_tokens", "with_user_config",
                      "persist", "image", "raw")
-        record.update(run_codex(
-            ctx.prompt, cwd=cwd, profile_home=_profile(ctx.roots, account),
-            timeout_s=_remaining(ctx.deadline), json_output=options.get("json", False),
-            worktree_dir=ctx.attempt / "worktree",
-            **{key: options[key] for key in supported if key in options}))
+        record.update(run_codex(ctx.prompt, cwd=cwd, profile_home=_profile(ctx.roots, account),
+                                timeout_s=_remaining(ctx.deadline), json_output=options.get("json", False),
+                                worktree_dir=ctx.attempt / "worktree",
+                                **{key: options[key] for key in supported if key in options}))
+        if record.get("exit_code") == 75 and record.get("reason") == "QUOTA_EXHAUSTED":
+            cd_id = row.get("id") or f"codex{account.removeprefix('acc')}"
+            bridge_slots.cooldown(ctx.roots, cd_id, int(os.environ.get("BRIDGE_COOLDOWN_SEC", "1800")), ctx.deadline)
         if record["session"] and (options.get("persist") or resume):
-            bridge_state.bind_session(ctx.attempt.parent.parent, record["session"], account,
-                                      ctx.deadline)
+            bridge_state.bind_session(ctx.attempt.parent.parent, record["session"], account, ctx.deadline)
     except BridgeError as error:
         record.update(exit_code=error.exit_code, reason=error.reason)
     except TimeoutError:
@@ -357,9 +330,12 @@ def login(r, account, d):
     command = _cli(r.home)
     winfs.ensure_private_dir(profile)
     with TemporaryDirectory(prefix="codex-bridge-") as temp:
-        result = process.run_managed(command + _FILE_AUTH + ["login"],
-                                     cwd=profile, env=_env(profile, temp), timeout_s=_remaining(d))
-    return 124 if result.timed_out else result.returncode if result.returncode is not None else 1
+        try:
+            result = subprocess.run(command + _FILE_AUTH + ["login"],
+                                    cwd=profile, env=_env(profile, temp), timeout=_remaining(d))
+        except subprocess.TimeoutExpired:
+            return 124
+    return result.returncode if result.returncode is not None else 1
 
 
 def _accounts(r, account):
@@ -382,7 +358,7 @@ def _parser():
     parser.add_argument("--sandbox", choices=_SANDBOXES)
     parser.add_argument("--model")
     parser.add_argument("--resume")
-    parser.add_argument("--max-tool-tokens", type=int, default=2000)
+    parser.add_argument("--max-tool-tokens", type=int, default=None)
     parser.add_argument("-i", "--image", action="append", default=[])
     for flag in ("plan", "allow-high", "worktree", "raw", "json", "with-user-config", "persist"):
         parser.add_argument("--" + flag, action="store_true")
@@ -410,6 +386,7 @@ def _main(options):
         if account not in ("auto", bound):
             raise BridgeError("SESSION_ACCOUNT_MISMATCH")
         account = bound
+        _check_budget(r.state, cwd, resume)
     if options["add_account"]:
         _cli(r.home)
         index = 1
@@ -432,14 +409,14 @@ def _main(options):
         if key not in ("", "codex") and not _ACCOUNT.fullmatch(key) and not re.fullmatch(
                 r"codex[1-9][0-9]{0,8}", key):
             raise BridgeError("INVALID_COOLDOWN_KEY")
-        bridge_slots.reset(r, "codex", deadline)
+        target = f"codex{key[3:]}" if _ACCOUNT.fullmatch(key) else (key or "codex")
+        bridge_slots.reset(r, target, deadline)
         return 0
 
     accounts = list(_accounts(r, account))
     if options["status"]:
         print(json.dumps([dict(account=item, **check_codex_quota(
-            _profile(r, item), timeout_s=min(15.0, _remaining(deadline))))
-                          for item, _ in accounts]))
+            _profile(r, item), timeout_s=min(15.0, _remaining(deadline)))) for item, _ in accounts]))
         return 0
     _cli(r.home)
     source, prompt = options.pop("file"), options.pop("prompt")
@@ -460,7 +437,6 @@ def _main(options):
 
     with bridge_slots.acquire(r, [row], deadline):
         run = bridge_state.start_run(r, cwd, "codex", deadline)
-        print(f"BRIDGE_RUN={run}", file=sys.stderr)
         attempt = bridge_state.new_attempt(run, 1, account, cwd, deadline)
         # Reserve part of the same deadline to finalize state and release the lease.
         attempt_deadline = deadline - min(0.5, _remaining(deadline) / 5)
@@ -475,10 +451,7 @@ def _main(options):
     if result["reason"]:
         print(f"[codex-bridge] {result['reason']}", file=sys.stderr)
     if "usage" in result:
-        usage = result["usage"]
-        print(f"[codex:{account} | turns={usage['turns']} | in={usage['in_tok']} "
-              f"(cached={usage['cached_tok']}) | out={usage['out_tok']} "
-              f"(reason={usage['reason_tok']})]", file=sys.stderr)
+        print(bridge_events.format_usage_line("codex", account, result["usage"]), file=sys.stderr)
     return result["exit_code"]
 
 
@@ -491,6 +464,9 @@ def main(argv):
     except KeyboardInterrupt:
         return 130
     except BridgeError as error:
+        print(f"[codex-bridge] {error.reason}", file=sys.stderr)
+        return error.exit_code
+    except bridge_slots.SlotUnavailableError as error:
         print(f"[codex-bridge] {error.reason}", file=sys.stderr)
         return error.exit_code
     except TimeoutError:

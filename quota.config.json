@@ -21,6 +21,18 @@
         "cacheHit": 0.003,
         "output": 0.35,
         "cacheWrite": 0.1
+      },
+      "deepseek-chat": {
+        "inputIncludesCache": true,
+        "cacheMiss": 0.27,
+        "cacheHit": 0.07,
+        "output": 1.1
+      },
+      "deepseek-reasoner": {
+        "inputIncludesCache": true,
+        "cacheMiss": 0.55,
+        "cacheHit": 0.14,
+        "output": 2.19
       }
     },
     "openai-compatible": {
@@ -29,6 +41,90 @@
         "cacheMiss": 0.1,
         "cacheHit": 0.003,
         "output": 0.35
+      }
+    },
+    "openai": {
+      "gpt-4.1": {
+        "inputIncludesCache": true,
+        "cacheMiss": 2.0,
+        "cacheHit": 0.5,
+        "output": 8.0
+      },
+      "gpt-4.1-mini": {
+        "inputIncludesCache": true,
+        "cacheMiss": 0.4,
+        "cacheHit": 0.1,
+        "output": 1.6
+      },
+      "gpt-4o": {
+        "inputIncludesCache": true,
+        "cacheMiss": 2.5,
+        "cacheHit": 1.25,
+        "output": 10.0
+      },
+      "gpt-4o-mini": {
+        "inputIncludesCache": true,
+        "cacheMiss": 0.15,
+        "cacheHit": 0.075,
+        "output": 0.6
+      },
+      "o3-mini": {
+        "inputIncludesCache": true,
+        "cacheMiss": 1.1,
+        "cacheHit": 0.55,
+        "output": 4.4
+      }
+    },
+    "anthropic": {
+      "claude-sonnet-4-5": {
+        "inputIncludesCache": false,
+        "cacheMiss": 3.0,
+        "cacheHit": 0.3,
+        "cacheWrite": 3.75,
+        "output": 15.0
+      },
+      "claude-3-7-sonnet": {
+        "inputIncludesCache": false,
+        "cacheMiss": 3.0,
+        "cacheHit": 0.3,
+        "cacheWrite": 3.75,
+        "output": 15.0
+      },
+      "claude-3-5-haiku": {
+        "inputIncludesCache": false,
+        "cacheMiss": 0.8,
+        "cacheHit": 0.08,
+        "cacheWrite": 1.0,
+        "output": 4.0
+      }
+    },
+    "gemini": {
+      "gemini-2.5-pro": {
+        "inputIncludesCache": true,
+        "cacheMiss": 1.25,
+        "cacheHit": 0.3125,
+        "output": 10.0
+      },
+      "gemini-2.5-flash": {
+        "inputIncludesCache": true,
+        "cacheMiss": 0.15,
+        "cacheHit": 0.0375,
+        "output": 0.6
+      }
+    },
+    "openrouter": {
+      "deepseek/deepseek-chat": {
+        "inputIncludesCache": true,
+        "cacheMiss": 0.27,
+        "cacheHit": 0.07,
+        "output": 1.1
+      },
+      "anthropic/claude-sonnet-4.5": {
+        "inputIncludesCache": false,
+        "cacheMiss": 3.0,
+        "cacheHit": 0.3,
+        "cacheWrite": 3.75,
+        "output": 15.0
       }
     }
   }

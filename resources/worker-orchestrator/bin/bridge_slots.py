@@ -1,20 +1,14 @@
 """Shared native bridge leases. All slot mutations hold the scheduler lock."""
 from contextlib import contextmanager
-import fcntl
-import json
-import os
+import fcntl, json, os, re, secrets, shutil, stat, sys, time
 from pathlib import Path
-import re
-import secrets
-import sys
-import time
 
-from bridge_pools import card_rows, load_snapshot
-from bridge_state import atomic, read
+import bridge_platform
+from bridge_pools import _sibling, card_rows, load_snapshot
+from bridge_state import atomic, read, state_root
 
-ROOT = Path.home() / ".local/state/agent-bridge"
+ROOT = state_root()
 SLOTS = ROOT / "slots"
-BOOT = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
 NATIVE_LIMITS = {"codex": 4, "cline": 2}
 
 
@@ -30,15 +24,27 @@ def locked():
 
 
 def identity(pid):
-    try:
-        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-    except (FileNotFoundError, ProcessLookupError):
-        return None
-    return [pid, fields[19]] if fields[0] not in ("Z", "X") else None
+    ident = bridge_platform.proc_identity(pid)
+    return [ident[1], ident[2]] if ident is not None else None
 
 
 def alive(process):
     return identity(process[0]) == process
+
+
+def _remove_slot_dir(slot):
+    if slot.is_symlink() or not slot.is_dir():
+        return
+    fd = os.open(slot, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for name in os.listdir(fd):
+            if stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+                shutil.rmtree(slot / name)
+            else:
+                os.unlink(name, dir_fd=fd)
+    finally:
+        os.close(fd)
+    slot.rmdir()
 
 
 def reap(resource):
@@ -46,18 +52,12 @@ def reap(resource):
     for slot in (SLOTS / resource).glob("[0-9]*"):
         if not slot.name.isdecimal():
             continue
-        owner_file = slot / "owner.json"
         try:
-            owner = read(owner_file)
-        except FileNotFoundError:
-            # Creation and registration share this lock, so an empty slot is abandoned.
-            slot.rmdir()
-            continue
-        if owner["boot"] == BOOT and any(alive(p) for p in [owner["owner"], *owner["children"]]):
-            busy.add(int(slot.name))
-        else:
-            owner_file.unlink()
-            slot.rmdir()
+            owner = read(slot / "owner.json")
+            live = owner["boot"] == bridge_platform.boot_id() and any(alive(p) for p in [owner["owner"], *owner["children"]])
+        except (FileNotFoundError, ValueError, KeyError, TypeError):
+            live = False
+        busy.add(int(slot.name)) if live else _remove_slot_dir(slot)
     return busy
 
 
@@ -68,12 +68,9 @@ def capacities(snapshot):
 
 
 def pool(resource):
-    if re.fullmatch(r"codex-acc[1-9][0-9]*", resource):
-        return "codex"
-    if resource == "cline":
-        return "cline"
-    if re.fullmatch(r"api-[a-z0-9][a-z0-9-]*", resource):
-        return resource[4:]
+    if re.fullmatch(r"codex-acc[1-9][0-9]*", resource): return "codex"
+    if resource == "cline": return "cline"
+    if re.fullmatch(r"api-[a-z0-9][a-z0-9-]*", resource): return resource[4:]
     raise ValueError("invalid slot resource")
 
 
@@ -92,6 +89,7 @@ def cooling(resource):
 def scheduler_rows(snapshot):
     limits = capacities(snapshot)
     cli = Path.home() / ".local/bin"
+    np = _sibling("native_profiles")
     for card in card_rows(snapshot):
         if card["hidden"]:
             continue
@@ -104,12 +102,21 @@ def scheduler_rows(snapshot):
             resource = f"codex-{card['resources'][0]['aliases'][0]}"
         elif card_id == "cline":
             resource = "cline"
+        elif engine in ("claude", "gemini"):
+            cd_key = f"{engine}-{card['resources'][0]['aliases'][0]}"
+            if not os.access(cli / f"{engine}-bridge", os.X_OK) or (np and np.find_cli_binary(engine, home=Path.home()) is None):
+                reason = reason or "native-cli-unavailable"
+            remaining = np.read_cooldown(np.default_cooldown_dir(Path.home()), cd_key) if np else cooldown_remaining(cd_key)
+            status = "UNAVAILABLE" if reason else ("COOLDOWN" if remaining else "READY")
+            yield dict(engine=engine, id=card_id, pool=name, status=status, cooldown_remaining_seconds=remaining,
+                       load=0, capacity=card["max_parallel"], reason=reason or ("quota" if status == "COOLDOWN" else None)), None, None
+            continue
         else:
             if reason != "disabled":
                 reason = "native-profile-unavailable"
         if engine != "openai-compatible" and (
                 not os.access(cli / f"{engine}-bridge", os.X_OK)
-                or (engine == "cline" and not os.access(cli / "cline", os.X_OK))):
+                or (engine == "cline" and bridge_platform.find_cline_cli(Path.home()) is None)):
             reason = reason or "native-cli-unavailable"
 
         capacity = limits.get(name, card["max_parallel"]) if resource else 0
@@ -165,7 +172,7 @@ def acquire(pid, run, seq, deadline, resources, nonce=None, selection=None):
                 slot = SLOTS / resource / str(index)
                 slot.parent.mkdir(mode=0o700, exist_ok=True)
                 slot.mkdir(mode=0o700)
-                atomic(slot / "owner.json", dict(owner=supervisor, boot=BOOT, run=run, seq=seq,
+                atomic(slot / "owner.json", dict(owner=supervisor, boot=bridge_platform.boot_id(), run=run, seq=seq,
                                                 nonce=nonce, children=[], acquired_at=time.monotonic()))
                 lease = resource, index, nonce
                 return (lease, 0) if selection is None else (lease, 0, snapshot["pools"][pool(resource)])
@@ -183,7 +190,7 @@ def lease_owner(lease, run, seq):
         raise ValueError("invalid slot lease")
     path = SLOTS / resource / str(index) / "owner.json"
     owner = read(path)
-    if (owner["boot"], owner["run"], owner["seq"], owner["nonce"]) != (BOOT, run, seq, nonce):
+    if (owner["boot"], owner["run"], owner["seq"], owner["nonce"]) != (bridge_platform.boot_id(), run, seq, nonce):
         raise ValueError("stale slot lease")
     return path, owner
 
@@ -224,8 +231,7 @@ def release(lease, run, seq, pid, attempt=None):
             timing = read(attempt / "slot.json")
             timing["released_at"] = time.monotonic()
             atomic(attempt / "slot.json", timing)
-        path.unlink()
-        path.parent.rmdir()
+        _remove_slot_dir(path.parent)
 
 
 def deadline_for(duration):
@@ -277,7 +283,7 @@ def main(action, *args):
     if action == "spawn":
         timeout, *command = rest
         wrapper = [sys.executable, "-B", __file__, "child", supplied, run, seq, str(attempt)]
-        rest = ["timeout", "--foreground", "--signal=TERM", "--kill-after=5", timeout, *wrapper, *command]
+        rest = [*bridge_platform.timeout_prefix(timeout), *wrapper, *command]
     elif lease[0] == "cline":
         (attempt / "cli.pid").write_text(f"{os.getpid()}\n")
     os.execvp(rest[0], rest)

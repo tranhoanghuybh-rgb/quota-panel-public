@@ -12,6 +12,8 @@ const MINUTE = 60_000;
 const TTL = 5 * MINUTE;
 const MAX_AGE = 30 * MINUTE;
 const MANUAL_INTERVAL = 30_000;
+const MAX_RETRY_AFTER_MS = 86_400_000;
+const VALID_SECRET = /^[\x21-\x7e]+$/;
 const TERMINAL = new Set(['auth', 'forbidden', 'missing', 'disabled', 'stale']);
 const RETRYABLE = new Set(['offline', 'limited', 'invalid']);
 const AMOUNT = /^-?[0-9]+(?:\.[0-9]+)?$/;
@@ -58,9 +60,9 @@ function checkedBalance(reply) {
 
 function retryAfterMs(value, now) {
   if (!value || value.length > 128) return undefined;
-  if (/^\d+$/.test(value)) return Math.min(Number(value), 10 ** 12) * 1000;
+  if (/^\d+$/.test(value)) return Math.min(Number(value) * 1000, MAX_RETRY_AFTER_MS);
   const time = Date.parse(value);
-  return Number.isFinite(time) ? Math.max(0, time - now()) : undefined;
+  return Number.isFinite(time) ? Math.min(Math.max(0, time - now()), MAX_RETRY_AFTER_MS) : undefined;
 }
 
 // Direct transport for the host's balance reader, which owns caching and retry state.
@@ -68,6 +70,7 @@ export async function readDirectBalance({ getSecret, now = Date.now, fetchImpl =
   try {
     const secret = await getSecret();
     if (!secret) return status('missing');
+    if (typeof secret !== 'string' || !VALID_SECRET.test(secret)) return status('auth');
     const response = await fetchImpl(BALANCE_URL, {
       method: 'GET',
       headers: { Authorization: `Bearer ${secret}` },
@@ -181,7 +184,7 @@ export function createBalanceReader({ bridge = requestBalance, now = Date.now, r
         entry.failures = Math.min(entry.failures + 1, 6);
         const delay = Math.min(MAX_AGE, MINUTE * 2 ** (entry.failures - 1) * (1 + 0.2 * random()));
         const retryAfter = state === 'limited' && Number.isSafeInteger(reply.retryAfterMs)
-          ? reply.retryAfterMs : 0;
+          ? Math.min(Math.max(0, reply.retryAfterMs), MAX_RETRY_AFTER_MS) : 0;
         entry.retryAt = time + Math.max(delay, retryAfter);
       }
     }

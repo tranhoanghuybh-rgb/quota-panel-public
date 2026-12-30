@@ -1,8 +1,8 @@
 {
   "name": "quota-panel",
-  "displayName": "Quota tài khoản",
-  "description": "Theo dõi trạng thái Worker Bridge, quota Codex và mức sử dụng Cline.",
-  "version": "1.0.3",
+  "displayName": "%displayName%",
+  "description": "%description%",
+  "version": "1.2.0",
   "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
   "publisher": "quota-panel",
@@ -11,7 +11,8 @@
     "vscode": "^1.104.0"
   },
   "extensionKind": [
-    "ui"
+    "ui",
+    "workspace"
   ],
   "main": "./dist/extension.cjs",
   "activationEvents": [
@@ -25,7 +26,7 @@
       "activitybar": [
         {
           "id": "quota-panel",
-          "title": "Quota tài khoản",
+          "title": "%viewContainer.title%",
           "icon": "src/activity.svg"
         }
       ]
@@ -34,7 +35,7 @@
       "quota-panel": [
         {
           "id": "quota-panel.accounts",
-          "name": "Quota tài khoản",
+          "name": "%view.accounts.name%",
           "type": "webview"
         }
       ]
@@ -42,43 +43,67 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/tranhoanghuybh-rgb/quota-panel.git"
+    "url": "https://github.com/tranhoanghuybh-rgb/quota-panel-public.git"
   },
   "files": [
     "LICENSE",
+    "package.nls.json",
+    "package.nls.vi.json",
     "dist/extension.cjs",
     "dist/panel-vscode.html",
     "src/activity.svg",
     "quota.config.json",
+    "resources/worker-orchestrator/bin/anthropic_adapter.py",
     "resources/worker-orchestrator/bin/api-bridge",
+    "resources/worker-orchestrator/bin/bridge_budget.py",
+    "resources/worker-orchestrator/bin/bridge_platform.py",
     "resources/worker-orchestrator/bin/bridge_pools.py",
     "resources/worker-orchestrator/bin/bridge_slots.py",
     "resources/worker-orchestrator/bin/bridge_state.py",
+    "resources/worker-orchestrator/bin/claude-bridge",
     "resources/worker-orchestrator/bin/cline-bridge",
+    "resources/worker-orchestrator/bin/cline_profiles.py",
     "resources/worker-orchestrator/bin/codex-bridge",
+    "resources/worker-orchestrator/bin/gemini-bridge",
+    "resources/worker-orchestrator/bin/native_profiles.py",
+    "resources/worker-orchestrator/bin/orch",
+    "resources/worker-orchestrator/bin/repo-map",
+    "resources/worker-orchestrator/bin/repo_map.mjs",
     "resources/worker-orchestrator/bin/worker-bridge",
     "resources/worker-orchestrator/rule/worker-orchestrator.md",
+    "resources/worker-orchestrator/skill/worker-orchestrator-playbook/SKILL.md",
     "resources/worker-orchestrator/install.sh",
     "resources/worker-orchestrator/manifest.json",
+    "resources/worker-orchestrator/windows/SKILL.md",
+    "resources/worker-orchestrator/windows/anthropic_adapter.py",
     "resources/worker-orchestrator/windows/api_bridge.py",
+    "resources/worker-orchestrator/windows/bridge_budget.py",
+    "resources/worker-orchestrator/windows/bridge_events.py",
     "resources/worker-orchestrator/windows/bridge_pools.py",
     "resources/worker-orchestrator/windows/bridge_slots.py",
     "resources/worker-orchestrator/windows/bridge_state.py",
+    "resources/worker-orchestrator/windows/claude_bridge.py",
     "resources/worker-orchestrator/windows/cline_bridge.py",
+    "resources/worker-orchestrator/windows/cline_profiles.py",
     "resources/worker-orchestrator/windows/codex_bridge.py",
     "resources/worker-orchestrator/windows/credentials.py",
     "resources/worker-orchestrator/windows/discovery.py",
+    "resources/worker-orchestrator/windows/gemini_bridge.py",
     "resources/worker-orchestrator/windows/launch.py",
     "resources/worker-orchestrator/windows/lease.py",
     "resources/worker-orchestrator/windows/locks.py",
+    "resources/worker-orchestrator/windows/native_profiles.py",
+    "resources/worker-orchestrator/windows/orch.py",
     "resources/worker-orchestrator/windows/paths.py",
     "resources/worker-orchestrator/windows/process.py",
     "resources/worker-orchestrator/windows/receipt.py",
     "resources/worker-orchestrator/windows/registry.py",
+    "resources/worker-orchestrator/windows/repo_map.py",
     "resources/worker-orchestrator/windows/routing.py",
     "resources/worker-orchestrator/windows/rpc.py",
     "resources/worker-orchestrator/windows/rule.py",
     "resources/worker-orchestrator/windows/setup.py",
+    "resources/worker-orchestrator/windows/skill_deploy.py",
     "resources/worker-orchestrator/windows/sync.py",
     "resources/worker-orchestrator/windows/winfs.py",
     "resources/worker-orchestrator/windows/worker-orchestrator.md",
@@ -87,7 +112,10 @@
   ],
   "scripts": {
     "build": "node src/build.mjs",
-    "build:vsix": "node src/build.mjs --vsix && vsce package --no-dependencies --allow-missing-repository --out dist/quota-panel.vsix"
+    "build:vsix": "node src/build.mjs --vsix && vsce package --no-dependencies --allow-missing-repository --out dist/quota-panel.vsix",
+    "test": "node --test src/*.test.mjs",
+    "gates": "node scripts/run-gates.mjs --all",
+    "hooks:install": "node scripts/install-hooks.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "1.7.5",

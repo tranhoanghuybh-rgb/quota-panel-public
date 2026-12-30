@@ -22,8 +22,7 @@ def _has_cap(row, cap):
 
 def _is_api(row):
     return (row.get("chat_only") is True or _has_cap(row, "chat_only")
-            or any(row.get(key) in ("api", "openai-compatible")
-                   for key in ("id", "pool", "engine")))
+            or row.get("engine") in ("api", "openai-compatible"))
 
 
 def _blocked(context):

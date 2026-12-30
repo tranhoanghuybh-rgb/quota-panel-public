@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import { homedir } from 'node:os';
 import { posix, win32 } from 'node:path';
+import { augmentPosixPath, resolvePosixCodexBinary } from './platform-paths.mjs';
 
 export function codexProfileNumber(id) {
   const match = typeof id === 'string' && /^codex([1-9]\d*)$/.exec(id);
@@ -15,7 +16,7 @@ export function createPlatform({ platform = process.platform, arch = process.arc
   const pathApi = isWindows ? win32 : posix;
   const { join } = pathApi;
   const editors = ['.vscode', '.antigravity', '.antigravity-ide', '.vscode-oss'];
-  const envValue = name => env[Object.keys(env).find(key => key.toUpperCase() === name)];
+  const envValue = name => env[Object.keys(env).find(key => key.toUpperCase() === name.toUpperCase())];
 
   function directories(root) {
     try {
@@ -42,7 +43,7 @@ export function createPlatform({ platform = process.platform, arch = process.arc
     try {
       if (isWindows) return filesystem.statSync(file).isFile();
       filesystem.accessSync(file, fs.constants.X_OK);
-      return true;
+      return typeof filesystem.statSync === 'function' ? filesystem.statSync(file).isFile() : true;
     } catch {
       return false;
     }
@@ -57,11 +58,7 @@ export function createPlatform({ platform = process.platform, arch = process.arc
   function resolveCodexBinary() {
     const home = homeDir();
     if (!isWindows) {
-      if (executable(env.CODEX_BIN_OVERRIDE)) return { command: env.CODEX_BIN_OVERRIDE, args: [] };
-      const extensions = editors.flatMap(directory => filesystem.globSync(join(home, directory,
-        'extensions', 'openai.chatgpt-*', 'bin', 'linux-x86_64', 'codex')))
-        .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
-      return { command: extensions.reverse().find(executable) ?? 'codex', args: [] };
+      return resolvePosixCodexBinary({ platform, arch, home, env, editors, filesystem, executable });
     }
 
     const paths = pathDirectories();
@@ -104,9 +101,16 @@ export function createPlatform({ platform = process.platform, arch = process.arc
   }
 
   function safeEnv() {
-    if (!isWindows) return { ...env };
+    if (!isWindows) {
+      const cleaned = Object.fromEntries(
+        Object.entries(env).filter(([key]) => !/^PYTHON/i.test(key)),
+      );
+      return { ...cleaned, PATH: augmentPosixPath(env, { platform, home: homeDir(), filesystem }) };
+    }
     const allowed = ['SYSTEMROOT', 'WINDIR', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH',
-      'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'TEMP', 'TMP', 'LANG'];
+      'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'TEMP', 'TMP', 'LANG',
+      'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'ComSpec',
+      'npm_config_prefix', 'CLAUDE_BIN_OVERRIDE', 'GEMINI_BIN_OVERRIDE'];
     const selected = allowed.flatMap(name => {
       const value = envValue(name);
       return typeof value === 'string' ? [[name, value]] : [];
@@ -129,7 +133,7 @@ export function createPlatform({ platform = process.platform, arch = process.arc
   }
 
   return {
-    isWindows, pathApi, homeDir, codexProfiles, resolveCodexBinary, safeEnv,
+    platform, isWindows, pathApi, homeDir, codexProfiles, resolveCodexBinary, safeEnv,
     clineDataDir: () => join(homeDir(), '.cline', 'data'),
     antigravityDaemonDir: () => join(homeDir(), '.gemini', 'antigravity', 'daemon'),
     agentBridgeRoot,

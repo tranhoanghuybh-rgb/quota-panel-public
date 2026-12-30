@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""POSIX CLI to inspect or toggle the Worker Orchestrator rule."""
+from contextlib import ExitStack, suppress
+import ctypes
+from datetime import datetime
+import errno
+import fcntl
+import hashlib
+import json
+import os
+import secrets
+import stat
+import sys
+
+sys.dont_write_bytecode = True
+GROUP, RULES = ".config/agent-bridge", ".gemini/config/rules"
+ACTIVE, DISABLED = "worker-orchestrator.md", "rule.disabled.md"
+LIMIT, DIR_FLAGS = 1024 * 1024, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+USAGE = "Usage: orch [status | on | off] [--json] [-h|--help]"
+
+def open_dir(stack, parent, path, uid, create=False):
+    for idx, name in enumerate(path.split("/")):
+        if create:
+            with suppress(FileExistsError):
+                os.mkdir(name, 0o700, dir_fd=parent)
+                os.fsync(parent)
+        try:
+            child = os.open(name, DIR_FLAGS, dir_fd=parent)
+        except FileNotFoundError:
+            if create:
+                raise
+            return None
+        stack.callback(os.close, child)
+        info = os.fstat(child)
+        if info.st_uid != uid or (info.st_mode & (0o022 if idx == path.count("/") else 0o002)):
+            raise ValueError("Unsafe rule directory")
+        parent = child
+    return parent
+
+def read_file(parent, name, uid):
+    if parent is None:
+        return None
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as src:
+        info = os.fstat(src.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_nlink != 1 or (info.st_mode & 0o022):
+            raise ValueError("Unsafe rule file")
+        if len(data := src.read(LIMIT + 1)) > LIMIT:
+            raise ValueError("Rule is too large")
+        return data
+
+def read_rule(rule_dir, group_dir, uid):
+    cur, parked = read_file(rule_dir, ACTIVE, uid), read_file(group_dir, DISABLED, uid)
+    state = ("conflict" if cur is not None and parked is not None else
+             "enabled" if cur is not None else "disabled" if parked is not None else "missing")
+    data = cur if state == "enabled" else parked if state == "disabled" else None
+    digest = hashlib.sha256(state.encode("utf-8"))
+    for raw in (cur, parked):
+        digest.update(b"-" if raw is None else len(raw).to_bytes(8, "big") + raw)
+    if data is not None:
+        data.decode("utf-8")
+    return {"state": state, "revision": digest.hexdigest()}, data
+
+def rename_exclusive(src_dir, src, dst_dir, dst):
+    fn = None if sys.platform == "darwin" else getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if fn is not None:
+        fn.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+        fn.restype = ctypes.c_int
+        if fn(src_dir, os.fsencode(src), dst_dir, os.fsencode(dst), 1) == 0:
+            return
+        code = ctypes.get_errno()
+        if code in (errno.EXDEV, errno.EEXIST):
+            raise ValueError("Rule conflict" if code == errno.EEXIST else "Rule paths are on different devices")
+        if code not in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
+            raise OSError(code, "Rule rename failed")
+    try:
+        os.link(src, dst, src_dir_fd=src_dir, dst_dir_fd=dst_dir, follow_symlinks=False)
+    except OSError as err:
+        if err.errno in (errno.EEXIST, errno.EXDEV):
+            raise ValueError("Rule conflict" if err.errno == errno.EEXIST else "Rule paths are on different devices") from err
+        raise
+    try:
+        os.unlink(src, dir_fd=src_dir)
+    except OSError:
+        with suppress(OSError):
+            os.unlink(dst, dir_fd=dst_dir)
+        raise
+
+def write_atomic(parent, name, data, exclusive=False):
+    tmp = ".rule-" + secrets.token_hex(16)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+    try:
+        with os.fdopen(fd, "wb") as dst:
+            dst.write(data)
+            dst.flush()
+            os.fsync(dst.fileno())
+        if exclusive:
+            rename_exclusive(parent, tmp, parent, name)
+        else:
+            os.replace(tmp, name, src_dir_fd=parent, dst_dir_fd=parent)
+        os.fsync(parent)
+    finally:
+        with suppress(FileNotFoundError):
+            os.unlink(tmp, dir_fd=parent)
+
+def toggle_rule(src_dir, src, dst_dir, dst, data):
+    if os.fstat(src_dir).st_dev != os.fstat(dst_dir).st_dev:
+        raise ValueError("Rule paths are on different devices")
+    base = f"{src}.bak.{datetime.now().strftime('%Y%m%d-%H%M')}"
+    for idx in range(1000):
+        try:
+            write_atomic(src_dir, base if idx == 0 else f"{base}-{idx}", data, exclusive=True)
+            break
+        except (FileExistsError, ValueError) as err:
+            if isinstance(err, ValueError) and str(err) != "Rule conflict":
+                raise
+    else:
+        raise ValueError("Could not allocate unique rule backup")
+    write_atomic(src_dir, src + ".bak", data)
+    rename_exclusive(src_dir, src, dst_dir, dst)
+    os.fsync(src_dir)
+    os.fsync(dst_dir)
+
+def _open_locked(stack, root, uid, writing):
+    group_dir = open_dir(stack, root, GROUP, uid, create=writing)
+    if group_dir is not None:
+        fcntl.flock(group_dir, fcntl.LOCK_EX if writing else fcntl.LOCK_SH)
+    rule_dir = open_dir(stack, root, RULES, uid)
+    snap, data = read_rule(rule_dir, group_dir, uid)
+    if group_dir is None and (group_dir := open_dir(stack, root, GROUP, uid)) is not None:
+        fcntl.flock(group_dir, fcntl.LOCK_SH)
+        rule_dir = open_dir(stack, root, RULES, uid)
+        snap, data = read_rule(rule_dir, group_dir, uid)
+    return group_dir, rule_dir, snap, data
+
+def _res(action, ok, snap=None, changed=False, paths=None, error=None):
+    out = {"ok": ok, "action": action, "state": snap["state"] if snap else None,
+           "changed": changed, "revision": snap["revision"] if snap else None}
+    return {**out, "activePath": paths[0], "disabledPath": paths[1]} if ok else {**out, "error": error}
+
+def run_orch(action):
+    uid, home = os.getuid(), os.path.expanduser("~")
+    paths, writing = (os.path.join(home, RULES, ACTIVE), os.path.join(home, GROUP, DISABLED)), action != "status"
+    try:
+        with ExitStack() as stack:
+            root = os.open(home, DIR_FLAGS)
+            stack.callback(os.close, root)
+            if os.fstat(root).st_uid != uid:
+                raise ValueError("Unsafe rule home")
+            group_dir, rule_dir, snap, data = _open_locked(stack, root, uid, writing)
+            state = snap["state"]
+            if writing and state in ("conflict", "missing"):
+                return _res(action, False, snap, error="Rule conflict" if state == "conflict" else "Rule is missing")
+            if not writing or (action == "on") == (state == "enabled"):
+                return _res(action, True, snap, False, paths)
+            if action == "on" and rule_dir is None:
+                rule_dir = open_dir(stack, root, RULES, uid, create=True)
+            move = (group_dir, DISABLED, rule_dir, ACTIVE) if action == "on" else (rule_dir, ACTIVE, group_dir, DISABLED)
+            toggle_rule(*move, data)
+            return _res(action, True, read_rule(rule_dir, group_dir, uid)[0], True, paths)
+    except (UnicodeError, ValueError, OSError) as err:
+        msg = ("Invalid rule UTF-8" if isinstance(err, UnicodeError) else
+               str(err) if isinstance(err, ValueError) else (err.strerror or "Rule filesystem operation failed"))
+        return _res(action, False, error=msg)
+
+def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):
+        getattr(stream, "reconfigure", lambda **_: None)(encoding="utf-8", errors="replace")
+    action, as_json = None, False
+    for arg in (sys.argv[1:] if argv is None else argv):
+        if arg in ("-h", "--help"):
+            print(USAGE)
+            return 0
+        if arg == "--json":
+            as_json = True
+        elif arg in ("status", "on", "off") and action is None:
+            action = arg
+        else:
+            print(f"orch: Unknown argument: {arg}\n{USAGE}", file=sys.stderr)
+            return 2
+    res = run_orch(action or "status")
+    if as_json:
+        print(json.dumps(res, ensure_ascii=False))
+    else:
+        suffix = " (unchanged)" if action and action != "status" and not res["changed"] else ""
+        msg = f"orchestrator: {res['state']}{suffix}" if res["ok"] else f"orch: {res['error']}"
+        print(msg, file=sys.stdout if res["ok"] else sys.stderr)
+    return 0 if res["ok"] else 1
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,229 @@
+{
+  "version": 1,
+  "pairs": [
+    {
+      "source": "worker-orchestrator/bin/anthropic_adapter.py",
+      "target": "resources/worker-orchestrator/bin/anthropic_adapter.py"
+    },
+    {
+      "source": "worker-orchestrator/bin/api-bridge",
+      "target": "resources/worker-orchestrator/bin/api-bridge"
+    },
+    {
+      "source": "worker-orchestrator/bin/bridge_budget.py",
+      "target": "resources/worker-orchestrator/bin/bridge_budget.py"
+    },
+    {
+      "source": "worker-orchestrator/bin/bridge_platform.py",
+      "target": "resources/worker-orchestrator/bin/bridge_platform.py"
+    },
+    {
+      "source": "worker-orchestrator/bin/bridge_pools.py",
+      "target": "resources/worker-orchestrator/bin/bridge_pools.py"
+    },
+    {
+      "source": "worker-orchestrator/bin/bridge_slots.py",
+      "target": "resources/worker-orchestrator/bin/bridge_slots.py"
+    },
+    {
+      "source": "worker-orchestrator/bin/bridge_state.py",
+      "target": "resources/worker-orchestrator/bin/bridge_state.py"
+    },
+    {
+      "source": "worker-orchestrator/bin/claude-bridge",
+      "target": "resources/worker-orchestrator/bin/claude-bridge"
+    },
+    {
+      "source": "worker-orchestrator/bin/cline-bridge",
+      "target": "resources/worker-orchestrator/bin/cline-bridge"
+    },
+    {
+      "source": "worker-orchestrator/bin/cline_profiles.py",
+      "target": "resources/worker-orchestrator/bin/cline_profiles.py"
+    },
+    {
+      "source": "worker-orchestrator/bin/codex-bridge",
+      "target": "resources/worker-orchestrator/bin/codex-bridge"
+    },
+    {
+      "source": "worker-orchestrator/bin/gemini-bridge",
+      "target": "resources/worker-orchestrator/bin/gemini-bridge"
+    },
+    {
+      "source": "worker-orchestrator/bin/native_profiles.py",
+      "target": "resources/worker-orchestrator/bin/native_profiles.py"
+    },
+    {
+      "source": "worker-orchestrator/bin/orch",
+      "target": "resources/worker-orchestrator/bin/orch"
+    },
+    {
+      "source": "worker-orchestrator/bin/repo-map",
+      "target": "resources/worker-orchestrator/bin/repo-map"
+    },
+    {
+      "source": "worker-orchestrator/bin/repo_map.mjs",
+      "target": "resources/worker-orchestrator/bin/repo_map.mjs"
+    },
+    {
+      "source": "worker-orchestrator/bin/worker-bridge",
+      "target": "resources/worker-orchestrator/bin/worker-bridge"
+    },
+    {
+      "source": "worker-orchestrator/rule/worker-orchestrator.md",
+      "target": "resources/worker-orchestrator/rule/worker-orchestrator.md"
+    },
+    {
+      "source": "worker-orchestrator/skill/worker-orchestrator-playbook/SKILL.md",
+      "target": "resources/worker-orchestrator/skill/worker-orchestrator-playbook/SKILL.md"
+    },
+    {
+      "source": "worker-orchestrator/windows/SKILL.md",
+      "target": "resources/worker-orchestrator/windows/SKILL.md"
+    },
+    {
+      "source": "worker-orchestrator/windows/anthropic_adapter.py",
+      "target": "resources/worker-orchestrator/windows/anthropic_adapter.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/api_bridge.py",
+      "target": "resources/worker-orchestrator/windows/api_bridge.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/bridge_budget.py",
+      "target": "resources/worker-orchestrator/windows/bridge_budget.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/bridge_events.py",
+      "target": "resources/worker-orchestrator/windows/bridge_events.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/bridge_pools.py",
+      "target": "resources/worker-orchestrator/windows/bridge_pools.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/bridge_slots.py",
+      "target": "resources/worker-orchestrator/windows/bridge_slots.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/bridge_state.py",
+      "target": "resources/worker-orchestrator/windows/bridge_state.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/claude_bridge.py",
+      "target": "resources/worker-orchestrator/windows/claude_bridge.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/cline_bridge.py",
+      "target": "resources/worker-orchestrator/windows/cline_bridge.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/cline_profiles.py",
+      "target": "resources/worker-orchestrator/windows/cline_profiles.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/codex_bridge.py",
+      "target": "resources/worker-orchestrator/windows/codex_bridge.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/credentials.py",
+      "target": "resources/worker-orchestrator/windows/credentials.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/discovery.py",
+      "target": "resources/worker-orchestrator/windows/discovery.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/gemini_bridge.py",
+      "target": "resources/worker-orchestrator/windows/gemini_bridge.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/launch.py",
+      "target": "resources/worker-orchestrator/windows/launch.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/lease.py",
+      "target": "resources/worker-orchestrator/windows/lease.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/locks.py",
+      "target": "resources/worker-orchestrator/windows/locks.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/native_profiles.py",
+      "target": "resources/worker-orchestrator/windows/native_profiles.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/orch.py",
+      "target": "resources/worker-orchestrator/windows/orch.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/paths.py",
+      "target": "resources/worker-orchestrator/windows/paths.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/process.py",
+      "target": "resources/worker-orchestrator/windows/process.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/receipt.py",
+      "target": "resources/worker-orchestrator/windows/receipt.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/registry.py",
+      "target": "resources/worker-orchestrator/windows/registry.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/repo_map.py",
+      "target": "resources/worker-orchestrator/windows/repo_map.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/routing.py",
+      "target": "resources/worker-orchestrator/windows/routing.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/rpc.py",
+      "target": "resources/worker-orchestrator/windows/rpc.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/rule.py",
+      "target": "resources/worker-orchestrator/windows/rule.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/setup.py",
+      "target": "resources/worker-orchestrator/windows/setup.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/skill_deploy.py",
+      "target": "resources/worker-orchestrator/windows/skill_deploy.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/sync.py",
+      "target": "resources/worker-orchestrator/windows/sync.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/winfs.py",
+      "target": "resources/worker-orchestrator/windows/winfs.py"
+    },
+    {
+      "source": "worker-orchestrator/windows/worker-orchestrator.md",
+      "target": "resources/worker-orchestrator/windows/worker-orchestrator.md"
+    },
+    {
+      "source": "worker-orchestrator/windows/worker_bridge.py",
+      "target": "resources/worker-orchestrator/windows/worker_bridge.py"
+    }
+  ],
+  "generated": [
+    {
+      "source": "worker-orchestrator/install.sh",
+      "target": "resources/worker-orchestrator/install.sh",
+      "manifest": "resources/worker-orchestrator/manifest.json",
+      "generator": "src/build.mjs#buildOrchestrator"
+    }
+  ],
+  "manifests": [
+    "resources/worker-orchestrator/manifest.json",
+    "resources/worker-orchestrator/windows/manifest.json"
+  ]
+}

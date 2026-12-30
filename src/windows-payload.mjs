@@ -4,15 +4,24 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, read
 import { join } from 'node:path';
 
 export const WINDOWS_ALLOWLIST = Object.freeze([
-  'api_bridge.py', 'bridge_pools.py', 'bridge_slots.py', 'bridge_state.py',
-  'cline_bridge.py', 'codex_bridge.py', 'credentials.py', 'discovery.py',
-  'launch.py', 'lease.py', 'locks.py', 'paths.py', 'process.py', 'receipt.py',
-  'registry.py', 'routing.py', 'rpc.py', 'rule.py', 'setup.py', 'sync.py',
-  'winfs.py', 'worker-orchestrator.md', 'worker_bridge.py',
+  'SKILL.md', 'anthropic_adapter.py', 'api_bridge.py', 'bridge_budget.py', 'bridge_events.py', 'bridge_pools.py',
+  'bridge_slots.py', 'bridge_state.py', 'claude_bridge.py', 'cline_bridge.py', 'cline_profiles.py',
+  'codex_bridge.py', 'credentials.py', 'discovery.py', 'gemini_bridge.py', 'launch.py', 'lease.py', 'locks.py',
+  'native_profiles.py', 'orch.py', 'paths.py', 'process.py', 'receipt.py', 'registry.py', 'repo_map.py',
+  'routing.py', 'rpc.py', 'rule.py', 'setup.py', 'skill_deploy.py', 'sync.py', 'winfs.py',
+  'worker-orchestrator.md', 'worker_bridge.py',
+]);
+
+export const LEGACY_WINDOWS_ALLOWLIST_V103 = Object.freeze([
+  'api_bridge.py', 'bridge_pools.py', 'bridge_slots.py', 'bridge_state.py', 'cline_bridge.py', 'codex_bridge.py',
+  'credentials.py', 'discovery.py', 'launch.py', 'lease.py', 'locks.py', 'paths.py', 'process.py', 'receipt.py',
+  'registry.py', 'routing.py', 'rpc.py', 'rule.py', 'setup.py', 'sync.py', 'winfs.py', 'worker-orchestrator.md',
+  'worker_bridge.py',
 ]);
 
 const arches = new Set(['x64', 'arm64']);
 const allowed = new Set(WINDOWS_ALLOWLIST);
+const legacyAllowed = new Set(LEGACY_WINDOWS_ALLOWLIST_V103);
 const hashPattern = /^[a-f0-9]{64}$/;
 
 export function validateRelPath(rel) {
@@ -72,26 +81,28 @@ export function buildWindowsManifest(srcDir, { version, arch = 'x64', protocolVe
   return { ...manifest, digest: sha256(canonicalJson(manifest)) };
 }
 
-export function verifyWindowsManifest(srcDir, manifest, { expectedDigest, expectedArch } = {}) {
-  const errors = [];
-  const files = [];
-  let digest = null;
-  const result = () => ({ ok: errors.length === 0, errors, digest, files });
+function isValidMeta({ schema, protocol, version, runtime, entries }, extra) {
+  return schema === 1 && protocol === 1 && typeof version === 'string' && version.length > 0 &&
+    runtime === null && !Object.keys(extra).length && Array.isArray(entries);
+}
 
+function parseManifestHeader(manifest, expectedArch, errors) {
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
     errors.push('Invalid manifest');
-    return result();
+    return null;
   }
   const { schema, protocol, version, arch, runtime, files: entries, digest: declaredDigest, ...extra } = manifest;
-  if (schema !== 1 || protocol !== 1 || typeof version !== 'string' || !version ||
-      runtime !== null || Object.keys(extra).length || !Array.isArray(entries)) {
+  if (!isValidMeta({ schema, protocol, version, runtime, entries }, extra)) {
     errors.push('Invalid manifest metadata');
-    return result();
+    return null;
   }
   if (!arches.has(arch) || (expectedArch !== undefined && arch !== expectedArch)) {
     errors.push('Unexpected manifest architecture');
   }
+  return { schema, protocol, version, arch, runtime, entries, declaredDigest };
+}
 
+function indexManifestEntries(entries, allowedSet, errors) {
   const declared = new Map();
   let previousPath = '';
   for (const entry of entries) {
@@ -100,7 +111,7 @@ export function verifyWindowsManifest(srcDir, manifest, { expectedDigest, expect
       continue;
     }
     const { path, size, sha256: hash, ...extraFields } = entry;
-    if (!allowed.has(path) || declared.has(path) || path <= previousPath) {
+    if (!allowedSet.has(path) || declared.has(path) || path <= previousPath) {
       errors.push(`Unexpected, duplicate or unsorted manifest path: ${path}`);
       continue;
     }
@@ -112,52 +123,74 @@ export function verifyWindowsManifest(srcDir, manifest, { expectedDigest, expect
     }
     declared.set(path, entry);
   }
+  return declared;
+}
 
-  if (arches.has(arch) && declared.size === entries.length) {
-    digest = sha256(canonicalJson({ schema, protocol, version, arch, runtime, files: entries }));
-    if (declaredDigest !== undefined && declaredDigest !== digest) {
-      errors.push('Manifest digest mismatch');
+function verifyDiskManifest(srcDir, names, manifest, expectedDigest, errors) {
+  if (!names.has('manifest.json')) {
+    if (expectedDigest !== undefined) errors.push('Missing manifest.json');
+    return;
+  }
+  const bytes = readRegularFile(join(srcDir, 'manifest.json'));
+  if (expectedDigest !== undefined && sha256(bytes) !== expectedDigest) errors.push('On-disk manifest digest mismatch');
+  if (!isDeepStrictEqual(JSON.parse(bytes), manifest)) errors.push('On-disk manifest content mismatch');
+}
+
+function verifyPayloadFiles(srcDir, allowlist, declared, names, files, errors) {
+  for (const path of allowlist) {
+    const entry = declared.get(path);
+    if (!entry) errors.push(`Missing manifest entry: ${path}`);
+    if (!names.has(path)) {
+      errors.push(`Missing payload file: ${path}`);
+      continue;
+    }
+    try {
+      const actual = readEntry(srcDir, path);
+      files.push(actual);
+      if (entry && (entry.size !== actual.size || entry.sha256 !== actual.sha256)) {
+        errors.push(`Payload size or SHA-256 mismatch: ${path}`);
+      }
+    } catch {
+      errors.push(`Cannot read regular payload file: ${path}`);
     }
   }
+}
 
+function verifyPayloadDir(srcDir, manifest, { allowlist, allowedSet, declared, expectedDigest }, files, errors) {
   try {
     checkRoot(srcDir);
     const names = new Set(readdirSync(srcDir));
     for (const name of names) {
-      if (!validateRelPath(name) || (!allowed.has(name) && name !== 'manifest.json')) {
+      if (!validateRelPath(name) || (!allowedSet.has(name) && name !== 'manifest.json')) {
         errors.push(`Unexpected payload path: ${JSON.stringify(name)}`);
       }
     }
-    if (names.has('manifest.json')) {
-      const bytes = readRegularFile(join(srcDir, 'manifest.json'));
-      if (expectedDigest !== undefined && sha256(bytes) !== expectedDigest) {
-        errors.push('On-disk manifest digest mismatch');
-      }
-      if (!isDeepStrictEqual(JSON.parse(bytes), manifest)) {
-        errors.push('On-disk manifest content mismatch');
-      }
-    } else if (expectedDigest !== undefined) {
-      errors.push('Missing manifest.json');
-    }
-    for (const path of WINDOWS_ALLOWLIST) {
-      const entry = declared.get(path);
-      if (!entry) errors.push(`Missing manifest entry: ${path}`);
-      if (!names.has(path)) {
-        errors.push(`Missing payload file: ${path}`);
-        continue;
-      }
-      try {
-        const actual = readEntry(srcDir, path);
-        files.push(actual);
-        if (entry && (entry.size !== actual.size || entry.sha256 !== actual.sha256)) {
-          errors.push(`Payload size or SHA-256 mismatch: ${path}`);
-        }
-      } catch {
-        errors.push(`Cannot read regular payload file: ${path}`);
-      }
-    }
+    verifyDiskManifest(srcDir, names, manifest, expectedDigest, errors);
+    verifyPayloadFiles(srcDir, allowlist, declared, names, files, errors);
   } catch {
     errors.push('Cannot read payload directory or manifest.json');
   }
-  return result();
+}
+
+export function verifyWindowsManifest(srcDir, manifest, { expectedDigest, expectedArch, allowLegacy = false } = {}) {
+  const errors = [];
+  const files = [];
+  let digest = null;
+  const header = parseManifestHeader(manifest, expectedArch, errors);
+  if (!header) return { ok: false, errors, digest, files };
+
+  const useLegacy = allowLegacy === true &&
+    header.entries.length === LEGACY_WINDOWS_ALLOWLIST_V103.length &&
+    header.entries.every(entry => entry && legacyAllowed.has(entry.path));
+  const allowlist = useLegacy ? LEGACY_WINDOWS_ALLOWLIST_V103 : WINDOWS_ALLOWLIST;
+  const allowedSet = useLegacy ? legacyAllowed : allowed;
+  const declared = indexManifestEntries(header.entries, allowedSet, errors);
+
+  if (arches.has(header.arch) && declared.size === header.entries.length) {
+    const { schema, protocol, version, arch, runtime, entries: manifestFiles } = header;
+    digest = sha256(canonicalJson({ schema, protocol, version, arch, runtime, files: manifestFiles }));
+    if (header.declaredDigest !== undefined && header.declaredDigest !== digest) errors.push('Manifest digest mismatch');
+  }
+  verifyPayloadDir(srcDir, manifest, { allowlist, allowedSet, declared, expectedDigest }, files, errors);
+  return { ok: errors.length === 0, errors, digest, files };
 }

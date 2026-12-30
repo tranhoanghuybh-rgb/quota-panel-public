@@ -1,7 +1,8 @@
 import { constants } from 'node:fs';
-import { access, open, readFile, realpath, stat } from 'node:fs/promises';
+import { access, open, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join, win32 } from 'node:path';
+import { discoverMacBrowsers } from './platform-paths.mjs';
 
 const definitions = [
   { id: 'chrome', name: 'Google Chrome', commands: ['google-chrome', 'google-chrome-stable'], app: 'com.google.Chrome', config: 'google-chrome' },
@@ -117,9 +118,8 @@ async function discoverWindowsBrowsers(env, filesystem) {
 export async function discoverBrowsers({
   home = homedir(), env = process.env, platform = process.platform, filesystem = { stat, readFile },
 } = {}) {
-  if (platform === 'win32') {
-    return discoverWindowsBrowsers(env, filesystem);
-  }
+  if (platform === 'win32') return discoverWindowsBrowsers(env, filesystem);
+  if (platform === 'darwin') return discoverMacBrowsers({ home, filesystem, chromiumProfiles, firefoxProfiles });
   const paths = (env.PATH ?? '').split(delimiter).filter(isAbsolute);
   const desktopDirs = [
     env.XDG_DATA_HOME || join(home, '.local/share'),
@@ -178,13 +178,15 @@ export function browserArguments(browser, profile, privateWindow) {
   const args = [...browser.command];
   const urlIndex = args.indexOf('--');
   if (urlIndex !== -1) args.splice(urlIndex, 1);
+  const isFlatpak = browser.id?.endsWith(':flatpak')
+    || (/(?:^|[/\\])flatpak$/i.test(browser.command?.[0] || '') && browser.command?.includes('run'));
   if (browser.firefox) {
     if (profile) args.push('-P', profile.id);
     if (privateWindow) args.push('--private-window');
   } else {
-    if (profile && browser.config) args.push(`--user-data-dir=${browser.config}`);
+    if (profile && browser.config && !isFlatpak) args.push(`--user-data-dir=${browser.config}`);
     if (profile) args.push(`--profile-directory=${profile.id}`);
-    if (privateWindow) args.push('--incognito');
+    if (privateWindow) args.push(browser.id?.startsWith('edge:') ? '--inprivate' : '--incognito');
   }
   return args;
 }

@@ -1,29 +1,27 @@
 """Pool snapshots and capability registry shared by bridge workers and the quota panel."""
 
+from contextlib import suppress
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-import errno
-import fcntl
-import grp
-import hashlib
+import fcntl, grp, hashlib, importlib.util, json, os, pwd, re, secrets, shutil, signal, ssl, stat, subprocess, sys, unicodedata
 from http.client import HTTPSConnection, HTTPException
 from ipaddress import IPv6Address
-import json
-import secrets
-import os
 from pathlib import Path
-import pwd
-import re
-import shutil
-import signal
-import ssl
-import stat
-import struct
-import subprocess
-import sys
 from threading import Timer
-import unicodedata
 from urllib.parse import unquote, urlsplit
+
+
+def _sibling(name):
+    if name in sys.modules:
+        return sys.modules[name]
+    sibling = Path(__file__).with_name(name + ".py")
+    spec = importlib.util.spec_from_file_location(name, sibling) if sibling.is_file() else None
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    sys.modules[name] = mod
+    return mod
 
 
 DEEPSEEK_POOL_ID = "deepseek-official"
@@ -56,13 +54,15 @@ ROLE_REQUIREMENTS = {
 }
 CAP_FIELDS = ("file_read", "file_edit", "shell", "view_image", "gen_image", "chat_only")
 COST_ORDER = {"low": 0, "medium": 1, "high": 2, "unknown": 3}
+NATIVE_CLI_PROFILES = {
+    "claude": ("claude-sonnet-4-6", 3, ("coding", "testing", "review"), "medium"),
+    "gemini": ("gemini-2.5-pro", 3, ("coding", "testing", "review"), "medium"),
+}
 
 
 def _pool(pool_id, name, engine, provider, max_parallel, enabled, base_url=None):
-    return dict(version=1, id=pool_id, name=name, engine=engine,
-                provider=provider, model=None, base_url=base_url,
-                key_env=None, max_parallel=max_parallel,
-                enabled=enabled)
+    return dict(version=1, id=pool_id, name=name, engine=engine, provider=provider,
+                model=None, base_url=base_url, key_env=None, max_parallel=max_parallel, enabled=enabled)
 
 
 DEFAULT_POOLS = {
@@ -85,8 +85,7 @@ def _https_url(value):
         port = url.port
     except ValueError:
         return False
-    if (url.scheme != "https" or not host or url.username is not None
-            or "%" in host or url.netloc.endswith(":") or port == 0):
+    if url.scheme != "https" or not host or url.username is not None or "%" in host or url.netloc.endswith(":") or port == 0:
         return False
     if url.netloc.startswith("["):
         try:
@@ -95,13 +94,11 @@ def _https_url(value):
             return False
         if not re.fullmatch(r"\[[0-9a-fA-F:.]+\](?::[0-9]+)?", url.netloc):
             return False
-    elif any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
-             for label in host.split(".")):
+    elif any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in host.split(".")):
         return False
     path = url.path
     while True:
-        if (re.search(r"[\\?#\x00-\x20\x7f]", path)
-                or any(part in {".", ".."} for part in path.split("/"))):
+        if re.search(r"[\\?#\x00-\x20\x7f]", path) or any(part in {".", ".."} for part in path.split("/")):
             return False
         decoded = unquote(path)
         if decoded == path:
@@ -114,9 +111,7 @@ def api_credential_origin(pool):
     if pool["engine"] not in ("openai-compatible", "cline") or not pool["base_url"]:
         return None
     url = urlsplit(pool["base_url"])
-    host = url.hostname
-    if ":" in host:
-        host = f"[{IPv6Address(host).compressed}]"
+    host = f"[{IPv6Address(url.hostname).compressed}]" if ":" in url.hostname else url.hostname
     port = f":{url.port}" if url.port not in (None, 443) else ""
     return f"https://{host}{port}"
 
@@ -150,7 +145,7 @@ def _secret_service(pool_id, origin, credential=None, *, presence_only=False):
 
 def _valid_credential(credential):
     return (isinstance(credential, str) and len(credential) <= 4096
-            and re.fullmatch(r"[A-Za-z0-9._~+/-]+={0,2}", credential))
+            and re.fullmatch(r"[\x21-\x7e]{1,4096}", credential))
 
 
 def _credential_dir(home, create=False):
@@ -158,10 +153,8 @@ def _credential_dir(home, create=False):
     if create:
         parent = _open_dir(home, parts, private=False)
         try:
-            try:
+            with suppress(FileExistsError):
                 os.mkdir("secrets", 0o700, dir_fd=parent)
-            except FileExistsError:
-                pass
         finally:
             os.close(parent)
     return _open_dir(home, (*parts, "secrets"), private=True)
@@ -175,11 +168,9 @@ def remove_credential_file(home, pool_id):
     except FileNotFoundError:
         return
     try:
-        try:
+        with suppress(FileNotFoundError):
             os.unlink(pool_id + ".key", dir_fd=fd)
             os.fsync(fd)
-        except FileNotFoundError:
-            pass
     finally:
         os.close(fd)
 
@@ -202,9 +193,8 @@ def store_credential(home, pool_id, origin, credential):
         os.fsync(fd)
     finally:
         try:
-            os.unlink(temp, dir_fd=fd)
-        except FileNotFoundError:
-            pass
+            with suppress(FileNotFoundError):
+                os.unlink(temp, dir_fd=fd)
         finally:
             os.close(fd)
 
@@ -311,16 +301,8 @@ def _owned_mode(path, info, private=False):
             return False
     except (KeyError, OSError):
         return False
-    try:
-        acl = (os.getxattr(path, "system.posix_acl_access") if isinstance(path, int)
-               else os.getxattr(path, "system.posix_acl_access", follow_symlinks=False))
-    except OSError as exc:
-        return exc.errno in (errno.ENODATA, errno.ENOTSUP)
-    if acl[:4] != b"\x02\x00\x00\x00" or (len(acl) - 4) % 8:
-        return False
-    # With group write set, the ACL mask permits write for named entries.
-    return not any(tag in (0x02, 0x08) and perms & 0x02
-                   for tag, perms, _ in struct.iter_unpack("<HHI", acl[4:]))
+    bp = _sibling("bridge_platform")
+    return not bp.has_posix_acl_xattr(path) if bp is not None else True
 
 
 def _safe_dir(path, private=False):
@@ -418,8 +400,17 @@ def discover_native(home=None, *, include_unavailable=False):
             seen.add(real)
         except OSError:
             continue
-    return [row for _, row in sorted(codex + cline,
-            key=lambda entry: (entry[1]["pool"] != "codex", entry[0], entry[1]["id"]))]
+    cli = []
+    for prof in discover_native_cli(home):
+        auth = bool(prof.get("has_auth"))
+        if not auth and not include_unavailable:
+            continue
+        entry = dict(id=prof["id"], pool=prof["kind"], aliases=[f"acc{prof['number']}"],
+                     home=prof["home"], verified=auth, **({"auth_present": auth} if include_unavailable else {}))
+        cli.append((prof["number"], entry))
+    order = {"codex": 0, "cline": 1, "claude": 2, "gemini": 3}
+    return [row for _, row in sorted(codex + cline + cli,
+            key=lambda entry: (order.get(entry[1]["pool"], 4), entry[0], entry[1]["id"]))]
 
 
 def _strict_json(raw):
@@ -435,6 +426,17 @@ def _strict_json(raw):
         raise ValueError("invalid JSON constant")
 
     return json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=reject_constant)
+
+
+def _state_base(home):
+    xdg = os.environ.get("XDG_STATE_HOME", "")
+    if xdg.startswith("/") and "\x00" not in xdg and Path(home) == Path.home():
+        base = Path(xdg)
+        try:
+            return Path(home), (*base.relative_to(home).parts, "agent-bridge")
+        except ValueError:
+            return base, ("agent-bridge",)
+    return Path(home), (".local", "state", "agent-bridge")
 
 
 def _open_dir(home, parts, private=False):
@@ -491,19 +493,29 @@ def effective_order(priority, pool_ids):
     return [pool_id for pool_id in DEFAULT_ORDER if pool_id in ids] + sorted(ids - set(DEFAULT_ORDER))
 
 
+def discover_native_cli(home=None):
+    """Discover Claude Code & Gemini CLI profiles via native_profiles.py when installed."""
+    np = _sibling("native_profiles")
+    if np is None:
+        return []
+    return [prof for kind in np.VALID_KINDS for prof in np.discover_cli_profiles(home, kind)]
+
+
 def native_id(card_id):
-    return re.fullmatch(r"(?:codex(?:-acc)?|cline)[0-9]+|cline-.*", card_id) is not None or card_id == "cline"
+    return (card_id == "cline"
+            or re.fullmatch(r"(?:codex(?:-acc)?|cline|claude|gemini)[0-9]+|cline-.*", card_id) is not None)
 
 
 def card_priority(priority, pools, native):
     """Read v1 pool order or v2 card order without discarding absent IDs."""
     by_pool = {pool_id: [] for pool_id in pools}
+    cli_cards = []
     for entry in native:
-        by_pool[entry["pool"]].append(entry["id"])
+        (cli_cards if entry["pool"] in NATIVE_CLI_PROFILES else by_pool[entry["pool"]]).append(entry["id"])
     for pool_id, pool in pools.items():
         if pool["engine"] == "openai-compatible" and not native_id(pool_id):
             by_pool[pool_id].append(pool_id)
-    defaults = [card for pool in effective_order(None, pools) for card in by_pool[pool]]
+    defaults = [card for pool in effective_order(None, pools) for card in by_pool[pool]] + cli_cards
     if isinstance(priority, dict) and type(priority.get("version")) is int and priority["version"] == 2:
         order = priority.get("order")
         hidden = priority.get("hidden", [])
@@ -515,7 +527,7 @@ def card_priority(priority, pools, native):
             raise ValueError("invalid card priority")
         listed = set(order)
         return order + [card for card in defaults if card not in listed], hidden
-    return [card for pool in effective_order(priority, pools) for card in by_pool[pool]], []
+    return [card for pool in effective_order(priority, pools) for card in by_pool[pool]] + cli_cards, []
 
 
 def _read_snapshot(home, pools_fd, *, capabilities=False):
@@ -566,7 +578,7 @@ def _read_snapshot(home, pools_fd, *, capabilities=False):
 
     state_fd = None
     try:
-        state_fd = _open_dir(home, (".local", "state", "agent-bridge"))
+        state_fd = _open_dir(*_state_base(home))
         status, raw = _read_file(state_fd, "priority.json")
     except FileNotFoundError:
         status, raw = "missing", b""
@@ -627,7 +639,10 @@ def _with_snapshot_lock(home, read, lock):
                 break
         try:
             fcntl.flock(fd, lock)
-            current = _open_dir(home, parts, private=True)
+            try:
+                current = _open_dir(home, parts, private=True)
+            except FileNotFoundError:
+                continue
             try:
                 if not os.path.samestat(os.fstat(fd), os.fstat(current)):
                     continue
@@ -635,8 +650,6 @@ def _with_snapshot_lock(home, read, lock):
                 break
             finally:
                 os.close(current)
-        except FileNotFoundError:
-            continue
         finally:
             os.close(fd)
     return snapshot
@@ -680,7 +693,8 @@ def card_rows(snapshot, *, api_auth=None):
     cards = {}
     for entry in snapshot["all_native"]:
         card_id, pool_id = entry["id"], entry["pool"]
-        row = dict(pools[pool_id])
+        row = (dict(id=card_id, name=card_id, engine=pool_id, provider=pool_id, model=None, base_url=None,
+                    max_parallel=2, enabled=True) if pool_id in NATIVE_CLI_PROFILES else dict(pools[pool_id]))
         if pool_id == "cline" and card_id in snapshot.get("cline_settings", {}):
             row.update({key: snapshot["cline_settings"][card_id][key] for key in ("provider", "model", "base_url", "max_parallel")})
         row.update(id=card_id, pool=pool_id, name=card_id, runtimeId=card_id,
@@ -699,20 +713,19 @@ def card_rows(snapshot, *, api_auth=None):
 def _capability_programs(home):
     """Collect local CLI versions and bridge deployment identities."""
     local_bin = home / ".local/bin"
-    override = os.environ.get("CODEX_BIN_OVERRIDE")
-    extensions = [
-        path for editor in (".vscode", ".antigravity", ".vscode-oss")
-        for path in (home / editor / "extensions").glob("openai.chatgpt-*/bin/linux-x86_64/codex")
-    ]
-    extensions = [path for path in extensions if os.access(path, os.X_OK)]
-    codex = (override if override and os.access(override, os.X_OK) else
-             max(extensions, key=lambda path: re.sub(r"\d+", lambda m: m[0].zfill(12), str(path)))
-             if extensions else shutil.which("codex"))
+    bp = _sibling("bridge_platform")
+    np = _sibling("native_profiles")
+    codex = bp.find_codex_cli(home) if bp is not None else shutil.which("codex")
+    cline = bp.find_cline_cli(home) if bp is not None else (local_bin / "cline")
+    claude = np.find_cli_binary("claude", home=home) if np is not None else shutil.which("claude")
+    gemini = np.find_cli_binary("gemini", home=home) if np is not None else shutil.which("gemini")
     programs = {}
     for name, path in {
-        "codex": codex, "cline": local_bin / "cline", "worker-bridge": local_bin / "worker-bridge",
-        "codex-bridge": local_bin / "codex-bridge", "cline-bridge": local_bin / "cline-bridge",
-        "api-bridge": local_bin / "api-bridge", "bridge_pools": Path(__file__),
+        "codex": codex, "cline": cline, "claude": claude, "gemini": gemini,
+        "worker-bridge": local_bin / "worker-bridge", "codex-bridge": local_bin / "codex-bridge",
+        "cline-bridge": local_bin / "cline-bridge", "claude-bridge": local_bin / "claude-bridge",
+        "gemini-bridge": local_bin / "gemini-bridge", "api-bridge": local_bin / "api-bridge",
+        "bridge_pools": Path(__file__),
     }.items():
         try:
             if path is None or not os.access(path, os.X_OK):
@@ -724,10 +737,8 @@ def _capability_programs(home):
         deployment = [str(path), info.st_ino, info.st_size, info.st_mtime_ns]
         if name in ("codex", "cline"):
             try:
-                output = subprocess.check_output(
-                    [str(path), "--version"], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    env={"PATH": os.defpath, "HOME": "/nonexistent"}, timeout=2,
-                )
+                env = {"PATH": bp.augmented_path(home) if bp is not None else os.defpath, "HOME": "/nonexistent"}
+                output = subprocess.check_output([str(path), "--version"], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, timeout=2)
                 version = re.search(rb"\b[0-9]+\.[0-9]+\.[0-9]+\b", output)
                 deployment.append(version[0].decode("ascii") if version else None)
             except (OSError, subprocess.SubprocessError):
@@ -760,7 +771,7 @@ def _codex_models(programs):
     return models
 
 
-def _capability_entries(snapshot, cards, programs, models):
+def _capability_entries(snapshot, cards, programs, models, cli_profiles=()):
     pools = snapshot["pools"]
     native = {entry["id"]: entry for entry in snapshot["all_native"]}
     codex_profiles = {model: (tier, skills, cost)
@@ -768,6 +779,8 @@ def _capability_entries(snapshot, cards, programs, models):
     entries = {}
     for card in cards:
         card_id, engine = card["id"], card["engine"]
+        if engine in NATIVE_CLI_PROFILES:
+            continue
         chat_only = engine == "openai-compatible"
         settings = snapshot["cline_settings"].get(card_id)
         model_profiles = [(card["model"], 1 if chat_only or not card["model"] else 2,
@@ -791,12 +804,22 @@ def _capability_entries(snapshot, cards, programs, models):
             else:
                 status = "configured" if engine in programs else "cli_unavailable"
             tools = not chat_only
-            key = (card_id, model)
-            entries[key] = dict(id=card_id, pool=card["pool"], engine=engine, model=model, tier=tier,
-                                skills=list(skills), caps=dict(zip(CAP_FIELDS, (
-                                    tools, tools, tools, engine == "codex", False, chat_only))),
-                                max_parallel=card["max_parallel"], cost_class=cost,
-                                status=status, verified_at=None)
+            entries[(card_id, model)] = dict(
+                id=card_id, pool=card["pool"], engine=engine, model=model, tier=tier, skills=list(skills),
+                caps=dict(zip(CAP_FIELDS, (tools, tools, tools, engine == "codex", False, chat_only))),
+                max_parallel=card["max_parallel"], cost_class=cost, status=status, verified_at=None,
+            )
+    for prof in cli_profiles:
+        kind = prof["kind"]
+        model, tier, skills, cost = NATIVE_CLI_PROFILES[kind]
+        status = ("disabled" if prof["id"] in snapshot["hidden"] else
+                  "auth_unavailable" if not prof["has_auth"] else
+                  "configured" if kind in programs else "cli_unavailable")
+        entries[(prof["id"], model)] = dict(
+            id=prof["id"], pool=kind, engine=kind, model=model, tier=tier, skills=list(skills),
+            caps=dict(zip(CAP_FIELDS, (True, True, True, False, False, False))),
+            max_parallel=2, cost_class=cost, status=status, verified_at=None,
+        )
     return list(entries.values())
 
 
@@ -805,21 +828,15 @@ def _capability_routes(entries, card_order):
     routes = {}
     for role, (min_tier, required, skills) in ROLE_REQUIREMENTS.items():
         eligible = [
-            entry for entry in entries
-            if entry["status"] == "configured" and entry["tier"] >= min_tier
-            and (role == "fast" or not entry["caps"]["chat_only"])
-            and all(entry["caps"][cap] for cap in required)
+            e for e in entries if e["status"] == "configured" and e["tier"] >= min_tier
+            and (role == "fast" or not e["caps"]["chat_only"]) and all(e["caps"][c] for c in required)
         ]
         if role == "arch" and eligible:
-            strongest = max(entry["tier"] for entry in eligible)
-            eligible = [entry for entry in eligible if entry["tier"] >= strongest - 1]
-        eligible.sort(key=lambda entry: (
-            -entry["tier"] if role == "arch" else 0,
-            priority[entry["id"]],
-            -len(set(entry["skills"]).intersection(skills)),
-            COST_ORDER[entry["cost_class"]],
-        ))
-        routes[role] = [[entry["id"], entry["model"]] for entry in eligible]
+            strongest = max(e["tier"] for e in eligible)
+            eligible = [e for e in eligible if e["tier"] >= strongest - 1]
+        eligible.sort(key=lambda e: (-e["tier"] if role == "arch" else 0, priority.get(e["id"], len(priority)),
+                                     -len(set(e["skills"]).intersection(skills)), COST_ORDER[e["cost_class"]]))
+        routes[role] = [[e["id"], e["model"]] for e in eligible]
     return routes
 
 
@@ -876,54 +893,41 @@ def _write_capabilities(state_fd, table):
         os.replace(temp, CAPABILITIES_FILE, src_dir_fd=state_fd, dst_dir_fd=state_fd)
         os.fsync(state_fd)
     finally:
-        try:
+        with suppress(FileNotFoundError):
             os.unlink(temp, dir_fd=state_fd)
-        except FileNotFoundError:
-            pass
 
 
 def load_capabilities(home=None):
-    """Load status entries and static candidate routes without an inference call.
-
-    A caller must enforce runtime requirements, including explicit chat-only use
-    for any API candidate on the fast route.
-    """
+    """Load status entries and static candidate routes without an inference call."""
     home = Path.home() if home is None else Path(home)
-    parts = (".local", "state", "agent-bridge")
+    s_base, parts = _state_base(home)
 
     def read(pools_fd):
         snapshot = _read_snapshot(home, pools_fd, capabilities=True)
-        # Create only the cache directory chain, validating each parent first.
+        if s_base != home:
+            s_base.mkdir(mode=0o700, parents=True, exist_ok=True)
         for index, part in enumerate(parts):
-            parent_fd = _open_dir(home, parts[:index])
+            parent_fd = _open_dir(s_base, parts[:index])
             try:
-                try:
+                with suppress(FileExistsError):
                     os.mkdir(part, 0o700, dir_fd=parent_fd)
-                except FileExistsError:
-                    pass
             finally:
                 os.close(parent_fd)
-        state_fd = _open_dir(home, parts)
+        state_fd = _open_dir(s_base, parts)
         try:
             fcntl.flock(state_fd, fcntl.LOCK_EX)
-            api_auth = {pool_id: _api_auth_present(home, pool)
-                        for pool_id, pool in snapshot["pools"].items()
-                        if pool["engine"] == "openai-compatible"}
+            api_auth = {pid: _api_auth_present(home, p) for pid, p in snapshot["pools"].items() if p["engine"] == "openai-compatible"}
             programs = _capability_programs(home)
             models = _codex_models(programs)
-            fingerprint = hashlib.sha256(json.dumps(
-                [CAPABILITIES_VERSION, snapshot["revision"], snapshot["pools"],
-                 snapshot["cline_settings"], api_auth, programs, models,
-                 snapshot["diagnostics"], CODEX_PROFILES, ROLE_REQUIREMENTS],
-                ensure_ascii=True, sort_keys=True,
-            ).encode("ascii")).hexdigest()
+            cli_profiles = discover_native_cli(home)
+            fp_src = [CAPABILITIES_VERSION, snapshot["revision"], snapshot["pools"], snapshot["cline_settings"],
+                      api_auth, programs, models, cli_profiles, snapshot["diagnostics"], CODEX_PROFILES, NATIVE_CLI_PROFILES, ROLE_REQUIREMENTS]
+            fingerprint = hashlib.sha256(json.dumps(fp_src, ensure_ascii=True, sort_keys=True).encode("ascii")).hexdigest()
             table = _cached_capabilities(state_fd, fingerprint)
             if table is None:
-                cards = card_rows(snapshot, api_auth=api_auth)
-                entries = _capability_entries(snapshot, cards, programs, models)
+                entries = _capability_entries(snapshot, card_rows(snapshot, api_auth=api_auth), programs, models, cli_profiles)
                 table = dict(version=CAPABILITIES_VERSION, fingerprint=fingerprint, entries=entries,
-                             routes=_capability_routes(entries, snapshot["card_order"]),
-                             diagnostics=snapshot["diagnostics"])
+                             routes=_capability_routes(entries, snapshot["card_order"]), diagnostics=snapshot["diagnostics"])
                 _write_capabilities(state_fd, table)
             return table
         finally:
@@ -934,11 +938,9 @@ def load_capabilities(home=None):
 
 def export_snapshot(home=None):
     """Export the public snapshot as JSON."""
-    snapshot = load_snapshot(home)
-    return json.dumps(dict(version=1, revision=snapshot["revision"],
-                           order=snapshot["order"], rows=public_rows(snapshot),
-                           diagnostics=snapshot["diagnostics"]),
-                      ensure_ascii=True, sort_keys=True)
+    s = load_snapshot(home)
+    return json.dumps(dict(version=1, revision=s["revision"], order=s["order"],
+                           rows=public_rows(s), diagnostics=s["diagnostics"]), ensure_ascii=True, sort_keys=True)
 
 
 def _balance_result(state, **fields):
@@ -948,21 +950,19 @@ def _balance_result(state, **fields):
 def _balance_payload(raw):
     try:
         data = _strict_json(raw)
-        available, entries = data["is_available"], data["balance_infos"]
+        available = data["is_available"]
+        entries = data["balance_infos"]
         if type(available) is not bool or not isinstance(entries, list):
             return _balance_result("invalid")
         balances = []
         for entry in entries:
             currency = entry["currency"]
-            if currency not in ("CNY", "USD"):
+            amounts = [entry[f] for f in ("total_balance", "granted_balance", "topped_up_balance")]
+            if currency not in ("CNY", "USD") or any(
+                not isinstance(v, str) or len(v) > 64 or not BALANCE_AMOUNT.fullmatch(v) for v in amounts
+            ):
                 return _balance_result("invalid")
-            amounts = [entry[field] for field in
-                       ("total_balance", "granted_balance", "topped_up_balance")]
-            if any(not isinstance(value, str) or len(value) > 64
-                   or not BALANCE_AMOUNT.fullmatch(value) for value in amounts):
-                return _balance_result("invalid")
-            balances.append(dict(zip(("currency", "total", "granted", "toppedUp"),
-                                     (currency, *amounts))))
+            balances.append(dict(zip(("currency", "total", "granted", "toppedUp"), (currency, *amounts))))
     except (KeyError, TypeError, ValueError, RecursionError):
         return _balance_result("invalid")
     return dict(state="ok", asOf=datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
@@ -988,7 +988,6 @@ def _balance_timeout(_signum, _frame):
 
 
 def _fetch_deepseek_balance(credential):
-    # Bound the entire GET, including DNS and slow response headers or body.
     previous = signal.signal(signal.SIGALRM, _balance_timeout)
     signal.setitimer(signal.ITIMER_REAL, 5)
     connection = None
@@ -1005,12 +1004,9 @@ def _fetch_deepseek_balance(credential):
             if status == 402:
                 return _balance_result("invalid", reason="payment")
             if status != 200:
-                state = {401: "auth", 403: "forbidden"}.get(status)
-                return _balance_result(state or ("offline" if 500 <= status <= 599 else "invalid"))
+                return _balance_result({401: "auth", 403: "forbidden"}.get(status) or ("offline" if 500 <= status <= 599 else "invalid"))
             raw = response.read(DEEPSEEK_BALANCE_LIMIT + 1)
-            if len(raw) > DEEPSEEK_BALANCE_LIMIT:
-                return _balance_result("invalid")
-            return _balance_payload(raw)
+            return _balance_result("invalid") if len(raw) > DEEPSEEK_BALANCE_LIMIT else _balance_payload(raw)
     except (OSError, HTTPException):
         return _balance_result("offline")
     finally:
@@ -1021,8 +1017,7 @@ def _fetch_deepseek_balance(credential):
 
 
 def read_account_balance(pool_id, revision, home=None):
-    if pool_id != "deepseek-official" or not isinstance(revision, str) \
-            or not re.fullmatch(r"[0-9a-f]{64}", revision):
+    if pool_id != "deepseek-official" or not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{64}", revision):
         return _balance_result("invalid")
     home = Path(pwd.getpwuid(os.getuid()).pw_dir) if home is None else Path(home)
     try:
@@ -1032,8 +1027,8 @@ def read_account_balance(pool_id, revision, home=None):
         pool = snapshot["pools"].get(pool_id)
         if pool is None or not pool["enabled"] or pool_id in snapshot["hidden"]:
             return _balance_result("disabled")
-        if pool["id"] != pool_id or pool["provider"] != "deepseek" \
-                or pool["engine"] != "openai-compatible" or api_credential_origin(pool) != DEEPSEEK_ORIGIN:
+        if (pool["id"] != pool_id or pool["provider"] != "deepseek"
+                or pool["engine"] != "openai-compatible" or api_credential_origin(pool) != DEEPSEEK_ORIGIN):
             return _balance_result("invalid")
         credential = _stored_api_credential(home, pool_id, DEEPSEEK_ORIGIN)
         if credential is None:
@@ -1046,31 +1041,27 @@ def read_account_balance(pool_id, revision, home=None):
         return _balance_result("offline")
 
 
-if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] == "--balance":
+def _cli_main(argv):
+    if len(argv) == 3 and argv[0] == "--balance":
         try:
-            result = read_account_balance(*sys.argv[2:])
+            result = read_account_balance(argv[1], argv[2])
         except Exception:
             result = _balance_result("invalid")
         print(json.dumps(result))
-        sys.exit(0)
-    if len(sys.argv) == 4 and sys.argv[1] == "--store-api-credential":
-        pool_id, origin = sys.argv[2:]
-        credential = sys.stdin.buffer.read(4097).decode("ascii", errors="replace")
+    elif len(argv) == 3 and argv[0] == "--store-api-credential":
         try:
-            store_credential(Path.home(), pool_id, origin, credential)
+            store_credential(Path.home(), argv[1], argv[2], sys.stdin.buffer.read(4097).decode("ascii", errors="replace"))
         except (OSError, ValueError):
             sys.exit("API credential store unavailable")
-        sys.exit(0)
-    if sys.argv[1:] == ["--capabilities"]:
+    elif argv in (["--capabilities"], ["--snapshot"]):
         try:
-            print(json.dumps(load_capabilities(), ensure_ascii=True, sort_keys=True))
+            print(json.dumps(load_capabilities(), ensure_ascii=True, sort_keys=True) if argv == ["--capabilities"] else export_snapshot())
         except (OSError, RuntimeError):
-            sys.exit("capability registry unavailable")
-        sys.exit(0)
-    if sys.argv[1:] != ["--snapshot"]:
+            sys.exit("capability registry unavailable" if argv == ["--capabilities"] else "pool snapshot unavailable")
+    else:
         sys.exit("usage: bridge_pools.py --snapshot | --capabilities | --balance ID REVISION")
-    try:
-        print(export_snapshot())
-    except (OSError, RuntimeError):
-        sys.exit("pool snapshot unavailable")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli_main(sys.argv[1:]))

@@ -12,16 +12,19 @@ _COMMANDS = {
     "worker-bridge": "worker_bridge",
     "codex-bridge": "codex_bridge",
     "cline-bridge": "cline_bridge",
+    "claude-bridge": "claude_bridge",
+    "gemini-bridge": "gemini_bridge",
     "api-bridge": "api_bridge",
+    "orch": "orch",
+    "repo-map": "repo_map",
     "rpc": "rpc",
     "setup": "setup",
 }
 
 
 def _check_entry(info, predicate):
-    if not predicate(info.st_mode) or (
-        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-    ):
+    attrs = getattr(info, "st_file_attributes", 0)
+    if not predicate(info.st_mode) or (attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT):
         raise ValueError("Invalid bridge layout")
 
 
@@ -51,8 +54,7 @@ def _version_dir(base):
     current = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
     if (not isinstance(current, dict) or current.keys() != {"schema", "digest"}
             or type(current["schema"]) is not int or current["schema"] != 1
-            or not isinstance(current["digest"], str)
-            or not re.fullmatch(r"[0-9a-f]{64}", current["digest"])):
+            or not (isinstance(current["digest"], str) and re.fullmatch(r"[0-9a-f]{64}", current["digest"]))):
         raise ValueError("Invalid version pointer")
 
     versions = base / "versions"

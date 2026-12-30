@@ -1,142 +1,129 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+for _d in /opt/homebrew/bin /usr/local/bin "${HOME}/.local/bin"; do
+  [[ ":${PATH:-}:" == *":${_d}:"* ]] || PATH="${PATH:+${PATH}:}${_d}"
+done
+export PATH
+
 # Worker Bridge: chọn pool theo cấu hình và tải hiện tại.
 # Chỉ thử đích khác khi kết quả attempt xác nhận retry an toàn.
 
-CODEX_BRIDGE="${HOME}/.local/bin/codex-bridge"
-CLINE_BRIDGE="${HOME}/.local/bin/cline-bridge"
-STATE_DIR="${HOME}/.local/state/agent-bridge"
-COOLDOWN_DIR="${STATE_DIR}/cooldowns"
-
-mkdir -p "${COOLDOWN_DIR}"
+BIN_DIR="${HOME}/.local/bin"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+CODEX_BRIDGE="${BIN_DIR}/codex-bridge"
+CLINE_BRIDGE="${BIN_DIR}/cline-bridge"
+STATE_BASE="${HOME}/.local/state"
+[[ -n "${XDG_STATE_HOME:-}" && "${XDG_STATE_HOME}" == /* ]] && STATE_BASE="${XDG_STATE_HOME}"
+COOLDOWN_DIR="${STATE_BASE}/agent-bridge/cooldowns"
 
 ENGINE="auto"
 LIST_ENGINES=0
 JSON_OUTPUT=0
+STATUS_FLAG=0
+CAPS_FLAG=0
 REQUIRES=""
+ACTION=""
+ACTION_ARG=""
 CODEX_ARGS=()
 CLINE_ARGS=()
 
-list_engines() {
-  python3 -B "${HOME}/.local/bin/bridge_slots.py" list "$@"
+die() { printf '[worker-bridge] %s\n' "$1" >&2; exit "${2:-1}"; }
+
+resolve_bin() {
+  local target="${BIN_DIR}/$1"
+  [[ -x "${target}" || ( "$1" == *.py && -f "${target}" ) ]] || target="${SCRIPT_DIR}/$1"
+  printf '%s' "${target}"
 }
 
 show_capabilities() {
-  python3 -B - "${HOME}/.local/bin" "$1" <<'PY_CAPABILITIES'
-import json
+  python3 -B - "${BIN_DIR}" "${SCRIPT_DIR}" "$1" <<'PY_CAPABILITIES'
 from pathlib import Path
-import subprocess
-import sys
-
-directory = Path(sys.argv[1])
-status = sys.argv[2] == "--status"
+import json, subprocess, sys
+dirs = (Path(sys.argv[1]), Path(sys.argv[2]))
+helper = lambda n: next((d / n for d in dirs if (d / n).is_file()), dirs[0] / n)
+status = sys.argv[3] == "--status"
 try:
-    rows = json.loads(subprocess.check_output(
-        [sys.executable, "-B", directory / "bridge_slots.py", "list", "json"]))
+    rows = json.loads(subprocess.check_output([sys.executable, "-B", helper("bridge_slots.py"), "list", "json"]))
 except subprocess.CalledProcessError as error:
     sys.exit(error.returncode)
+table = None
+table_rc = 0
+try:
+    table = json.loads(subprocess.check_output([sys.executable, "-B", helper("bridge_pools.py"), "--capabilities"]))
+except subprocess.CalledProcessError as error:
+    table_rc = error.returncode
+hidden = {e["id"] for e in (table["entries"] if table else ()) if e.get("pool") in ("claude", "gemini") and e.get("status") == "disabled"}
+sys.path[:0] = [str(d) for d in dirs if d.is_dir() and str(d) not in sys.path]
+try:
+    import native_profiles as np
+    cd = np.default_cooldown_dir(Path.home())
+    for kind in np.VALID_KINDS:
+        for e in np.capability_entries(Path.home(), kind, cooldown_fn=lambda c, k=kind: np.read_cooldown(cd, f"{k}-acc{c[len(k):]}")):
+            if e["id"] not in hidden and all(r["id"] != e["id"] for r in rows):
+                rsn = "quota" if e["status"] == "COOLDOWN" else (None if e["status"] == "READY" else ("native-cli-unavailable" if e["has_auth"] else "native-auth-unavailable"))
+                rows.append(dict(id=e["id"], pool=kind, engine=kind, status=e["status"], load=0, capacity=2, cooldown_remaining_seconds=e["cooldown_remaining_seconds"], reason=rsn))
+except ImportError:
+    pass
 if status:
     for row in rows:
-        print("  - {id} => {status} ({load}/{capacity}, {cooldown_remaining_seconds}s)".format(**row),
-              flush=True)
-try:
-    table = json.loads(subprocess.check_output(
-        [sys.executable, "-B", directory / "bridge_pools.py", "--capabilities"]))
-except subprocess.CalledProcessError as error:
-    sys.exit(0 if status else error.returncode)
-
-runtime = {row["id"]: {key: row[key] for key in (
-    "status", "load", "capacity", "cooldown_remaining_seconds", "reason")}
-    for row in rows}
-entries = [{**{key: entry[key] for key in ("id", "pool", "model", "caps", "status")},
-            "runtime": runtime.get(entry["id"])} for entry in table["entries"]]
+        print("  - {id} => {status} ({load}/{capacity}, {cooldown_remaining_seconds}s)".format(**row), flush=True)
+if table is None:
+    sys.exit(0 if status else table_rc)
+runtime = {row["id"]: {k: row[k] for k in ("status", "load", "capacity", "cooldown_remaining_seconds", "reason")} for row in rows}
+entries = [{**{k: e[k] for k in ("id", "pool", "model", "caps", "status")}, "runtime": runtime.get(e["id"])} for e in table["entries"]]
 if not status:
     print(json.dumps(dict(version=table["version"], entries=entries), ensure_ascii=True))
     sys.exit(0)
-
 print("[worker-bridge] Capabilities:", file=sys.stderr)
 groups = {}
 for entry in entries:
-    caps = tuple(cap for cap, supported in sorted(entry["caps"].items()) if supported is True)
-    groups.setdefault((entry["id"], entry["status"], caps), []).append(entry["model"])
+    groups.setdefault((entry["id"], entry["status"], tuple(c for c, ok in sorted(entry["caps"].items()) if ok is True)), []).append(entry["model"])
 for (worker, availability, caps), models in groups.items():
     row = runtime.get(worker)
-    detail = ((" {status} ({load}/{capacity}, {cooldown_remaining_seconds}s)"
-               .format(**row)) if row else "")
-    if row and row["reason"]:
-        detail += f" [{row['reason']}]"
-    print(f"  - {worker} ({', '.join(model or '?' for model in models)}) "
-          f"{availability}{detail}: {', '.join(caps) or '-'}", file=sys.stderr)
+    detail = ((" {status} ({load}/{capacity}, {cooldown_remaining_seconds}s)".format(**row)) + (f" [{row['reason']}]" if row["reason"] else "")) if row else ""
+    print(f"  - {worker} ({', '.join(m or '?' for m in models)}) {availability}{detail}: {', '.join(caps) or '-'}", file=sys.stderr)
 PY_CAPABILITIES
 }
 
 usage() {
   cat <<'EOF'
-Usage: worker-bridge [--engine auto|codex|codexN|cline|POOL] [bridge-options] [prompt]
+Usage: worker-bridge [--engine auto|codex|codexN|cline|claude|claudeN|gemini|geminiN|POOL] [bridge-options] [prompt]
   --engine auto    Chọn pool theo thứ tự ưu tiên và slot còn trống (mặc định)
-  --engine codex   Chỉ dùng các tài khoản Codex
-  --engine codexN  Chạy riêng tài khoản accN (dùng khi thả song song)
-  --engine cline   Ép chạy cline (dùng khi thả song song)
+  --engine codex|codexN|cline|claude|claudeN|gemini|geminiN  Chọn engine hoặc tài khoản accN cụ thể
   --chat           Cho phép auto chọn pool API cho yêu cầu chat thuần
-  --role <arch|code|ui|fast> Chọn model tối ưu cho Codex (arch=gpt-6.3-astra, code=gpt-6.2-sol, ui=gpt-6.1-terra, fast=gpt-6-luna)
+  --role <arch|code|ui|fast> Chọn model tối ưu cho worker
   --status         Xem trạng thái tất cả worker
   --capabilities   In bảng năng lực JSON rút gọn
   --requires <cap1,cap2>  Chỉ chọn worker hỗ trợ các năng lực này
   --list-engines [--json]  Liệt kê các engine đã đăng ký và thời gian cooldown còn lại
   --reset-cooldown Xóa trạng thái nghỉ cooldown của tất cả worker
-  Các cờ khác (--file, --timeout, --thinking, --plan, --cwd, --worktree, --raw) truyền thẳng xuống bridge.
+  Các cờ khác (--file, --timeout, --thinking, --max-tool-tokens, --plan, --cwd, --worktree, --raw) truyền thẳng xuống bridge.
 EOF
 }
 
 # Internal result writer shared by the two native bridges.
 if [[ "${1:-}" == --_finish-attempt ]]; then
   shift
-  exec python3 -B - "${HOME}/.local/bin" "$@" <<'PY_RESULT'
-import datetime
-import json
-import os
-import re
+  exec python3 -B - "${HOME}/.local/bin" ${@+"$@"} <<'PY_RESULT'
 from pathlib import Path
-import sys
-import tempfile
-import time
-
+import datetime, json, os, re, sys, time
 sys.path.insert(0, sys.argv[1])
-import bridge_state as state
-
+import bridge_state as state, cline_profiles
 run_name, seq, engine, account, rc, cli_rc, started, owned = sys.argv[2:]
 run = Path(run_name).resolve(strict=True)
-if (run.parent.name != "runs" or run.parent.parent.parent != state.ROOT.resolve()
-        or not seq.isdecimal() or engine not in ("codex", "cline")
+is_cloud = engine not in ("codex", "cline", "auto") and re.fullmatch(r"[a-z][a-z0-9-]{0,47}", engine) is not None
+if (run.parent.name != "runs" or run.parent.parent.parent != state.ROOT.resolve() or not seq.isdecimal()
+        or (engine not in ("codex", "cline") and not is_cloud)
         or (engine == "codex" and not re.fullmatch(r"acc[1-9][0-9]*", account))
-        or (engine == "cline" and account != "default")):
+        or (engine != "codex" and account != "default")):
     sys.exit("Invalid attempt path or resource.")
 attempt = run / "attempts" / seq
 rc, cli_rc = int(rc), int(cli_rc)
 result_path = attempt / "result.json"
 result = state.read(result_path)
-def event_error(event):
-    error = event.get("error")
-    if isinstance(error, dict):
-        return error
-    return event if event.get("type") == "error" else {}
-
-
-def error_status(error):
-    return error.get("status") or error.get("status_code") or error.get("statusCode")
-
-
-def is_quota_error(error):
-    return (error_status(error) in (429, "429")
-            and error.get("code") in ("insufficient_quota", "rate_limit_exceeded"))
-
-
-terminal = {}
-effects = "unknown"
-started_work = False
-invalid_events = False
-unclear_failure = False
+terminal, quota_seen, effects = {}, False, "unknown"
+started_work = invalid_events = unclear_failure = False
 final_path = attempt / "last-message.txt"
 with (attempt / "events.jsonl").open(encoding="utf-8", errors="replace") as stream:
     for line in stream:
@@ -145,70 +132,49 @@ with (attempt / "events.jsonl").open(encoding="utf-8", errors="replace") as stre
         except ValueError:
             invalid_events = True
             continue
+        if engine != "codex" and isinstance(event, dict) and event.get("type") == "agent_event":
+            event = cline_profiles.unwrap_cline_event(event)
+            if event is None:
+                continue
         if not isinstance(event, dict) or not isinstance(event.get("type"), str):
             invalid_events = True
             continue
         kind = event["type"]
-        if kind in ("error", "turn.failed") or event.get("error") or (
-                kind == "run_result" and (event.get("success") is False
-                or event.get("finishReason") not in (None, "completed"))):
-            if not is_quota_error(event_error(event)):
+        if kind in ("error", "turn.failed") or event.get("error") or (kind == "run_result" and (event.get("success") is False or event.get("finishReason") not in (None, "completed"))):
+            if cline_profiles.is_quota_error_event(event):
+                quota_seen = True
+            elif not (quota_seen and kind == "run_result" and not event.get("error")):
                 unclear_failure = True
-        if kind not in ("thread.started", "turn.started", "error", "turn.failed", "run_result"):
+        if kind not in ("thread.started", "turn.started", "run_start", "error", "turn.failed", "run_result"):
             started_work = True
         if kind in ("turn.failed", "error", "run_result", "turn.completed"):
             terminal = event
-        if (engine == "cline" and kind == "run_result" and
-                event.get("finishReason") in (None, "completed") and not event.get("error")
-                and event.get("success") is not False):
+        if engine != "codex" and kind == "run_result" and event.get("finishReason") in (None, "completed") and not event.get("error") and event.get("success") is not False:
             started_work = True
-            answer = event.get("text")
-            if isinstance(answer, str):
+            if isinstance(answer := event.get("text"), str):
                 final_path.write_text(answer, encoding="utf-8")
-
-error = event_error(terminal)
-status = error_status(error)
+status = cline_profiles._err_info(terminal)[0]
 successful = ((terminal.get("type") == "turn.completed" and not terminal.get("error"))
-              or (terminal.get("type") == "run_result" and not terminal.get("error")
-                  and terminal.get("success") is not False
-                  and terminal.get("finishReason") in (None, "completed")))
+              or (terminal.get("type") == "run_result" and not terminal.get("error") and terminal.get("success") is not False and terminal.get("finishReason") in (None, "completed")))
 invalid_success = rc == 0 and (invalid_events or not successful)
 if invalid_success:
     rc = 1
-quota = (not invalid_events and not unclear_failure
-         and cli_rc not in (0, 124, 125, 126, 127, 130, 137, 143)
-         and is_quota_error(error))
-if rc == 0:
-    reason = "OK"
-elif cli_rc == 124:
-    reason = "TIMEOUT"
-elif cli_rc in (130, 137, 143):
-    reason = "CANCELLED"
-elif quota:
-    reason = "QUOTA"
-elif status in (401, 403, "401", "403"):
-    reason = "AUTH"
-else:
-    reason = "ERROR"
+quota = (not invalid_events and not unclear_failure and rc != 78 and cli_rc not in (0, 78, 124, 125, 126, 127, 130, 137, 143)
+         and (cline_profiles.is_quota_error_event(terminal) or quota_seen))
+reason = ("BUDGET_EXCEEDED" if 78 in (rc, cli_rc) else "OK" if rc == 0 else "TIMEOUT" if cli_rc == 124 else
+          "CANCELLED" if cli_rc in (130, 137, 143) else "QUOTA" if quota else "AUTH" if status in (401, 403, "401", "403") else "ERROR")
 if quota and not started_work:
     effects = "none"
 safe_retry = quota and effects == "none" and rc == cli_rc
 if quota:
-    resource = f"codex-{account}" if engine == "codex" else "cline"
+    resource = f"codex-{account}" if engine == "codex" else (f"api-{engine}" if is_cloud else "cline")
     folder = state.ROOT.parent / "cooldowns"
     folder.mkdir(parents=True, exist_ok=True)
-    delay = int(os.environ.get("BRIDGE_COOLDOWN_SEC", "1800"))
-    with tempfile.NamedTemporaryFile(mode="w", dir=folder, delete=False) as stream:
-        stream.write(f"{int(time.time()) + delay}\n")
-    os.replace(stream.name, folder / f"{resource}.until")
-
-project = run.parent.parent.name
-result.update(version=1, project=project, cwd=state.read(run / "result.json")["cwd"],
-              run_id=run.name, seq=int(seq), pool=engine, engine=engine, account=account,
-              rc=rc, cli_rc=cli_rc, reason=reason, started_at=started,
-              ended_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-              effects=effects, safe_retry=safe_retry, log=str(attempt / "worker.log"),
-              nonce=os.environ.get("BRIDGE_ATTEMPT_NONCE") if owned == "0" else None)
+    state.atomic(folder / f"{resource}.until", f"{int(time.time()) + int(os.environ.get('BRIDGE_COOLDOWN_SEC', '1800'))}\n")
+result.update(version=1, project=run.parent.parent.name, cwd=state.read(run / "result.json")["cwd"], run_id=run.name, seq=int(seq), pool=engine,
+              engine="openai-compatible" if is_cloud else engine, account=account, rc=rc, cli_rc=cli_rc, reason=reason, started_at=started,
+              ended_at=datetime.datetime.now(datetime.timezone.utc).isoformat(), effects=effects, safe_retry=safe_retry,
+              log=str(attempt / "worker.log"), nonce=os.environ.get("BRIDGE_ATTEMPT_NONCE") if owned == "0" else None)
 if final_path.is_file():
     answer_path = attempt / "answer.json"
     state.atomic(answer_path, {"final_text": final_path.read_text(encoding="utf-8", errors="replace")})
@@ -232,120 +198,147 @@ CHAT=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --engine|--account|--file|--cwd|--resume|--timeout|--thinking|--role|--model|--sandbox|--max-tool-tokens|-i|--image|--requires)
-      if [[ $# -lt 2 || -z "$2" ]]; then
-        printf '[worker-bridge] Missing value for %s\n' "$1" >&2
-        exit 1
-      fi
+      [[ $# -ge 2 && -n "$2" ]] || die "Missing value for $1"
       case "$1" in
         --engine) ENGINE="$2" ;;
         --account) ACCOUNT="$2" ;;
         --file) PROMPT_FILE="$2" ;;
         --cwd) CWD="$2" ;;
         --requires) REQUIRES+="${REQUIRES:+,}$2" ;;
-        --role|--model|--sandbox|--max-tool-tokens|-i|--image) CODEX_ARGS+=("$1" "$2") ;;
+        --role|--model|--sandbox|-i|--image) CODEX_ARGS+=("$1" "$2") ;;
+        --max-tool-tokens)
+          [[ "$2" =~ ^[1-9][0-9]*$ ]] || die "Invalid --max-tool-tokens value." 2
+          CODEX_ARGS+=("$1" "$2")
+          CLINE_ARGS+=("$1" "$2")
+          ;;
         *)
-          if [[ "$1" == --resume ]]; then RESUME="$2"; fi
+          [[ "$1" == --resume ]] && RESUME="$2"
           CODEX_ARGS+=("$1" "$2")
           CLINE_ARGS+=("$1" "$2")
           ;;
       esac
-      shift 2
+      shift
       ;;
-    --status|--capabilities)
-      show_capabilities "$1"
-      exit $?
-      ;;
-    --list-engines) LIST_ENGINES=1; shift ;;
-    --chat) CHAT=1; shift ;;
+    --status) STATUS_FLAG=1 ;;
+    --capabilities) CAPS_FLAG=1 ;;
+    --list-engines) LIST_ENGINES=1 ;;
+    --chat) CHAT=1 ;;
     --json)
       JSON_OUTPUT=1
       CODEX_ARGS+=("$1")
       CLINE_ARGS+=("$1")
-      shift
       ;;
-    --usage|--last) VIEW="$1"; shift ;;
-    --login|--add-account) exec "${CODEX_BRIDGE}" "$@" ;;
-    --reset-cooldown)
-      if (( $# > 1 )); then exec "${CODEX_BRIDGE}" "$@"; fi
-      rm -f "${COOLDOWN_DIR}"/*.until
-      echo "[worker-bridge] Cleared all cooldowns."
+    --usage|--last) VIEW="$1" ;;
+    --login|--reset-cooldown)
+      [[ -z "${ACTION}" ]] || die "Conflicting actions."
+      ACTION="${1#--}"
+      if [[ $# -ge 2 && "$2" != -* ]]; then
+        ACTION_ARG="$2"
+        shift
+      fi
+      ;;
+    --add-account)
+      [[ -z "${ACTION}" ]] || die "Conflicting actions."
+      ACTION="add-account"
+      ;;
+    -h|--help)
+      usage
       exit 0
       ;;
-    -h|--help) usage; exit 0 ;;
-    --no-agents-md|--with-agents-md|--allow-high|--with-user-config|--persist)
-      CODEX_ARGS+=("$1")
-      shift
-      ;;
+    --no-agents-md|--with-agents-md|--allow-high|--with-user-config|--persist) CODEX_ARGS+=("$1") ;;
     --worktree|--plan|--raw)
-      if [[ "$1" == --worktree ]]; then WORKTREE=1; fi
+      [[ "$1" == --worktree ]] && WORKTREE=1
       CODEX_ARGS+=("$1")
       CLINE_ARGS+=("$1")
-      shift
       ;;
-    --) shift; PROMPT_ARGS+=("$@"); break ;;
-    *) PROMPT_ARGS+=("$1"); shift ;;
+    --)
+      shift
+      PROMPT_ARGS+=(${@+"$@"})
+      break
+      ;;
+    *) PROMPT_ARGS+=("$1") ;;
   esac
+  shift
 done
 
-if [[ "${LIST_ENGINES}" == 1 ]]; then
-  if [[ "${JSON_OUTPUT}" == 1 ]]; then list_engines json; else list_engines; fi
+case "${ACTION}" in
+  login|add-account)
+    if [[ "${ENGINE}" =~ ^(claude|gemini)([1-9][0-9]*)?$ ]]; then
+      TARGET_BRIDGE="$(resolve_bin "${BASH_REMATCH[1]}-bridge")"
+    elif [[ "${ENGINE}" =~ ^(auto|codex([1-9][0-9]*)?)$ ]]; then
+      TARGET_BRIDGE="$(resolve_bin codex-bridge)"
+    else
+      die "Incompatible --engine for --${ACTION}."
+    fi
+    [[ -n "${ACTION_ARG}" ]] && exec "${TARGET_BRIDGE}" "--${ACTION}" "${ACTION_ARG}"
+    exec "${TARGET_BRIDGE}" "--${ACTION}"
+    ;;
+  reset-cooldown)
+    SCOPE="${ENGINE}"; TARGET_VAL="${ACTION_ARG}"
+    if [[ "${ENGINE}" =~ ^(claude|gemini)([1-9][0-9]*)?$ ]]; then
+      SCOPE="${BASH_REMATCH[1]}"
+      [[ -z "${TARGET_VAL}" && -n "${BASH_REMATCH[2]:-}" ]] && TARGET_VAL="acc${BASH_REMATCH[2]}"
+    elif [[ "${ENGINE}" =~ ^codex([1-9][0-9]*)$ ]]; then
+      SCOPE="codex"; [[ -n "${TARGET_VAL}" ]] || TARGET_VAL="acc${BASH_REMATCH[1]}"
+    elif [[ "${ENGINE}" == auto && -n "${TARGET_VAL}" ]]; then
+      if [[ "${TARGET_VAL}" =~ ^(claude|gemini|codex)([1-9][0-9]*|-acc[1-9][0-9]*)$ ]]; then SCOPE="${BASH_REMATCH[1]}"
+      else SCOPE="${TARGET_VAL#api-}"; TARGET_VAL=""; fi
+    elif [[ "${ENGINE}" == auto ]]; then SCOPE="all"
+    elif [[ "${TARGET_VAL}" == "${ENGINE}" ]]; then TARGET_VAL=""; fi
+    RESET_CMD=(reset-cooldown "${SCOPE}" --cooldown-dir "${COOLDOWN_DIR}")
+    [[ -z "${TARGET_VAL}" ]] || RESET_CMD+=("${TARGET_VAL}")
+    python3 -B "$(resolve_bin native_profiles.py)" ${RESET_CMD[@]+"${RESET_CMD[@]}"} || exit 1
+    echo "[worker-bridge] Cleared ${SCOPE} cooldowns."
+    exit 0
+    ;;
+esac
+
+if [[ "${STATUS_FLAG}" == 1 ]]; then
+  show_capabilities --status
   exit $?
+elif [[ "${CAPS_FLAG}" == 1 ]]; then
+  show_capabilities --capabilities
+  exit $?
+elif [[ "${LIST_ENGINES}" == 1 ]]; then
+  [[ "${JSON_OUTPUT}" == 1 ]] && exec python3 -B "$(resolve_bin bridge_slots.py)" list json
+  exec python3 -B "$(resolve_bin bridge_slots.py)" list
 fi
 
-if [[ "${RESUME,,}" == last ]]; then
-  echo '[worker-bridge] An explicit session ID is required.' >&2
-  exit 1
-fi
-if [[ "$ENGINE" =~ ^codex([1-9][0-9]*)$ ]]; then
-  pinned="acc${BASH_REMATCH[1]}"
-  if [[ "$ACCOUNT" != auto && "$ACCOUNT" != "$pinned" ]]; then
-    echo '[worker-bridge] Engine and account disagree.' >&2
-    exit 1
-  fi
-  ENGINE=codex
+[[ "$(printf '%s' "${RESUME}" | tr '[:upper:]' '[:lower:]')" != last ]] || die "An explicit session ID is required."
+if [[ "$ENGINE" =~ ^(codex|claude|gemini)([1-9][0-9]*)$ ]]; then
+  pinned="acc${BASH_REMATCH[2]}"
+  [[ "$ACCOUNT" == auto || "$ACCOUNT" == "$pinned" ]] || die "Engine and account disagree."
+  ENGINE="${BASH_REMATCH[1]}"
   ACCOUNT="$pinned"
 fi
-if [[ ! "$ENGINE" =~ ^[a-z][a-z0-9-]{0,62}$ || ! "$ACCOUNT" =~ ^(auto|acc[1-9][0-9]*)$ ]]; then
-  echo '[worker-bridge] Invalid engine or account.' >&2
-  exit 1
-fi
-if [[ "$ENGINE" == cline && "$ACCOUNT" != auto ]]; then
-  echo '[worker-bridge] Codex account cannot be used with Cline.' >&2
-  exit 1
-fi
+[[ "$ENGINE" =~ ^[a-z][a-z0-9-]{0,62}$ && "$ACCOUNT" =~ ^(auto|acc[1-9][0-9]*)$ ]] || die "Invalid engine or account."
+[[ "${WORKTREE}" != 1 || ( "${ENGINE}" != claude && "${ENGINE}" != gemini ) ]] || die "--worktree is not supported for ${ENGINE}."
+[[ "$ENGINE" != cline || "$ACCOUNT" == auto ]] || die "Codex account cannot be used with Cline."
 if [[ -n "$VIEW" ]]; then
   if [[ "$ENGINE" == cline ]]; then
-    exec python3 -B "${HOME}/.local/bin/bridge_state.py" view "$CWD" cline "${VIEW#--}"
+    exec python3 -B "$(resolve_bin bridge_state.py)" view "$CWD" cline "${VIEW#--}"
+  elif [[ "$VIEW" == --last && "$ENGINE" != auto && "$ENGINE" != codex ]]; then
+    exec "${CLINE_BRIDGE}" --profile "$ENGINE" --cwd "$CWD" --last
   fi
   exec "${CODEX_BRIDGE}" --cwd "$CWD" "$VIEW"
 fi
 
 # Keep the original stdin on FD 3 while Python reads its program from the heredoc.
-exec python3 -B - "$CODEX_BRIDGE" "$CLINE_BRIDGE" "$ENGINE" "$ACCOUNT" "$CWD" \
+exec python3 -B - "$CODEX_BRIDGE" "$CLINE_BRIDGE" "$SCRIPT_DIR" "$ENGINE" "$ACCOUNT" "$CWD" \
   "$PROMPT_FILE" "$RESUME" "$WORKTREE" "$CHAT" "$REQUIRES" "${#CODEX_ARGS[@]}" "${#CLINE_ARGS[@]}" \
-  "${CODEX_ARGS[@]}" "${CLINE_ARGS[@]}" "${PROMPT_ARGS[@]}" 3<&0 <<'PY_DISPATCH'
-import json
-import os
+  ${CODEX_ARGS[@]+"${CODEX_ARGS[@]}"} ${CLINE_ARGS[@]+"${CLINE_ARGS[@]}"} ${PROMPT_ARGS[@]+"${PROMPT_ARGS[@]}"} 3<&0 <<'PY_DISPATCH'
 from pathlib import Path
-import runpy
-import shutil
-import signal
-import subprocess
-import sys
-import tempfile
-import time
-
-codex, cline, engine, account, cwd, prompt_file, resume, worktree, chat, requires = sys.argv[1:11]
-x_count, l_count = map(int, sys.argv[11:13])
-x_args = sys.argv[13:13 + x_count]
-l_args = sys.argv[13 + x_count:13 + x_count + l_count]
-prompt = sys.argv[13 + x_count + l_count:]
-sys.path.insert(0, str(Path(codex).parent))
-import bridge_state as state
-import bridge_slots as slots
+import json, os, runpy, shutil, subprocess, sys, tempfile, time
+codex, cline, script_dir, engine, account, cwd, prompt_file, resume, worktree, chat, requires = sys.argv[1:12]
+x_count, l_count = map(int, sys.argv[12:14])
+x_args = sys.argv[14:14 + x_count]
+l_args = sys.argv[14 + x_count:14 + x_count + l_count]
+prompt = sys.argv[14 + x_count + l_count:]
+bin_dir = str(Path(codex).parent)
+sys.path[:0] = [r for r in (bin_dir, script_dir) if Path(r).is_dir() and r not in sys.path]
+import bridge_state as state, bridge_slots as slots, cline_profiles, native_profiles as np
 from bridge_pools import load_capabilities, native_id
-
-
+bridge_exec = lambda k: next((r / f"{k}-bridge" for r in (Path(bin_dir), Path(script_dir)) if os.access(r / f"{k}-bridge", os.X_OK)), Path(bin_dir) / f"{k}-bridge")
 def candidates(real):
     account_filter = account
     cline_card = engine if engine.startswith("cline") and engine != "cline" and native_id(engine) else None
@@ -356,36 +349,26 @@ def candidates(real):
         account_filter = state.check_resume(real, target, "default" if target == "cline" else account, resume)
     else:
         target = "cline" if cline_card else engine
-
-    value_options = {"--resume", "--timeout", "--thinking", "--role", "--model",
-                     "--sandbox", "--max-tool-tokens", "-i", "--image"}
-    options = {}
-    flags = set()
-    remaining = iter(x_args)
+    options, flags, remaining = {}, set(), iter(x_args)
     for arg in remaining:
-        if arg in value_options:
+        if arg in np._VALUE_OPTS:
             options[arg] = next(remaining)
         else:
             flags.add(arg)
     role = options.get("--role", "code")
-    api_allowed = (chat == "1" and role == "fast" and not resume and worktree != "1"
-                   and not prompt_file and account == "auto"
-                   and options.keys() <= {"--timeout", "--role"} and flags <= {"--raw", "--json"})
-
+    api_allowed = (chat == "1" and role == "fast" and not resume and worktree != "1" and not prompt_file
+                   and account == "auto" and options.keys() <= {"--timeout", "--role"} and flags <= {"--raw", "--json"})
+    cloud_coding = (chat != "1" and not resume and account == "auto" and not cline_card
+                    and options.get("--sandbox") != "read-only" and cline_profiles.cline_cli_available())
     def matches_target(row):
         name = row["pool"]
-        if target != "auto" and name != target:
+        if (target != "auto" and name != target) or (worktree == "1" and name in ("claude", "gemini")):
             return False
-        if name == "codex":
-            return account_filter == "auto" or row["id"] == f"codex{account_filter.removeprefix('acc')}"
+        if name in ("codex", "claude", "gemini"):
+            return account_filter == "auto" or row["id"] == f"{name}{account_filter.removeprefix('acc')}"
         if name == "cline":
-            return (account_filter in ("auto", "default")
-                    and (not cline_card or row["id"] == cline_card)
-                    and (not resume or row["id"] == "cline"))
-        if cline_card:
-            return False
-        return api_allowed
-
+            return account_filter in ("auto", "default") and (not cline_card or row["id"] == cline_card) and (not resume or row["id"] == "cline")
+        return False if cline_card else (api_allowed or cloud_coding)
     required = [cap.strip() for cap in requires.split(",")] if requires else []
     if "" in required:
         raise ValueError("--requires expects a comma-separated list of capabilities.")
@@ -395,92 +378,86 @@ def candidates(real):
     table = load_capabilities()
     if role not in table["routes"]:
         raise ValueError(f"Unknown --role {role!r} (expected: arch|code|ui|fast)")
-    entries = {(entry["id"], entry["model"]): entry for entry in table["entries"]}
     requested_model = options.get("--model")
-    eligible = [
-        entries[card_id, model] for card_id, model in table["routes"][role]
-        if matches_target(entries[card_id, model])
-        and (entries[card_id, model]["pool"] != "codex" or requested_model in (None, model))
-    ]
+    routed = cline_profiles.augment_cloud_routes(table, role, target, api_allowed, cloud_coding)
+    eligible = [e for e in routed if matches_target(e) and (e["pool"] != "codex" or requested_model in (None, e["model"]))]
     for cap in dict.fromkeys(required):
-        eligible = [
-            entry for entry in eligible if entry["caps"].get(cap) is True
-            and not (cap == "file_edit" and ("--plan" in flags or
-                     (entry["pool"] == "codex" and options.get("--sandbox") == "read-only")))
-            and not (cap == "view_image" and entry["pool"] == "codex"
-                     and not has_image and "--with-user-config" not in flags)
-        ]
+        eligible = [e for e in eligible if e["caps"].get(cap) is True
+                    and not (cap == "file_edit" and ("--plan" in flags or (e["pool"] in ("codex", "claude", "gemini") and options.get("--sandbox") == "read-only")))
+                    and not (cap == "view_image" and e["pool"] == "codex" and not has_image and "--with-user-config" not in flags)]
         if not eligible:
             raise ValueError(f"NO_CAPABILITY {cap}")
     models = {}
     for entry in eligible:
         models.setdefault(entry["id"], entry["model"])
     return models
-
-
 def reserve_ranked(run, seq, deadline, models, excluded):
     ranks = {card_id: rank for rank, card_id in enumerate(models)}
     choose = slots.choose
-
-    def choose_ranked(rows):
-        return choose(sorted(rows, key=lambda entry: ranks[entry[0]["id"]]))
-
-    # Preserve the slot helper's locked snapshot and READY/BUSY handling.
-    slots.choose = choose_ranked
+    slots.choose = lambda rows: choose(sorted(rows, key=lambda entry: ranks[entry[0]["id"]]))
     try:
-        return slots.reserve_next(os.getpid(), run.name, seq, deadline,
-                                  lambda row, _resource: row["id"] in ranks, excluded)
+        return slots.reserve_next(os.getpid(), run.name, seq, deadline, lambda row, _resource: row["id"] in ranks, excluded)
     finally:
         slots.choose = choose
-
-
 def finish(run, result, attempted, rc):
-    totals = dict.fromkeys(state.FIELDS, 0)
-    for seq in attempted:
-        path = run / "attempts" / str(seq) / "usage.json"
-        if path.is_file():
-            usage = state.read(path)
-            for field in totals:
-                totals[field] += usage.get(field, 0)
-    state.atomic(run / "usage.json", totals)
-    final = state.read(run / "result.json")
-    final.update(result)
-    final.update(status="done", attempts=attempted, exit_code=rc, rc=rc)
+    used = [state.read(p) for s in attempted if (p := run / "attempts" / str(s) / "usage.json").is_file()]
+    state.atomic(run / "usage.json", {f: sum(u.get(f, 0) for u in used) for f in state.FIELDS})
+    final = {**state.read(run / "result.json"), **result, "status": "done", "attempts": attempted, "exit_code": rc, "rc": rc}
     state.atomic(run / "result.json", final)
     state.atomic(run / "state.md", f"# Run {run.name}\n\nCWD: {final['cwd']}\n\nExit: {rc}\n")
-
-
 def timeout_args(args, remaining):
     if remaining is None:
         return args
-    output = []
+    out = []
     options = iter(args)
     for arg in options:
-        if arg == "--timeout":
-            next(options)
-        else:
-            output.append(arg)
-    output += ["--timeout", f"{max(remaining, 0.000001):.6f}"]
-    return output
-
-
+        next(options) if arg == "--timeout" else out.append(arg)
+    return [*out, "--timeout", f"{max(remaining, 0.000001):.6f}"]
+def next_ready_native(models, excluded, cd_dir):
+    cooling = []
+    for rank, cid in enumerate(models):
+        if not (parsed := np.parse_native_cli_id(cid)):
+            continue
+        rem = np.read_cooldown(cd_dir, f"{parsed[0]}-acc{parsed[1]}")
+        if rem > 0:
+            cooling.append(rem)
+        elif cid not in excluded:
+            return rank, cid, cooling
+    return None, None, cooling
 def dispatch(path, real, models):
-    timeout = "600"
-    for i, arg in enumerate(x_args):
-        if arg == "--timeout":
-            timeout = x_args[i + 1]
+    timeout = next((x_args[i + 1] for i, arg in enumerate(x_args) if arg == "--timeout"), "600")
     deadline = slots.deadline_for(timeout)
     run, _ = state.start_run(real, engine, str(os.getpid()))
-    attempted = []
-    excluded = set()
-    result = {}
+    attempted, excluded, result = [], set(), {}
+    cd_dir = np.default_cooldown_dir(Path.home())
+    ranks = {cid: i for i, cid in enumerate(models)}
+    slot_models = {cid: m for cid, m in models.items() if not np.parse_native_cli_id(cid)}
     while True:
         seq = len(attempted) + 1
-        lease, rc, config = reserve_ranked(run, seq, deadline, models, excluded)
+        native_rank, native_cid, native_cd = next_ready_native(models, excluded, cd_dir)
+        prefer_slot = bool(slot_models) and (native_cid is None or any(
+            row["id"] in slot_models and row["status"] == "READY" and ranks[row["id"]] < native_rank
+            and (("codex-acc" + row["id"][5:]) if row["pool"] == "codex" else ("cline" if row["id"] == "cline" else "api-" + row["id"])) not in excluded
+            for row in slots.status_rows()))
+        lease, rc, config = reserve_ranked(run, seq, deadline, slot_models, excluded) if prefer_slot else (None, 75, [])
+        if lease is None and native_cid is not None and rc == 75:
+            kind = np.parse_native_cli_id(native_cid)[0]
+            remaining = None if deadline == float("inf") else max(0, deadline - time.monotonic())
+            if remaining is not None and remaining <= 0:
+                rc, result = 124, dict(engine=kind, reason="TIMEOUT", safe_retry=False)
+                break
+            rc, result, out_b, err_b = np.run_native_bridge(bridge_exec(kind), native_cid, real, path, x_args, remaining, cd_dir)
+            attempted.append(seq)
+            if result.get("safe_retry") and not resume and worktree != "1" and account == "auto":
+                excluded.add(native_cid)
+                print(f"[worker-bridge] Confirmed quota rejection for {kind}:{result['account']}", file=sys.stderr)
+                continue
+            sys.stdout.buffer.write(out_b)
+            sys.stderr.buffer.write(err_b)
+            break
         if lease is None:
-            cooling = [row["cooldown_remaining_seconds"] for row in config if row["status"] == "COOLDOWN"]
-            reason = ("TIMEOUT" if rc == 124 else "CANCELLED" if rc == 130 else
-                      "COOLDOWN" if cooling else "UNAVAILABLE")
+            cooling = [row["cooldown_remaining_seconds"] for row in config if row["status"] == "COOLDOWN"] + native_cd
+            reason = ("TIMEOUT" if rc == 124 else "CANCELLED" if rc == 130 else "COOLDOWN" if cooling else "UNAVAILABLE")
             result.update(reason=reason, safe_retry=False)
             if cooling and rc == 75:
                 result["cooldown_remaining_seconds"] = min(cooling)
@@ -496,17 +473,15 @@ def dispatch(path, real, models):
         interrupted = None
         try:
             remaining = None if deadline == float("inf") else max(0, deadline - time.monotonic())
-            if config["engine"] == "openai-compatible":
-                adapter = runpy.run_path(str(Path(codex).with_name("api-bridge")), run_name="bridge_api")
-                rc, result = adapter["execute"](dict(config, model=model), path, run, seq,
-                                                lease, remaining, "--json" in x_args)
+            if config["engine"] == "openai-compatible" and chat == "1":
+                adapter = runpy.run_path(str(bridge_exec("api")), run_name="bridge_api")
+                rc, result = adapter["execute"](dict(config, model=model), path, run, seq, lease, remaining, "--json" in x_args)
                 attempted.append(seq)
                 if not result["safe_retry"] or engine != "auto":
                     break
                 excluded.add(key)
                 continue
-            context = dict(parent=os.getpid(), hash=run.parent.parent.name, run=run.name,
-                           seq=seq, nonce=nonce)
+            context = dict(parent=os.getpid(), hash=run.parent.parent.name, run=run.name, seq=seq, nonce=nonce)
             state.atomic(run / "context.json", context)
             with (run / "context.json").open("rb") as descriptor, path.open("rb") as source:
                 env = dict(os.environ, BRIDGE_CONTEXT_FD=str(descriptor.fileno()),
@@ -515,21 +490,7 @@ def dispatch(path, real, models):
                        if target == "codex" else [cline, "--profile", card_id, *timeout_args(l_args, remaining)])
                 child = subprocess.Popen([*cmd, "--cwd", real], stdin=source,
                                          pass_fds=(descriptor.fileno(),), env=env, start_new_session=True)
-
-                def forward(signum, _frame):
-                    nonlocal interrupted
-                    interrupted = signum
-                    try:
-                        os.killpg(child.pid, signum)
-                    except ProcessLookupError:
-                        pass
-
-                handlers = {sig: signal.signal(sig, forward) for sig in (signal.SIGINT, signal.SIGTERM)}
-                try:
-                    rc = child.wait()
-                finally:
-                    for sig, handler in handlers.items():
-                        signal.signal(sig, handler)
+                rc, interrupted = np.wait_child(child)
         finally:
             slots.release(lease, run.name, seq, os.getpid(), attempt)
         rc = 128 - rc if rc < 0 else rc
@@ -538,28 +499,27 @@ def dispatch(path, real, models):
             rc = 128 + interrupted
             result = dict(engine=target, account=resource, reason="CANCELLED", safe_retry=False)
             break
-        result_path = run / "attempts" / str(seq) / "result.json"
+        if rc == 78:
+            result = dict(engine=target, account=resource, reason="BUDGET_EXCEEDED", safe_retry=False)
+            break
         try:
-            record = state.read(result_path)
+            record = state.read(run / "attempts" / str(seq) / "result.json")
         except (OSError, ValueError):
             record = {}
         expected = dict(version=1, status="done", project=context["hash"], cwd=real, run_id=run.name,
-                        seq=seq, nonce=nonce, engine=target, pool=target, account=resource, rc=rc)
+                        seq=seq, nonce=nonce, engine=config["engine"], pool=target, account=resource, rc=rc)
         if any(record.get(key) != value for key, value in expected.items()):
             rc = rc or 1
             result = dict(engine=target, account=resource, reason="MISSING_RESULT", safe_retry=False)
             break
         result = record
-        if (resume or worktree == "1" or record.get("safe_retry") is not True
-                or record["reason"] != "QUOTA" or record["effects"] != "none"):
-            break
-        if account != "auto" or engine == "cline":
+        if (resume or worktree == "1" or record.get("safe_retry") is not True or record["reason"] != "QUOTA"
+                or record["effects"] != "none" or account != "auto" or engine == "cline"):
             break
         excluded.add(key)
         print(f"[worker-bridge] Confirmed quota rejection for {target}:{resource}", file=sys.stderr)
     finish(run, result, attempted, rc)
     return rc
-
 
 try:
     os.umask(0o077)

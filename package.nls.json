@@ -1,0 +1,9 @@
+{
+  "displayName": "Quota Panel",
+  "description": "Monitor AI quotas, switch between multiple accounts automatically, and manage API keys in one sidebar.",
+  "viewContainer.title": "Quota Panel",
+  "view.accounts.name": "Quota Panel",
+  "command.configureDeepSeek.title": "Quota Panel: Configure DeepSeek API Key",
+  "command.configureCline.title": "Quota Panel: Configure API Key Account",
+  "command.openQuickGuide.title": "Quota Panel: Quick Guide"
+}

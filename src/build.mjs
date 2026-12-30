@@ -4,7 +4,8 @@ import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { WINDOWS_ALLOWLIST, buildWindowsManifest } from './windows-payload.mjs';
 
-const html = await readFile(new URL('./panel.html', import.meta.url), 'utf8');
+const styles = await readFile(new URL('./panel/styles.css', import.meta.url), 'utf8');
+const html = (await readFile(new URL('./panel.html', import.meta.url), 'utf8')).replace('/* panel-styles */', () => `\n${styles}\n`);
 const dist = new URL('../dist/', import.meta.url);
 
 async function buildPanel(entry, output, nonce = '') {
@@ -30,7 +31,7 @@ async function buildPanel(entry, output, nonce = '') {
     border-color: var(--vscode-button-border, var(--vscode-contrastBorder, transparent)); }
   #copy-login:hover { background: var(--vscode-button-secondaryHoverBackground); }`)
     .replace('<!-- vscode-login-controls -->', `<section id="login-link" hidden>
-      <label for="login-url">Liên kết đăng nhập</label>
+      <label id="login-url-label" for="login-url">Liên kết đăng nhập</label>
       <input id="login-url" type="text" readonly spellcheck="false">
       <div id="login-actions">
         <button id="open-login" type="button">Mở bằng trình duyệt đã chọn</button>
@@ -38,14 +39,10 @@ async function buildPanel(entry, output, nonce = '') {
       </div>
     </section>`)
     .replace('<!-- login-help-text -->', 'Chọn trình duyệt và hồ sơ để đăng nhập tài khoản.')
-    .replace('<style>', `<meta http-equiv="Content-Security-Policy"
-    content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'">
+    .replace('<style>', `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'">
 <style nonce="${nonce}">
-  :root {
-    --color-text-primary: var(--vscode-foreground);
-    --color-background-primary: var(--vscode-sideBar-background);
-  }
-  li { overflow-x: auto; }`) : html.replace('/* vscode-login-style */', '')
+  :root { --color-text-primary: var(--vscode-foreground); --color-background-primary: var(--vscode-sideBar-background); }
+  #pool-list li { overflow-x: auto; }`) : html.replace('/* vscode-login-style */', '')
     .replace('<!-- vscode-login-controls -->', '')
     .replace('<!-- login-help-text -->',
       'Dùng hồ sơ trình duyệt riêng cho từng tài khoản khi mở liên kết từ terminal.');
@@ -57,10 +54,13 @@ async function buildPanel(entry, output, nonce = '') {
 async function buildOrchestrator() {
   const source = new URL('../worker-orchestrator/', import.meta.url);
   const target = new URL('../resources/worker-orchestrator/', import.meta.url);
-  await Promise.all(['bin/', 'rule/'].map(dir => mkdir(new URL(dir, target), { recursive: true })));
+  await Promise.all(['bin/', 'rule/', 'skill/worker-orchestrator-playbook/'].map(dir => mkdir(new URL(dir, target), { recursive: true })));
   const files = [
-    'bin/api-bridge', 'bin/bridge_pools.py', 'bin/bridge_slots.py', 'bin/bridge_state.py',
-    'bin/cline-bridge', 'bin/codex-bridge', 'bin/worker-bridge', 'rule/worker-orchestrator.md',
+    'bin/anthropic_adapter.py', 'bin/api-bridge', 'bin/bridge_budget.py', 'bin/bridge_platform.py',
+    'bin/bridge_pools.py', 'bin/bridge_slots.py', 'bin/bridge_state.py', 'bin/claude-bridge',
+    'bin/cline-bridge', 'bin/cline_profiles.py', 'bin/codex-bridge', 'bin/gemini-bridge',
+    'bin/native_profiles.py', 'bin/orch', 'bin/repo-map', 'bin/repo_map.mjs', 'bin/worker-bridge',
+    'rule/worker-orchestrator.md', 'skill/worker-orchestrator-playbook/SKILL.md',
   ];
   await Promise.all(files.map(async file => {
     const destination = new URL(file, target);
@@ -76,11 +76,13 @@ async function buildOrchestrator() {
     /^global=1\n/m,
     /^status_home=''\n/m,
     /\n      if \[\[ -n \$status_home \]\]; then rm -rf -- "\$status_home"; fi/,
-    /^ensure_private_dir\(\) \{\n[\s\S]*?^\}\n\n/m,
-    / receipt="\$receipt_root\/\$2" digest/,
+    /^sha256_file\(\) \{\n[\s\S]*?^ensure_private_dir\(\) \{\n[\s\S]*?^\}\n\n/m,
+    / receipt="\$receipt_root\/\$2"/,
     /^  check_path "\$receipt"\n/m,
-    / "\$\(dirname -- "\$receipt"\)"/,
-    /^    pending=\$\(mktemp -- "\$\{receipt%\/\*\}\/\.bridge-install\.XXXXXX"\)\n[\s\S]*?^    mv -T -- "\$pending" "\$receipt"\n/m,
+    /^      if \(\( ! dry_run \)\) && declare -F write_receipt >\/dev\/null && \[\[ -f \$receipt \]\] && ! is_unmodified_managed "\$source" "\$receipt"; then write_receipt "\$source" "\$receipt"; fi\n/m,
+    /^      if \(\( ! dry_run \)\) && \[\[ ! -f \$receipt \]\]; then write_receipt "\$source" "\$receipt"; fi\n/m,
+    / && ! is_unmodified_managed "\$destination" "\$receipt"/,
+    /^    write_receipt "\$source" "\$receipt"\n/m,
     /^ensure_private_dir "\$prefix\/\.local\/state\/agent-bridge"\nensure_private_dir "\$prefix\/\.config\/agent-bridge"\n\n/m,
     /^retire_legacy_skill\(\) \{\n[\s\S]*?^\}\n\n/m,
     /^if \(\( global \)\); then\n[\s\S]*?^fi\n/m,
@@ -103,7 +105,6 @@ async function buildWindowsOrchestrator() {
   const target = new URL('../resources/worker-orchestrator/windows/', import.meta.url);
   const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const manifest = buildWindowsManifest(fileURLToPath(source), { version });
-
   await mkdir(target, { recursive: true });
   await Promise.all(WINDOWS_ALLOWLIST.map(file =>
     copyFile(new URL(file, source), new URL(file, target))));

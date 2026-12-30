@@ -6,6 +6,8 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createPlatform } from './platform.mjs';
+import { resolveTerminalLaunch } from './platform-paths.mjs';
+import { listWindowsNativeCliAccounts } from './native-cli-launch.mjs';
 
 const exec = promisify(execFile);
 const nativePlatform = createPlatform();
@@ -199,7 +201,11 @@ async function windowsCliIssue(binary, platform, execProcess, signal) {
 
 async function listWindowsAccounts(platform, spawnProcess, execProcess, signal) {
   const profiles = platform.codexProfiles();
-  if (!profiles.length || signal?.aborted) return [];
+  const cliRows = typeof platform.homeDir === 'function'
+    ? listWindowsNativeCliAccounts({ home: platform.homeDir(), env: platform.safeEnv?.() ?? {}, stateDir: platform.agentBridgeStateDir?.() })
+    : [];
+  if ((!profiles.length && !cliRows.length) || signal?.aborted) return [];
+  if (!profiles.length) return cliRows;
   const binary = platform.resolveCodexBinary();
   const cliIssue = await windowsCliIssue(binary, platform, execProcess, signal);
   const rows = [];
@@ -215,7 +221,7 @@ async function listWindowsAccounts(platform, spawnProcess, execProcess, signal) 
     }
   }
   await Promise.all(Array.from({ length: Math.min(3, profiles.length) }, readProfiles));
-  return signal?.aborted ? [] : rows;
+  return signal?.aborted ? [] : [...rows, ...cliRows];
 }
 
 export async function listAccounts({ platform = nativePlatform, spawnProcess = spawn,
@@ -224,7 +230,7 @@ export async function listAccounts({ platform = nativePlatform, spawnProcess = s
   const observedAt = Date.now();
   const bin = join(platform.homeDir(), '.local', 'bin');
   const { stdout } = await exec(join(bin, 'worker-bridge'), ['--list-engines', '--json'],
-    { timeout: 5_000 });
+    { timeout: 5_000, env: platform.safeEnv() });
   const engines = JSON.parse(stdout);
   if (!Array.isArray(engines)) throw new Error('Invalid worker list');
   const codex = platform.resolveCodexBinary();
@@ -267,16 +273,15 @@ export async function launchLogin({ platform = nativePlatform } = {}) {
     throw Object.assign(new Error(issues.join(' ')), { code: 'WINDOWS_LOGIN_UNAVAILABLE' });
   }
   const script = fileURLToPath(new URL('./login.sh', import.meta.url));
+  const env = platform.safeEnv();
+  const launch = resolveTerminalLaunch(script, { platform: process.platform, env });
+  if (!launch) throw Object.assign(new Error('Terminal unavailable'), { code: 'TERMINAL_UNAVAILABLE' });
   return new Promise((resolve, reject) => {
-    const terminal = spawn('x-terminal-emulator', ['-e', 'bash', script],
-      { detached: true, stdio: 'ignore' });
-    const started = setTimeout(() => {
-      terminal.unref();
-      resolve();
-    }, 600);
+    const terminal = spawn(launch.command, launch.args, { detached: true, stdio: 'ignore', env });
+    const started = setTimeout(() => { terminal.unref(); resolve(); }, 600);
     terminal.once('error', () => {
       clearTimeout(started);
-      reject(new Error('Terminal unavailable'));
+      reject(Object.assign(new Error('Terminal unavailable'), { code: 'TERMINAL_UNAVAILABLE' }));
     });
     terminal.once('exit', code => {
       clearTimeout(started);

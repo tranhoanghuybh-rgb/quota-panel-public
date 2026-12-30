@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+
+add_path() {
+  if [[ -n "${1:-}" && -d "$1" && ":${PATH:-}:" != *":$1:"* ]]; then
+    PATH="${PATH:+${PATH}:}$1"
+  fi
+}
+
+for dir in \
+  "/opt/homebrew/bin" \
+  "/opt/homebrew/sbin" \
+  "/usr/local/bin" \
+  "${HOME:-}/.local/bin" \
+  "${HOME:-}/.volta/bin" \
+  "${HOME:-}/.fnm/current/bin"; do
+  add_path "${dir}"
+done
+
+if [[ -n "${HOME:-}" && -d "${HOME}/.nvm/versions/node" ]]; then
+  NVM_BIN="$(
+    for candidate in "${HOME}/.nvm/versions/node"/*/bin; do
+      [[ -d "${candidate}" ]] || continue
+      ver="${candidate%/*}"
+      ver="${ver##*/}"
+      ver="${ver#v}"
+      rel=1
+      if [[ "${ver}" == *-* ]]; then
+        rel=0
+      fi
+      IFS='.' read -r maj min pat _ <<< "${ver%%-*}"
+      [[ "${maj:-}" =~ ^[0-9]+$ && "${min:-0}" =~ ^[0-9]+$ && "${pat:-0}" =~ ^[0-9]+$ ]] || continue
+      maj="${maj#"${maj%%[!0]*}"}"
+      min="${min#"${min%%[!0]*}"}"
+      pat="${pat#"${pat%%[!0]*}"}"
+      (( ${#maj} <= 6 && ${#min} <= 6 && ${#pat} <= 6 )) || continue
+      printf '%06d.%06d.%06d.%d\t%s\n' "${maj:-0}" "${min:-0}" "${pat:-0}" "${rel}" "${candidate}"
+    done 2>/dev/null | LC_ALL=C sort | tail -n 1 | cut -f2- || true
+  )"
+  add_path "${NVM_BIN}"
+fi
+export PATH
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "repo-map: node not found in PATH" >&2
+  exit 127
+fi
+
+exec node "${SCRIPT_DIR}/repo_map.mjs" ${1+"$@"}
