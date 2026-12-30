@@ -15,7 +15,8 @@ import {
 } from './host-credentials.mjs';
 import {
   buildPoolSchema, checkDuplicateCodexLifecycle, cleanupManagedRuleAndSkill, createOpenRouterTracker,
-  dismissReadyBannerLifecycle, HAD_ACCOUNTS_KEY, pingNativeRow, readBundledRuleText,
+  delegatePhase2Lifecycle, dismissReadyBannerLifecycle, evaluateAlertsLifecycle, HAD_ACCOUNTS_KEY,
+  initPhase2Lifecycle, listNativeCliProfilesLifecycle, pingNativeRow, readBundledRuleText,
   reconcileOrchestratorLifecycle, recordManualToggleLifecycle, resolveHostPaths, runAutoInstallLifecycle,
 } from './host-lifecycle.mjs';
 
@@ -194,6 +195,7 @@ async function pushReadyMetadata(ctx, panel) {
   await refreshAliasesState(ctx);
   void panel.postMessage({ type: 'locale', preference: info.preference, locale: info.locale, shortcut: info.shortcut });
   void panel.postMessage({ type: 'aliases', aliases: ctx.aliases });
+  void panel.postMessage({ type: 'phase2State', ...ctx.phase2.getPhase2State() });
 }
 
 function observeFailoverState(ctx, opts) {
@@ -222,6 +224,12 @@ function formatHostStatus(ctx, opts = {}) {
   });
 }
 
+function dispatchExtendedMessage(ctx, msg, panel) {
+  const handler = MESSAGE_DISPATCH.get(msg?.type);
+  if (!handler) return delegatePhase2Lifecycle(ctx, msg, panel);
+  return handler(ctx, msg, panel).then(() => true);
+}
+
 export function createExtendedHost(deps) {
   const isWindows = Boolean(deps.platform?.isWindows);
   const platformName = typeof deps.platform?.platform === 'string' ? deps.platform.platform : (isWindows ? 'win32' : process.platform);
@@ -229,10 +237,11 @@ export function createExtendedHost(deps) {
   const paths = resolveHostPaths(deps.platform, deps.context.extensionPath);
   const openRouter = createOpenRouterTracker(secretStore, { cfgDir: paths.cfgDir, isWindows });
   const ctx = {
-    ...deps, version: deps.version || '1.1.0', isWindows, platformName, secretStore, paths,
-    aliases: {}, bundledRuleHash: null, failover: null, ruleState: null,
+    ...deps, version: deps.version || '1.2.0', isWindows, platformName, secretStore, paths,
+    aliases: {}, bundledRuleHash: null, failover: null, ruleState: null, phase2: null,
   };
   ctx.failover = createFailoverTracker({ locale: getLocaleInfo(ctx).locale });
+  ctx.phase2 = initPhase2Lifecycle(ctx, getLocaleInfo);
   return {
     getLocaleInfo: () => getLocaleInfo(ctx),
     getAliases: () => ctx.aliases,
@@ -244,16 +253,15 @@ export function createExtendedHost(deps) {
     setRuleState: rule => { if (rule?.state) ctx.ruleState = rule.state; },
     formatStatus: opts => formatHostStatus(ctx, opts),
     observeFailover: opts => observeFailoverState(ctx, opts),
+    evaluateAlerts: () => evaluateAlertsLifecycle(ctx),
+    checkReleaseOnStartup: getPanel => ctx.phase2.checkReleaseOnStartup(getPanel),
+    listNativeCliProfiles: () => listNativeCliProfilesLifecycle(ctx),
+    dispose: () => ctx.phase2.dispose(),
     checkDuplicateCodex: dir => checkDuplicateCodexLifecycle(ctx, dir, getLocaleInfo),
     runAutoInstall: () => runAutoInstallLifecycle(ctx, getLocaleInfo),
     reconcileOrch: panel => reconcileOrchestratorLifecycle(ctx, panel),
     recordManualRuleToggle: enabled => recordManualToggleLifecycle(ctx, enabled),
     pushReadyMeta: panel => pushReadyMetadata(ctx, panel),
-    async handleMessage(msg, panel) {
-      const handler = MESSAGE_DISPATCH.get(msg?.type);
-      if (!handler) return false;
-      await handler(ctx, msg, panel);
-      return true;
-    },
+    handleMessage: (msg, panel) => dispatchExtendedMessage(ctx, msg, panel),
   };
 }

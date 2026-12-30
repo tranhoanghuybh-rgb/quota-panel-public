@@ -1,5 +1,6 @@
 import { LOCALE_PREFERENCES } from '../i18n/index.mjs';
 import { node } from './formatters.mjs';
+import { buildAlertsSection, buildBackupSection, buildUpdateSection } from './phase2-settings.mjs';
 
 const LOCALE_KEYS = Object.freeze({
   auto: 'settings.langAuto',
@@ -11,24 +12,27 @@ const detectIsVi = (t, locale) => (typeof locale === 'string' && locale.trim()
   ? /^vi(?:$|[-_])/i.test(locale.trim())
   : t('common.cancel') === 'Hủy');
 
-function createActionButton({ label, action, className, onClick, statusEl, doneMsg, doc }) {
+function createActionButton({ label, action, className, onClick, statusEl, doneMsg, onStatusChange, doc }) {
   const btn = node('button', label, className, doc);
   btn.type = 'button';
   btn.dataset.action = action;
   let busy = false;
+  const reportDone = res => {
+    if (!doneMsg || (res && res.ok === false)) return;
+    if (statusEl) statusEl.textContent = doneMsg;
+    onStatusChange?.(doneMsg);
+  };
   btn.addEventListener('click', () => {
     if (busy || btn.disabled) return;
     const result = onClick?.();
     if (!result || typeof result.then !== 'function') {
-      if (statusEl && doneMsg && (!result || result.ok !== false)) statusEl.textContent = doneMsg;
+      reportDone(result);
       return;
     }
     busy = true;
     btn.disabled = true;
     Promise.resolve(result)
-      .then(res => {
-        if (statusEl && doneMsg && (!res || res.ok !== false)) statusEl.textContent = doneMsg;
-      })
+      .then(reportDone)
       .finally(() => {
         busy = false;
         btn.disabled = false;
@@ -124,7 +128,7 @@ function buildAssistantSection(t, state, handlers, statusEl, doc) {
   for (const [action, key, onClick, doneKey] of specs) {
     stack.append(createActionButton({
       label: t(key), action, className: 'qp-btn qp-btn-secondary',
-      onClick, statusEl, doneMsg: doneKey ? t(doneKey) : '', doc,
+      onClick, statusEl, doneMsg: doneKey ? t(doneKey) : '', onStatusChange: handlers.onStatusChange, doc,
     }));
   }
   section.append(head, stack);
@@ -162,7 +166,7 @@ function buildAdvancedSection(t, handlers, statusEl, doc) {
     createActionButton({
       label: t('settings.cleanupBtn'), action: 'cleanup-rule',
       className: 'qp-btn qp-btn-danger', onClick: handlers.onCleanupRule,
-      statusEl, doneMsg: t('settings.cleanupDone'), doc,
+      statusEl, doneMsg: t('settings.cleanupDone'), onStatusChange: handlers.onStatusChange, doc,
     }),
     createActionButton({
       label: `${t('accounts.edit')} · ${t('settings.ruleSection')}`, action: 'edit-raw-rule',
@@ -176,15 +180,25 @@ function buildAdvancedSection(t, handlers, statusEl, doc) {
 export function renderSettingsTab({ container, t, state = {}, handlers = {}, doc = globalThis.document }) {
   container.replaceChildren();
   const isVi = detectIsVi(t, state?.locale);
-  const statusEl = node('p', '', 'qp-settings-status qp-muted', doc);
+  const statusEl = node('p', typeof state?.statusMessage === 'string' ? state.statusMessage : '', 'qp-settings-status qp-muted', doc);
   statusEl.setAttribute('role', 'status');
   statusEl.setAttribute('aria-live', 'polite');
+
+  const baseUpdate = state?.updateState ?? state?.releaseState ?? null;
+  const updateState = baseUpdate && !baseUpdate.currentVersion && state?.currentVersion
+    ? { ...baseUpdate, currentVersion: state.currentVersion }
+    : (baseUpdate ?? (state?.currentVersion ? { currentVersion: state.currentVersion } : null));
+  const alertThresholds = state?.alertThresholds ?? state?.thresholds ?? null;
+  const onSaveThresholds = handlers.onSaveThresholds ?? handlers.onSaveAlerts;
 
   container.append(
     buildLanguageSection(t, state?.localePreference, handlers.onChangeLocale, doc),
     buildPingSection(t, state?.pingResults, handlers.onPing, doc),
-    buildAssistantSection(t, state, handlers, statusEl, doc),
+    buildUpdateSection(t, updateState, handlers, statusEl, doc),
+    buildAlertsSection(t, alertThresholds, onSaveThresholds, statusEl, doc, handlers.onStatusChange),
+    buildBackupSection(t, handlers, statusEl, doc),
     statusEl,
+    buildAssistantSection(t, state, handlers, statusEl, doc),
     buildSupportSection(t, isVi, handlers.onOpenSupport, doc),
     buildAdvancedSection(t, handlers, statusEl, doc),
   );

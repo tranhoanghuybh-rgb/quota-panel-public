@@ -10,7 +10,7 @@ import sys
 import time
 
 import bridge_platform
-from bridge_pools import card_rows, load_snapshot
+from bridge_pools import _sibling, card_rows, load_snapshot
 from bridge_state import atomic, read
 
 ROOT = Path.home() / ".local/state/agent-bridge"
@@ -89,6 +89,7 @@ def cooling(resource):
 def scheduler_rows(snapshot):
     limits = capacities(snapshot)
     cli = Path.home() / ".local/bin"
+    np = _sibling("native_profiles")
     for card in card_rows(snapshot):
         if card["hidden"]:
             continue
@@ -101,6 +102,15 @@ def scheduler_rows(snapshot):
             resource = f"codex-{card['resources'][0]['aliases'][0]}"
         elif card_id == "cline":
             resource = "cline"
+        elif engine in ("claude", "gemini"):
+            cd_key = f"{engine}-{card['resources'][0]['aliases'][0]}"
+            if not os.access(cli / f"{engine}-bridge", os.X_OK) or (np and np.find_cli_binary(engine, home=Path.home()) is None):
+                reason = reason or "native-cli-unavailable"
+            remaining = np.read_cooldown(np.default_cooldown_dir(Path.home()), cd_key) if np else cooldown_remaining(cd_key)
+            status = "UNAVAILABLE" if reason else ("COOLDOWN" if remaining else "READY")
+            yield dict(engine=engine, id=card_id, pool=name, status=status, cooldown_remaining_seconds=remaining,
+                       load=0, capacity=card["max_parallel"], reason=reason or ("quota" if status == "COOLDOWN" else None)), None, None
+            continue
         else:
             if reason != "disabled":
                 reason = "native-profile-unavailable"

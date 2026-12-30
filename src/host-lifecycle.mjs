@@ -1,11 +1,15 @@
 import { readFile, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { setAlias } from './aliases.mjs';
 import { createAutoInstaller } from './auto-install.mjs';
 import { checkDuplicateCodexLogin } from './duplicate-guard.mjs';
+import { createFailoverTracker } from './failover.mjs';
 import { classifyWorkspaceState, hasExistingUserConfig } from './first-run.mjs';
 import { createOpenRouterBalanceReader, OPENROUTER_ORIGIN } from './openrouter.mjs';
 import { readFallbackKeyFile } from './host-credentials.mjs';
+import { createPhase2HostController, LOCALE_KEY } from './host-phase2.mjs';
+import { discoverAuthedNativeCliProfiles } from './native-cli-launch.mjs';
 import { applyManualToggle, normalizeOrchPrefs, reconcileOrchestratorState } from './orch-state.mjs';
 import { generatePoolId } from './providers/catalog.mjs';
 import { applyRuleUpgrade, sha256Text } from './rule-upgrade.mjs';
@@ -222,4 +226,71 @@ export async function cleanupManagedRuleAndSkill(ctx) {
   await cleanupPlaybookSkill({
     targetPath: ctx.paths.skillTarget, receiptPath: ctx.paths.skillReceipt, lockPath: ctx.paths.skillLock,
   }).catch(() => null);
+}
+
+export function listNativeCliProfilesLifecycle(ctx) {
+  if (typeof ctx.platform?.homeDir !== 'function') return { claudeProfiles: [], geminiProfiles: [] };
+  return discoverAuthedNativeCliProfiles({ home: ctx.platform.homeDir(), platform: ctx.platformName });
+}
+
+export function initPhase2Lifecycle(ctx, getLocaleInfo) {
+  return createPhase2HostController({
+    vscode: ctx.vscode, context: ctx.context, platform: ctx.platform, fetchImpl: ctx.fetchImpl, now: ctx.now,
+    getSnapshot: () => ctx.getState?.()?.snapshot,
+    getAliases: () => ctx.aliases,
+    getLocale: () => getLocaleInfo(ctx).locale,
+    getLocalePreference: () => getLocaleInfo(ctx).preference,
+    getCurrentVersion: () => ctx.version,
+    onNativeCliClosed: opts => ctx.onNativeCliClosed?.(opts),
+    savePoolAction: async (rev, pool, opts) => {
+      const next = await ctx.savePoolAction?.(rev, pool, opts);
+      if (next) ctx.pendingRestoredSnapshot = next;
+      return next;
+    },
+    savePriorityAction: async (rev, order) => {
+      const next = await ctx.savePriorityAction?.(rev, order);
+      if (next) ctx.pendingRestoredSnapshot = next;
+      return next;
+    },
+    setAliasAction: async (cardId, next) => {
+      ctx.aliases = await setAlias(ctx.paths.aliasesFile, ctx.paths.aliasesLock, cardId, next, { platform: ctx.platformName });
+      ctx.pendingAliasesChanged = true;
+    },
+    setLocaleAction: async pref => {
+      await ctx.context.globalState?.update?.(LOCALE_KEY, pref);
+      const info = getLocaleInfo(ctx);
+      ctx.failover = createFailoverTracker({ locale: info.locale });
+      ctx.pendingLocaleInfo = info;
+    },
+  });
+}
+
+export async function delegatePhase2Lifecycle(ctx, msg, panel) {
+  ctx.pendingRestoredSnapshot = null;
+  ctx.pendingAliasesChanged = false;
+  ctx.pendingLocaleInfo = null;
+  const handled = await ctx.phase2.handlePhase2Message(msg, panel);
+  if (!handled) return false;
+  if (ctx.pendingLocaleInfo) {
+    const info = ctx.pendingLocaleInfo;
+    ctx.onLocaleChanged?.();
+    void panel.postMessage({ type: 'locale', preference: info.preference, locale: info.locale, shortcut: info.shortcut });
+  }
+  if (ctx.pendingAliasesChanged) {
+    ctx.onLocaleChanged?.();
+    void panel.postMessage({ type: 'aliases', aliases: ctx.aliases });
+  }
+  if (ctx.pendingRestoredSnapshot) {
+    await ctx.onSnapshotUpdated?.(ctx.pendingRestoredSnapshot);
+    await reconcileOrchestratorLifecycle(ctx, panel);
+  }
+  return true;
+}
+
+export function evaluateAlertsLifecycle(ctx) {
+  const { snapshot, quota } = ctx.getState?.() ?? {};
+  return ctx.phase2.evaluateAlertsAndNotify({
+    rows: snapshot?.rows ?? [], accounts: quota?.accounts ?? [], balancesById: quota?.balancesById ?? {},
+    aliases: ctx.aliases, credentialStates: quota?.credentialStates ?? {}, clineUsage: quota?.cline?.usage ?? null,
+  });
 }

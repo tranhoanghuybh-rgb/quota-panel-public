@@ -94,26 +94,30 @@ export function activate(context, {
     status.tooltip = summary.tooltip;
   }
 
+  async function refreshAfterMutation(reconcilePanel = null) {
+    await refresh;
+    if (stopped) return;
+    await update();
+    if (reconcilePanel) await extended.reconcileOrch(reconcilePanel);
+  }
+
   const extended = createExtendedHost({
     vscode, context, platform, installer,
-    version: context.extension?.packageJSON?.version ?? '1.1.0',
+    version: context.extension?.packageJSON?.version ?? '1.2.0',
     getState: () => ({ snapshot, quota: enrichedQuota(), bridgeStatus: lastBridgeStatus }),
-    onLocaleChanged: () => refreshStatusBar(),
-    onRuleChanged: () => refreshStatusBar(),
+    onLocaleChanged: refreshStatusBar,
+    onRuleChanged: refreshStatusBar,
+    onNativeCliClosed: ({ hasAuth, panel }) => refreshAfterMutation(hasAuth ? panel : null),
     onSnapshotUpdated: async next => {
       registryMutationSequence = ++sequence;
       setSnapshot(next);
-      await refresh;
-      await update();
+      await refreshAfterMutation();
     },
     readRuleAction: () => (isWindows ? executeWindowsAction('readRule', null, {}) : readRule()),
     saveRuleAction: (rev, text) => (isWindows ? executeWindowsAction('saveRule', rev, { text }) : saveRule(rev, text)),
-    setRuleEnabledAction: (rev, enabled) => (isWindows
-      ? executeWindowsAction('setRuleEnabled', rev, { enabled })
-      : setRuleEnabled(rev, enabled)),
-    savePoolAction: (rev, pool, opts) => (isWindows
-      ? executeWindowsAction('savePool', rev, { pool, create: opts.create })
-      : savePool(rev, pool, opts)),
+    setRuleEnabledAction: (rev, enabled) => (isWindows ? executeWindowsAction('setRuleEnabled', rev, { enabled }) : setRuleEnabled(rev, enabled)),
+    savePoolAction: (rev, pool, opts) => (isWindows ? executeWindowsAction('savePool', rev, { pool, create: opts.create }) : savePool(rev, pool, opts)),
+    savePriorityAction: (rev, order) => (isWindows ? executeWindowsAction('savePriority', rev, { order }) : savePriority(rev, order)),
   });
 
   async function withApiLock(fn) {
@@ -126,15 +130,9 @@ export function activate(context, {
     }
   }
 
-  const configureDeepSeek = () => withApiLock(() => runConfigureDeepSeek({
-    vscode, secrets: context.secrets, secretKey: deepSeekSecret, isStopped: () => stopped,
-  }));
-  const saveApiWithConfirmation = (revision, pool, create) => withApiLock(() => runSaveApiWithConfirmation({
-    vscode, revision, pool, create,
-  }));
-  const editCline = (revision, id) => withApiLock(() => runEditCline({
-    vscode, snapshot, revision, id,
-  }));
+  const configureDeepSeek = () => withApiLock(() => runConfigureDeepSeek({ vscode, secrets: context.secrets, secretKey: deepSeekSecret, isStopped: () => stopped }));
+  const saveApiWithConfirmation = (revision, pool, create) => withApiLock(() => runSaveApiWithConfirmation({ vscode, revision, pool, create }));
+  const editCline = (revision, id) => withApiLock(() => runEditCline({ vscode, snapshot, revision, id }));
 
   function publish() {
     if (webview && quota && Object.hasOwn(quota, 'accounts')) {
@@ -184,6 +182,7 @@ export function activate(context, {
       if (stopped || !Object.keys(orBalances).length) return;
       balancesById = { ...balancesById, ...orBalances };
       snapshotSequence = ++sequence;
+      extended.evaluateAlerts();
       publish();
     });
     if (!row) return;
@@ -207,6 +206,7 @@ export function activate(context, {
       balancesById = { ...balancesById, [row.id]: balance };
       snapshotSequence = ++sequence;
       void syncCredentials(true);
+      extended.evaluateAlerts();
       publish();
     });
   }
@@ -277,7 +277,7 @@ export function activate(context, {
         if (stopped) return;
         quota = { ...quota, cline };
         phaseASnapshot = buildReadOnlySnapshot({
-          codexProfiles: codexProfiles(), clineFound: Boolean(cline?.usage), deepseekConfigured,
+          codexProfiles: codexProfiles(), clineFound: Boolean(cline?.usage), deepseekConfigured, ...extended.listNativeCliProfiles(),
         });
         await refreshWindowsSnapshot(pollSequence);
         return;
@@ -298,6 +298,7 @@ export function activate(context, {
       snapshotSequence = ++sequence;
       refreshStatusBar();
       extended.observeFailover({ accounts, snapshot });
+      extended.evaluateAlerts();
       publish();
     });
     refresh = Promise.all([registryUpdate, clineUpdate, accountsUpdate]).finally(() => { refresh = undefined; });
@@ -336,11 +337,7 @@ export function activate(context, {
           } else if (result === 'success') {
             await login.dispose({ keepProfile: true });
             await checkNewCodexProfile();
-            await refresh;
-            if (!stopped) {
-              await update();
-              await extended.reconcileOrch(webview);
-            }
+            await refreshAfterMutation(webview);
           } else if (result === 'failed') {
             void vscode.window.showErrorMessage('Đăng nhập Codex thất bại.');
           }
@@ -429,13 +426,7 @@ export function activate(context, {
     ...(isWindows ? [
       vscode.commands.registerCommand(configureDeepSeekCommand, configureDeepSeek),
     ] : [vscode.commands.registerCommand('quota-panel.configureCline', () => runConfigureClineCommand({
-      vscode,
-      snapshot,
-      editCline,
-      onUpdated: async () => {
-        await refresh;
-        await update();
-      },
+      vscode, snapshot, editCline, onUpdated: () => refreshAfterMutation(),
     }))]),
     vscode.window.onDidCloseTerminal(closed => {
       if (closed !== terminal) return;
@@ -446,11 +437,7 @@ export function activate(context, {
         const code = closed.exitStatus?.code;
         void login?.dispose({ keepProfile: code === 0 }).then(async () => {
           if (code === 0) await checkNewCodexProfile();
-          await refresh;
-          if (!stopped) {
-            await update();
-            if (code === 0) await extended.reconcileOrch(webview);
-          }
+          await refreshAfterMutation(code === 0 ? webview : null);
         });
         if (code && closed.exitStatus.reason === vscode.TerminalExitReason.Process) {
           void vscode.window.showErrorMessage('Đăng nhập Codex thất bại. Kiểm tra terminal.');
@@ -463,12 +450,7 @@ export function activate(context, {
       if (closed.exitStatus?.code) {
         void vscode.window.showErrorMessage('Codex Bridge thêm tài khoản thất bại. Kiểm tra terminal.');
       }
-      void checkNewCodexProfile().finally(async () => {
-        await refresh;
-        if (stopped) return;
-        await update();
-        if (!closed.exitStatus?.code) await extended.reconcileOrch(webview);
-      });
+      void checkNewCodexProfile().finally(() => refreshAfterMutation(!closed.exitStatus?.code ? webview : null));
     }),
     vscode.window.registerWebviewViewProvider(viewId, {
       async resolveWebviewView(view) {
@@ -550,11 +532,7 @@ export function activate(context, {
             }
             if (type === 'setRuleEnabled') void extended.recordManualRuleToggle(payload.enabled);
             await response;
-            if (registryChanged) {
-              await refresh;
-              await update();
-              void extended.reconcileOrch(panel);
-            }
+            if (registryChanged) await refreshAfterMutation(panel);
             return;
           }
           if (message?.type === 'ready') {
@@ -577,9 +555,7 @@ export function activate(context, {
                 onRestored: async registry => {
                   registryMutationSequence = ++sequence;
                   setSnapshot(registry);
-                  await refresh;
-                  await update();
-                  void extended.reconcileOrch(panel);
+                  await refreshAfterMutation(panel);
                 },
               });
             void panel.postMessage({ type: 'addResult', message: result });
@@ -610,9 +586,11 @@ export function activate(context, {
   );
 
   void extended.runAutoInstall();
+  void extended.checkReleaseOnStartup(() => webview);
   update();
   context.subscriptions.push({ dispose() {
     stopped = true;
+    extended.dispose?.();
     loginChoice?.cancel();
     invalidateBalance();
     terminal?.dispose();

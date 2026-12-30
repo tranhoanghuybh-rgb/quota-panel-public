@@ -70,8 +70,8 @@ test('SUBSCRIPTION_PROVIDERS is frozen with exact 3 providers and valid vi/en i1
     })),
     [
       { id: 'codex', engine: 'codex', phase: 1, comingSoon: false },
-      { id: 'claude', engine: 'claude', phase: 2, comingSoon: true },
-      { id: 'gemini', engine: 'gemini', phase: 2, comingSoon: true },
+      { id: 'claude', engine: 'claude', phase: 2, comingSoon: false },
+      { id: 'gemini', engine: 'gemini', phase: 2, comingSoon: false },
     ],
   );
 

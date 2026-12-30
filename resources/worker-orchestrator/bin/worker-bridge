@@ -63,7 +63,7 @@ try:
     cd = np.default_cooldown_dir(Path.home())
     for kind in np.VALID_KINDS:
         for e in np.capability_entries(Path.home(), kind, cooldown_fn=lambda c, k=kind: np.read_cooldown(cd, f"{k}-acc{c[len(k):]}")):
-            if e["id"] not in hidden:
+            if e["id"] not in hidden and all(r["id"] != e["id"] for r in rows):
                 rsn = "quota" if e["status"] == "COOLDOWN" else (None if e["status"] == "READY" else ("native-cli-unavailable" if e["has_auth"] else "native-auth-unavailable"))
                 rows.append(dict(id=e["id"], pool=kind, engine=kind, status=e["status"], load=0, capacity=2, cooldown_remaining_seconds=e["cooldown_remaining_seconds"], reason=rsn))
 except ImportError:

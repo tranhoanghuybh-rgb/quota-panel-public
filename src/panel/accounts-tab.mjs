@@ -1,16 +1,13 @@
 import { node } from './formatters.mjs';
 import { bindDialogDismiss, createButton, openDialogElement, runWithBusyLock } from './onboarding.mjs';
+import { isApiEngineAccount, isNativePlanAccount } from './view-model.mjs';
 
 const containerCleanups = new WeakMap();
-const PLAN_POOLS = new Set(['codex', 'claude', 'gemini-cli']);
 
-const isPlanAccount = acc => acc?.kind === 'plan'
-  || acc?.authMode === 'login'
-  || PLAN_POOLS.has(String(acc?.pool || acc?.engine || '').toLowerCase());
+const isPlanAccount = acc => isNativePlanAccount(acc);
 
-const isClineAccount = acc => acc?.pool === 'cline'
-  || acc?.engine === 'cline'
-  || acc?.id === 'cline';
+const isClineAccount = acc => !isApiEngineAccount(acc)
+  && (acc?.engine === 'cline' || acc?.pool === 'cline' || acc?.id === 'cline');
 
 const canDuplicateAccount = acc => !isPlanAccount(acc) && !isClineAccount(acc);
 

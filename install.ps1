@@ -1,6 +1,6 @@
 ﻿param(
     [string]$VsixPath = '',
-    [string]$Version = 'v1.1.0',
+    [string]$Version = 'v1.2.0',
     [string]$ExpectedSha256 = ''
 )
 

@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 import {
@@ -15,6 +15,8 @@ import {
   normalizeGeminiStatus,
   parseGeminiProfileId,
 } from './gemini-cli.mjs';
+import { listAccounts } from './bridge.mjs';
+import { buildReadOnlySnapshot } from './quota-view.mjs';
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -612,6 +614,84 @@ echo "GEMINI_OK:\${GEMINI_CLI_HOME:-}"
   assert.equal(stHidden.stdout.includes('gemini1 =>'), false);
   assert.equal(stHidden.stdout.includes('gemini2 =>'), true);
   assert.equal(/gemini1.*disabled READY/.test(stHidden.stderr), false);
+  await assertAntigravityUntouched(home, sentinels);
+});
+
+test('BLOCKER-2 end-to-end: gemini1 surfaces in POSIX & Windows snapshots, coexists with Gemini API pool, and preserves ~/.gemini', { skip: process.platform === 'win32' }, async t => {
+  const safeBase = await safePosixTempBase();
+  const home = await makeTempDir(t, '.qp-gemini-e2e-', safeBase);
+  const binDir = await makeTempDir(t, 'qp-gemini-e2e-bin-');
+  const sentinels = await seedAntigravitySentinels(home);
+  const localBin = join(home, '.local', 'bin');
+  const poolsDir = join(home, '.config', 'agent-bridge', 'pools.d');
+  const g1 = join(home, '.config', 'agent-bridge', 'gemini-profiles', 'acc1', '.gemini');
+  await mkdir(localBin, { recursive: true, mode: 0o700 });
+  await mkdir(poolsDir, { recursive: true, mode: 0o700 });
+  await mkdir(g1, { recursive: true, mode: 0o700 });
+  await writeFile(join(g1, 'oauth_creds.json'), '{"t":"test-cred-001"}\n', { mode: 0o600 });
+  // Coexisting Gemini API key pool (id='gemini', engine='openai-compatible') must NOT collide with native gemini1!
+  await writeFile(join(poolsDir, 'gemini.json'), JSON.stringify({
+    version: 1, id: 'gemini', name: 'Gemini API', engine: 'openai-compatible', provider: 'gemini',
+    model: 'gemini-2.5-flash', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    key_env: null, max_parallel: 4, enabled: true,
+  }), { mode: 0o600 });
+
+  for (const name of ['worker-bridge', 'claude-bridge', 'gemini-bridge', 'native_profiles.py', 'bridge_pools.py', 'bridge_slots.py', 'bridge_state.py', 'bridge_platform.py', 'cline_profiles.py']) {
+    const dest = join(localBin, name);
+    await writeFile(dest, await readFile(join(BIN_DIR, name)), { mode: 0o755 });
+    await chmod(dest, 0o755);
+  }
+  const geminiStub = await createStubCli(binDir, 'gemini', 'echo ok');
+
+  const poolsSrc = (await readFile(join(REPO_ROOT, 'src', 'pools.mjs'), 'utf8'))
+    .replace('home = Path(pwd.getpwuid(os.getuid()).pw_dir)', `home = Path(${JSON.stringify(home)})`);
+  const poolsMod = join(home, 'pools.mjs');
+  const prioMod = join(home, 'priority.mjs');
+  await writeFile(poolsMod, poolsSrc, 'utf8');
+  await writeFile(prioMod, await readFile(join(REPO_ROOT, 'src', 'priority.mjs'), 'utf8'), 'utf8');
+  const { readSnapshot, savePriority } = await import(pathToFileURL(prioMod).href);
+
+  const snap = await readSnapshot();
+  assert.deepEqual(snap.order.slice().sort(), ['gemini', 'gemini1']);
+  assert.equal(snap.rows.find(r => r.id === 'gemini1').engine, 'gemini');
+  assert.equal(snap.rows.find(r => r.id === 'gemini').engine, 'openai-compatible');
+  const reordered = await savePriority(snap.revision, ['gemini1', 'gemini']);
+  assert.deepEqual(reordered.order, ['gemini1', 'gemini']);
+
+  const env = { ...process.env, HOME: home, XDG_STATE_HOME: '', GEMINI_BIN_OVERRIDE: geminiStub };
+  const listed = JSON.parse((await execFileAsync(join(localBin, 'worker-bridge'), ['--list-engines', '--json'], { env })).stdout);
+  assert.equal(listed.find(r => r.id === 'gemini1')?.status, 'READY');
+
+  // Windows registry.py + rpc.py + bridge_pools.py coexistence check
+  const winLocal = await makeTempDir(t, 'qp-gemini-win-local-');
+  const winScript = [
+    'import json, sys; from time import monotonic',
+    'sys.path.insert(0, sys.argv[1]); import bridge_pools, paths, rpc',
+    'r = paths.roots(home=sys.argv[2], local=sys.argv[3])',
+    's = rpc.dispatch(r, {"id": "1", "version": 1, "action": "pools.snapshot", "args": {}, "timeoutMs": 5000}, monotonic() + 5)',
+    'bp = bridge_pools.public_snapshot(bridge_pools.load_snapshot(r, monotonic() + 5))',
+    'print(json.dumps({"rpc": s["data"], "bp": bp}))',
+  ].join('\n');
+  const winOut = JSON.parse((await runPython(winScript, [WIN_DIR, home, winLocal])).stdout);
+  assert.deepEqual(winOut.rpc.order.slice().sort(), ['gemini', 'gemini1']);
+  assert.equal(winOut.rpc.rows.find(r => r.id === 'gemini1').engine, 'gemini');
+  assert.equal(winOut.rpc.rows.find(r => r.id === 'gemini').engine, 'openai-compatible');
+  assert.equal(winOut.bp.rows.find(r => r.id === 'gemini1').engine, 'gemini');
+
+  const roSnap = buildReadOnlySnapshot({ geminiProfiles: [{ id: 'gemini1' }] });
+  assert.deepEqual(roSnap.order, ['gemini1']);
+
+  const winAccounts = await listAccounts({
+    platform: {
+      isWindows: true,
+      homeDir: () => home,
+      codexProfiles: () => [],
+      resolveCodexBinary: () => null,
+      safeEnv: () => ({}),
+      agentBridgeStateDir: () => join(winLocal, 'state'),
+    },
+  });
+  assert.deepEqual(winAccounts.map(a => a.id), ['gemini1']);
   await assertAntigravityUntouched(home, sentinels);
 });
 

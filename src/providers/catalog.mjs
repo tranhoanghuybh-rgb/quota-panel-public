@@ -24,11 +24,13 @@ export const SUBSCRIPTION_PROVIDERS = Object.freeze([
   }),
   Object.freeze({
     id: 'claude', name: 'Claude Pro / Max', i18nKey: 'addModal.planClaude',
-    engine: 'claude', phase: 2, comingSoon: true,
+    hintI18nKey: 'addModal.planClaudeHint',
+    engine: 'claude', phase: 2, comingSoon: false,
   }),
   Object.freeze({
     id: 'gemini', name: 'Gemini CLI', i18nKey: 'addModal.planGemini',
-    engine: 'gemini', phase: 2, comingSoon: true,
+    hintI18nKey: 'addModal.planGeminiHint',
+    engine: 'gemini', phase: 2, comingSoon: false,
   }),
 ]);
 

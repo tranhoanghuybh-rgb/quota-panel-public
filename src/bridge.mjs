@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createPlatform } from './platform.mjs';
 import { resolveTerminalLaunch } from './platform-paths.mjs';
+import { listWindowsNativeCliAccounts } from './native-cli-launch.mjs';
 
 const exec = promisify(execFile);
 const nativePlatform = createPlatform();
@@ -200,7 +201,11 @@ async function windowsCliIssue(binary, platform, execProcess, signal) {
 
 async function listWindowsAccounts(platform, spawnProcess, execProcess, signal) {
   const profiles = platform.codexProfiles();
-  if (!profiles.length || signal?.aborted) return [];
+  const cliRows = typeof platform.homeDir === 'function'
+    ? listWindowsNativeCliAccounts({ home: platform.homeDir(), env: platform.safeEnv?.() ?? {}, stateDir: platform.agentBridgeStateDir?.() })
+    : [];
+  if ((!profiles.length && !cliRows.length) || signal?.aborted) return [];
+  if (!profiles.length) return cliRows;
   const binary = platform.resolveCodexBinary();
   const cliIssue = await windowsCliIssue(binary, platform, execProcess, signal);
   const rows = [];
@@ -216,7 +221,7 @@ async function listWindowsAccounts(platform, spawnProcess, execProcess, signal) 
     }
   }
   await Promise.all(Array.from({ length: Math.min(3, profiles.length) }, readProfiles));
-  return signal?.aborted ? [] : rows;
+  return signal?.aborted ? [] : [...rows, ...cliRows];
 }
 
 export async function listAccounts({ platform = nativePlatform, spawnProcess = spawn,

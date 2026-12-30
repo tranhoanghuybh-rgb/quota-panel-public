@@ -2,7 +2,7 @@
 set -eu
 
 REPO_URL='https://github.com/tranhoanghuybh-rgb/quota-panel-public'
-VERSION='v1.1.0'
+VERSION='v1.2.0'
 EXPECTED="${QUOTA_PANEL_SHA256:-}"
 VSIX_PATH=''
 TMP_DIR=''

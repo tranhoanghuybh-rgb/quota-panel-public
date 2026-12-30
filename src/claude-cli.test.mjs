@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 import {
@@ -15,6 +15,8 @@ import {
   normalizeClaudeStatus,
   parseClaudeProfileId,
 } from './claude-cli.mjs';
+import { listAccounts } from './bridge.mjs';
+import { buildReadOnlySnapshot } from './quota-view.mjs';
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -716,5 +718,93 @@ echo "CLAUDE_OK:\${CLAUDE_CONFIG_DIR:-}"
     execFileAsync('bash', [join(REPO_ROOT, 'worker-orchestrator', 'install.sh'), '--dry-run', '--prefix', join(home, '.claude-acc2')], { env }),
     err => err.code === 1 && /bảo vệ/.test(err.stderr),
   );
+});
+
+test('BLOCKER-2 end-to-end: authenticated claude1..N surface in POSIX & Windows snapshots, worker-bridge --list-engines, and Windows listAccounts', { skip: process.platform === 'win32' }, async t => {
+  const safeBase = await safePosixTempBase();
+  const home = await makeTempDir(t, '.qp-claude-e2e-', safeBase);
+  const localBin = join(home, '.local', 'bin');
+  const binDir = await makeTempDir(t, 'qp-claude-e2e-bin-');
+  await mkdir(localBin, { recursive: true, mode: 0o700 });
+  await mkdir(join(home, '.claude'), { recursive: true, mode: 0o700 });
+  await mkdir(join(home, '.claude-acc2'), { recursive: true, mode: 0o700 });
+  await writeFile(join(home, '.claude', '.credentials.json'), '{"k":"test-cred-001"}\n', { mode: 0o600 });
+  // claude2 has NO auth file -> must NOT surface in snapshot until logged in!
+  for (const name of ['worker-bridge', 'claude-bridge', 'gemini-bridge', 'native_profiles.py', 'bridge_pools.py', 'bridge_slots.py', 'bridge_state.py', 'bridge_platform.py', 'cline_profiles.py']) {
+    const dest = join(localBin, name);
+    await writeFile(dest, await readFile(join(BIN_DIR, name)), { mode: 0o755 });
+    await chmod(dest, 0o755);
+  }
+  const claudeStub = await createStubCli(binDir, 'claude', 'echo ok');
+
+  // 1. POSIX pools.mjs readSnapshot surfaces claude1 with metricKind='unsupported' & allows hide/restore
+  const poolsSrc = (await readFile(join(REPO_ROOT, 'src', 'pools.mjs'), 'utf8'))
+    .replace('home = Path(pwd.getpwuid(os.getuid()).pw_dir)', `home = Path(${JSON.stringify(home)})`);
+  const poolsMod = join(home, 'pools.mjs');
+  const prioMod = join(home, 'priority.mjs');
+  await writeFile(poolsMod, poolsSrc, 'utf8');
+  await writeFile(prioMod, await readFile(join(REPO_ROOT, 'src', 'priority.mjs'), 'utf8'), 'utf8');
+  const { deletePool, restoreCard } = await import(pathToFileURL(poolsMod).href);
+  const { readSnapshot } = await import(pathToFileURL(prioMod).href);
+
+  const snap = await readSnapshot();
+  assert.deepEqual(snap.order, ['claude1']);
+  assert.equal(snap.rows[0].engine, 'claude');
+  assert.equal(snap.rows[0].metricKind, 'unsupported');
+  assert.equal(snap.canWrite, true);
+
+  // 2. POSIX worker-bridge --list-engines --json surfaces claude1 READY (and deduplicates in --status)
+  const env = { ...process.env, HOME: home, XDG_STATE_HOME: '', CLAUDE_BIN_OVERRIDE: claudeStub };
+  const listed = JSON.parse((await execFileAsync(join(localBin, 'worker-bridge'), ['--list-engines', '--json'], { env })).stdout);
+  const c1 = listed.find(r => r.id === 'claude1');
+  assert.ok(c1);
+  assert.equal(c1.pool, 'claude');
+  assert.equal(c1.status, 'READY');
+  assert.equal(c1.capacity, 2);
+  const statusOut = (await execFileAsync(join(localBin, 'worker-bridge'), ['--status'], { env })).stdout;
+  assert.equal(statusOut.split('claude1 =>').length - 1, 1, 'claude1 must appear exactly once in --status');
+
+  // Hide and restore claude1 non-destructively
+  const hiddenSnap = await deletePool(snap.revision, 'claude1');
+  assert.deepEqual(hiddenSnap.order, []);
+  assert.deepEqual(hiddenSnap.hidden, ['claude1']);
+  assert.ok((await stat(join(home, '.claude', '.credentials.json'))).isFile());
+  const restoredSnap = await restoreCard(hiddenSnap.revision, 'claude1');
+  assert.deepEqual(restoredSnap.order, ['claude1']);
+
+  // 3. Windows registry.py + rpc.py pools.snapshot/delete/restore + quota-view + listAccounts (zero Codex!)
+  const winLocal = await makeTempDir(t, 'qp-claude-win-local-');
+  const winScript = [
+    'import json, sys; from time import monotonic',
+    'sys.path.insert(0, sys.argv[1]); import paths, rpc',
+    'r = paths.roots(home=sys.argv[2], local=sys.argv[3])',
+    's1 = rpc.dispatch(r, {"id": "1", "version": 1, "action": "pools.snapshot", "args": {}, "timeoutMs": 5000}, monotonic() + 5)',
+    's2 = rpc.dispatch(r, {"id": "2", "version": 1, "action": "pools.delete", "args": {"revision": s1["data"]["revision"], "id": "claude1"}, "timeoutMs": 5000}, monotonic() + 5)',
+    's3 = rpc.dispatch(r, {"id": "3", "version": 1, "action": "pools.restore", "args": {"revision": s2["data"]["revision"], "id": "claude1"}, "timeoutMs": 5000}, monotonic() + 5)',
+    'print(json.dumps({"s1": s1, "s2": s2, "s3": s3}))',
+  ].join('\n');
+  const winOut = JSON.parse((await runPython(winScript, [WIN_DIR, home, winLocal])).stdout);
+  assert.equal(winOut.s1.ok, true);
+  assert.deepEqual(winOut.s1.data.order, ['claude1']);
+  assert.equal(winOut.s1.data.rows[0].metricKind, 'unsupported');
+  assert.deepEqual(winOut.s2.data.hidden, ['claude1']);
+  assert.deepEqual(winOut.s3.data.order, ['claude1']);
+
+  const roSnap = buildReadOnlySnapshot({ claudeProfiles: [{ id: 'claude1' }] });
+  assert.deepEqual(roSnap.order, ['claude1']);
+  assert.equal(roSnap.rows[0].metricKind, 'unsupported');
+
+  const winAccounts = await listAccounts({
+    platform: {
+      isWindows: true,
+      homeDir: () => home,
+      codexProfiles: () => [],
+      resolveCodexBinary: () => null,
+      safeEnv: () => ({}),
+      agentBridgeStateDir: () => join(winLocal, 'state'),
+    },
+  });
+  assert.deepEqual(winAccounts.map(a => a.id), ['claude1']);
+  assert.equal(winAccounts[0].pool, 'claude');
 });
 

@@ -15,6 +15,8 @@ const KEYS = {
   forbidden: toSet('__proto__ constructor prototype'),
 };
 const POOL_ID_RE = /^[a-z][a-z0-9-]{0,47}$/;
+const NATIVE_CARD_ID_RE = /^(?:codex(?:-acc)?|cline|claude|gemini)[0-9]+$|^cline-.*$/;
+const RESERVED_NON_WRITABLE_IDS = toSet('auto codex cline');
 const ENV_VAR_RE = /^[A-Z_][A-Z0-9_]{0,63}$/;
 const CTRL_RE = /[\p{Cc}\p{Cf}]/u;
 const CTRL_GLOBAL_RE = /[\p{Cc}\p{Cf}]/gu;
@@ -213,25 +215,49 @@ export function validateBackupPayload(rawText) {
   return { ok: true, errors: [], data, preview };
 }
 
-export function planConfigRestore(validatedData, { existingPools = [], existingAliases = {} } = {}) {
+export function isWritablePoolEntry(pool) {
+  if (!isObj(pool) || typeof pool.id !== 'string') return false;
+  if (pool.engine !== 'openai-compatible') return false;
+  if (RESERVED_NON_WRITABLE_IDS.has(pool.id) || NATIVE_CARD_ID_RE.test(pool.id)) return false;
+  if (pool.id === 'deepseek-official' && pool.provider !== 'deepseek') return false;
+  if (pool.model !== null && (typeof pool.model !== 'string' || /\s/.test(pool.model))) return false;
+  if (pool.key_env !== null) {
+    if (pool.provider !== 'deepseek' || pool.key_env !== 'DEEPSEEK_API_KEY' || !pool.base_url) return false;
+    try {
+      if (new URL(pool.base_url).origin !== 'https://api.deepseek.com') return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function planConfigRestore(validatedData, { existingPools = [], existingAliases = {}, existingHidden = [] } = {}) {
   const src = isObj(validatedData?.data) && !Array.isArray(validatedData?.pools) ? validatedData.data : validatedData;
   const incomingPools = Array.isArray(src?.pools) ? src.pools : [];
   const incomingAliases = isObj(src?.aliases) ? src.aliases : {};
   const existingMap = new Map((Array.isArray(existingPools) ? existingPools : []).filter(p => isObj(p) && typeof p.id === 'string').map(p => [p.id, p]));
+  const hiddenSet = new Set(Array.isArray(existingHidden) ? existingHidden.filter(id => typeof id === 'string') : []);
   const safeAliases = isObj(existingAliases) ? existingAliases : {};
   const poolsToAdd = [];
   const poolsToUpdate = [];
   const poolsUnchanged = [];
+  const poolsSkipped = [];
   for (const pool of incomingPools) {
+    if (!isWritablePoolEntry(pool)) {
+      poolsSkipped.push({ ...pool, reason: 'native_or_unsupported' });
+      continue;
+    }
     const prev = existingMap.get(pool.id);
-    if (!prev) poolsToAdd.push({ ...pool });
-    else if (SAFE_POOL_FIELDS.every(k => normField(pool, k) === normField(prev, k))) poolsUnchanged.push({ ...pool });
+    if (!prev && !hiddenSet.has(pool.id)) poolsToAdd.push({ ...pool });
+    else if (prev && SAFE_POOL_FIELDS.every(k => normField(pool, k) === normField(prev, k))) poolsUnchanged.push({ ...pool });
     else poolsToUpdate.push({ ...pool });
   }
-  const apiPoolsNeedingKey = incomingPools.filter(isApiPool).map(({ id, name, provider, base_url }) => ({ id, name, provider, base_url }));
+  const writableIncoming = [...poolsToAdd, ...poolsToUpdate, ...poolsUnchanged];
+  const apiPoolsNeedingKey = writableIncoming.filter(isApiPool).map(({ id, name, provider, base_url }) => ({ id, name, provider, base_url }));
   const aliasesToUpdate = Object.keys(incomingAliases).sort().flatMap(cardId => {
     const previous = Object.hasOwn(safeAliases, cardId) ? (safeAliases[cardId] ?? null) : null;
     return previous === incomingAliases[cardId] ? [] : [{ cardId, previous, next: incomingAliases[cardId] }];
   });
-  return { poolsToAdd, poolsToUpdate, poolsUnchanged, aliasesToUpdate, apiPoolsNeedingKey };
+  return { poolsToAdd, poolsToUpdate, poolsUnchanged, poolsSkipped, aliasesToUpdate, apiPoolsNeedingKey };
 }

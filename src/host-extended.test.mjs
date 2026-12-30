@@ -96,9 +96,14 @@ function makeHostFixture(root, opts = {}) {
     context: { extensionPath: root, globalState: stateStore, secrets },
     platform,
     installer,
-    version: '1.1.0',
+    fetchImpl: opts.fetchImpl,
+    version: opts.version ?? '1.1.0',
     getState: () => ({ snapshot, quota, bridgeStatus: { installed: true, state: 'ready' } }),
     onSnapshotUpdated: async next => { snapshot = next; },
+    savePriorityAction: async (_rev, order) => {
+      snapshot = { ...snapshot, order: [...order] };
+      return snapshot;
+    },
     readRuleAction: async () => ruleState,
     saveRuleAction: async (rev, text) => {
       savedRules.push({ rev, text });
@@ -362,6 +367,67 @@ describe('host-extended.mjs full Wave 1D integration', () => {
     });
     const statusBar = firstRunFx.host.formatStatus({ workerReady: true });
     assert.equal(statusBar.text, '$(dashboard) Quota');
+  });
+
+  it('hydrates phase2State on ready, routes Phase 2 messages, evaluates 1-shot alerts, and checks startup release', async t => {
+    const root = await mkdtemp(join(tmpdir(), 'qp-host-p2-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const releaseUrl = 'https://github.com/tranhoanghuybh-rgb/quota-panel-public/releases/tag/v1.3.0';
+    const fx = makeHostFixture(root, {
+      version: '1.2.0',
+      fetchImpl: async () => ({
+        status: 200,
+        headers: new Map([['content-length', '120']]),
+        text: async () => JSON.stringify({ tag_name: 'v1.3.0', html_url: releaseUrl, draft: false, prerelease: false }),
+      }),
+    });
+
+    await fx.host.pushReadyMeta(fx.panel);
+    const hydrated = fx.posted.find(m => m.type === 'phase2State');
+    assert.ok(hydrated);
+    assert.equal(hydrated.release.currentVersion, '1.2.0');
+    assert.equal(hydrated.thresholds.lowQuotaPercent, 20);
+
+    await fx.host.checkReleaseOnStartup(() => fx.panel);
+    const afterCheck = fx.posted.findLast(m => m.type === 'phase2State');
+    assert.equal(afterCheck.release.hasUpdate, true);
+    assert.equal(afterCheck.release.latestVersion, '1.3.0');
+
+    assert.equal(await fx.host.handleMessage({
+      type: 'saveAlertThresholds', callId: 't1', payload: { thresholds: { enabled: true, lowQuotaPercent: 80, lowBalanceUsd: 5 } },
+    }, fx.panel), true);
+    const firstAlerts = fx.host.evaluateAlerts();
+    assert.equal(firstAlerts.length, 1);
+    assert.equal(fx.warnings.length, 1);
+    assert.equal(fx.host.evaluateAlerts().length, 0);
+
+    assert.equal(await fx.host.handleMessage({ type: 'exportConfigBackup', callId: 'b1', payload: { saveToFile: false } }, fx.panel), true);
+    const exp = fx.posted.find(m => m.type === 'backupExported');
+    assert.equal(exp.ok, true);
+    assert.equal(exp.containsSecrets, false);
+    const rawBackup = fx.clipboard.at(-1);
+
+    assert.equal(await fx.host.handleMessage({ type: 'previewConfigRestore', callId: 'b2', payload: { rawText: rawBackup } }, fx.panel), true);
+    assert.equal(fx.posted.find(m => m.type === 'backupPreview').ok, true);
+
+    // Switch locale to 'en' before restoring the 'vi' backup -> verify locale is restored & emitted!
+    await fx.host.handleMessage({ type: 'setLocale', preference: 'en' }, fx.panel);
+    assert.equal(fx.stateStore.get('quota-panel.locale'), 'en');
+    const enExport = JSON.parse(rawBackup);
+    enExport.data.locale = 'vi';
+    assert.equal(await fx.host.handleMessage({ type: 'applyConfigRestore', callId: 'b3', payload: { rawText: JSON.stringify(enExport) } }, fx.panel), true);
+    const appliedMsg = fx.posted.find(m => m.type === 'backupApplied');
+    assert.equal(appliedMsg.ok, true);
+    assert.equal(appliedMsg.applied.localeUpdated, true);
+    assert.equal(fx.stateStore.get('quota-panel.locale'), 'vi');
+    assert.equal(fx.posted.findLast(m => m.type === 'locale')?.preference, 'vi');
+
+    // listNativeCliProfiles discovers authenticated Claude & Gemini profiles
+    await mkdir(join(root, '.claude'), { recursive: true });
+    await writeFile(join(root, '.claude', '.credentials.json'), '{"k":"test-cred-001"}\n');
+    const nativeProfiles = fx.host.listNativeCliProfiles();
+    assert.deepEqual(nativeProfiles.claudeProfiles.map(p => p.id), ['claude1']);
+    fx.host.dispose();
   });
 });
 

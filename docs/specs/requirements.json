@@ -353,6 +353,7 @@
         "src/panel/formatters.mjs",
         "src/panel/tabs.mjs",
         "src/panel/onboarding.mjs",
+        "src/panel/dialogs.mjs",
         "src/panel/view-model.mjs"
       ],
       "planned_code_paths": [],
@@ -765,6 +766,15 @@
       "code_paths": [
         "src/pools.mjs",
         "src/claude-cli.mjs",
+        "src/native-cli-host.mjs",
+        "src/native-cli-launch.mjs",
+        "src/host-phase2.mjs",
+        "src/host-extended.mjs",
+        "src/host-lifecycle.mjs",
+        "src/providers/catalog.mjs",
+        "src/panel.mjs",
+        "src/panel-vscode.mjs",
+        "src/panel/add-account-modal.mjs",
         "worker-orchestrator/bin/native_profiles.py",
         "worker-orchestrator/bin/claude-bridge",
         "worker-orchestrator/bin/bridge_pools.py",
@@ -778,7 +788,10 @@
       "planned_code_paths": [],
       "test_paths": [
         "src/pools.test.mjs",
-        "src/claude-cli.test.mjs"
+        "src/claude-cli.test.mjs",
+        "src/host-phase2.test.mjs",
+        "src/host-extended.test.mjs",
+        "src/panel-ui.test.mjs"
       ],
       "planned_test_paths": []
     },
@@ -801,6 +814,15 @@
       "code_paths": [
         "src/pools.mjs",
         "src/gemini-cli.mjs",
+        "src/native-cli-host.mjs",
+        "src/native-cli-launch.mjs",
+        "src/host-phase2.mjs",
+        "src/host-extended.mjs",
+        "src/host-lifecycle.mjs",
+        "src/providers/catalog.mjs",
+        "src/panel.mjs",
+        "src/panel-vscode.mjs",
+        "src/panel/add-account-modal.mjs",
         "worker-orchestrator/bin/native_profiles.py",
         "worker-orchestrator/bin/gemini-bridge",
         "worker-orchestrator/bin/bridge_pools.py",
@@ -814,7 +836,10 @@
       "planned_code_paths": [],
       "test_paths": [
         "src/pools.test.mjs",
-        "src/gemini-cli.test.mjs"
+        "src/gemini-cli.test.mjs",
+        "src/host-phase2.test.mjs",
+        "src/host-extended.test.mjs",
+        "src/panel-ui.test.mjs"
       ],
       "planned_test_paths": []
     },
@@ -909,6 +934,7 @@
         "src/agent-prompts.mjs",
         "src/panel.mjs",
         "src/panel/settings-tab.mjs",
+        "src/panel/dialogs.mjs",
         "src/path-guard.mjs",
         "src/skill-deploy.mjs",
         "worker-orchestrator/uninstall.sh"
@@ -963,13 +989,23 @@
       ],
       "code_paths": [
         "src/extension.mjs",
+        "src/host-phase2.mjs",
+        "src/host-extended.mjs",
+        "src/host-lifecycle.mjs",
         "src/panel.mjs",
+        "src/panel-vscode.mjs",
         "src/panel/settings-tab.mjs",
+        "src/panel/phase2-settings.mjs",
+        "src/panel/view-model.mjs",
+        "src/panel/styles.css",
         "src/alerts.mjs"
       ],
       "planned_code_paths": [],
       "test_paths": [
-        "src/alerts.test.mjs"
+        "src/alerts.test.mjs",
+        "src/host-phase2.test.mjs",
+        "src/host-extended.test.mjs",
+        "src/panel-ui.test.mjs"
       ],
       "planned_test_paths": []
     },
@@ -993,6 +1029,15 @@
         "src/pools.mjs",
         "src/priority.mjs",
         "src/extension.mjs",
+        "src/host-phase2.mjs",
+        "src/host-extended.mjs",
+        "src/host-lifecycle.mjs",
+        "src/panel.mjs",
+        "src/panel-vscode.mjs",
+        "src/panel/settings-tab.mjs",
+        "src/panel/phase2-settings.mjs",
+        "src/panel/view-model.mjs",
+        "src/panel/styles.css",
         "src/config-backup.mjs",
         "src/release-check.mjs"
       ],
@@ -1001,7 +1046,10 @@
         "src/pools.test.mjs",
         "src/priority.test.mjs",
         "src/config-backup.test.mjs",
-        "src/release-check.test.mjs"
+        "src/release-check.test.mjs",
+        "src/host-phase2.test.mjs",
+        "src/host-extended.test.mjs",
+        "src/panel-ui.test.mjs"
       ],
       "planned_test_paths": []
     },

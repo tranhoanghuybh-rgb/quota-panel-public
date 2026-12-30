@@ -6,6 +6,7 @@ import {
   MAX_BACKUP_BYTES,
   containsPotentialSecret,
   exportSafeConfig,
+  isWritablePoolEntry,
   planConfigRestore,
   validateBackupPayload,
 } from './config-backup.mjs';
@@ -511,11 +512,27 @@ describe('validateBackupPayload (SET-04-AC01)', () => {
 });
 
 describe('planConfigRestore (SET-04-AC01)', () => {
-  it('computes non-destructive diff and flags all imported API pools needing SecretStorage keys', () => {
+  it('computes non-destructive diff, skips non-writable native/unsupported pools, and flags writable API pools needing keys', () => {
     const nativeCodex = {
       version: 1, id: 'codex', name: 'Codex', engine: 'codex', provider: 'codex',
       model: null, base_url: null, key_env: null, max_parallel: 4, enabled: true,
     };
+    const nativeClaude = {
+      version: 1, id: 'claude1', name: 'Claude 1', engine: 'claude', provider: 'claude',
+      model: null, base_url: null, key_env: null, max_parallel: 2, enabled: true,
+    };
+    const nativeGemini = {
+      version: 1, id: 'gemini1', name: 'Gemini 1', engine: 'gemini', provider: 'gemini',
+      model: null, base_url: null, key_env: null, max_parallel: 2, enabled: true,
+    };
+    const unsupportedAnthropic = samplePool({
+      id: 'anthropic-legacy', name: 'Anthropic Legacy', engine: 'anthropic', provider: 'anthropic',
+      base_url: 'https://api.anthropic.com/v1', key_env: null,
+    });
+    const unchangedApi = samplePool({
+      id: 'openai-main', name: 'OpenAI Main', provider: 'openai',
+      model: 'gpt-4o', base_url: 'https://api.openai.com/v1', key_env: null,
+    });
     const deepseekUpdated = samplePool({ max_parallel: 8 });
     const openrouterNew = samplePool({
       id: 'openrouter-main', name: 'OpenRouter', provider: 'openrouter',
@@ -523,14 +540,15 @@ describe('planConfigRestore (SET-04-AC01)', () => {
     });
 
     const exported = exportSafeConfig({
-      pools: [nativeCodex, deepseekUpdated, openrouterNew],
-      aliases: { codex: 'Personal Codex', 'openrouter-main': 'OR Pool' },
+      pools: [nativeCodex, nativeClaude, nativeGemini, unsupportedAnthropic, unchangedApi, deepseekUpdated, openrouterNew],
+      aliases: { codex: 'Personal Codex', claude1: 'Work Claude', 'openrouter-main': 'OR Pool' },
     });
     const validated = validateBackupPayload(exported.json);
     assert.equal(validated.ok, true);
 
     const existingPools = [
       { ...nativeCodex, status: 'READY', reason: null },
+      { ...unchangedApi, status: 'READY', reason: null },
       samplePool({ max_parallel: 4 }),
       samplePool({ id: 'local-only-pool', name: 'Local Only' }),
     ];
@@ -539,17 +557,41 @@ describe('planConfigRestore (SET-04-AC01)', () => {
     const plan = planConfigRestore(validated.data, { existingPools, existingAliases });
     assert.deepEqual(plan.poolsToAdd.map(p => p.id), ['openrouter-main']);
     assert.deepEqual(plan.poolsToUpdate.map(p => p.id), ['deepseek-official']);
-    assert.deepEqual(plan.poolsUnchanged.map(p => p.id), ['codex']);
+    assert.deepEqual(plan.poolsUnchanged.map(p => p.id), ['openai-main']);
+    assert.deepEqual(plan.poolsSkipped.map(p => p.id), ['codex', 'claude1', 'gemini1', 'anthropic-legacy']);
     assert.deepEqual(plan.aliasesToUpdate, [
+      { cardId: 'claude1', previous: null, next: 'Work Claude' },
       { cardId: 'openrouter-main', previous: null, next: 'OR Pool' },
     ]);
     assert.deepEqual(plan.apiPoolsNeedingKey, [
-      { id: 'deepseek-official', name: 'DeepSeek', provider: 'deepseek', base_url: 'https://api.deepseek.com/v1' },
       { id: 'openrouter-main', name: 'OpenRouter', provider: 'openrouter', base_url: 'https://openrouter.ai/api/v1' },
+      { id: 'deepseek-official', name: 'DeepSeek', provider: 'deepseek', base_url: 'https://api.deepseek.com/v1' },
+      { id: 'openai-main', name: 'OpenAI Main', provider: 'openai', base_url: 'https://api.openai.com/v1' },
     ]);
 
     // Also supports passing full validateBackupPayload result directly
     const planFromEnvelope = planConfigRestore(validated, { existingPools, existingAliases });
     assert.deepEqual(planFromEnvelope, plan);
+
+    // Existing hidden writable pool routes to poolsToUpdate (create=false), not poolsToAdd
+    const hiddenPlan = planConfigRestore(validated.data, {
+      existingPools: [],
+      existingHidden: ['deepseek-official'],
+    });
+    assert.deepEqual(hiddenPlan.poolsToUpdate.map(p => p.id), ['deepseek-official']);
+    assert.equal(hiddenPlan.poolsToAdd.some(p => p.id === 'deepseek-official'), false);
+
+    // Direct isWritablePoolEntry validation matches POSIX & Windows registries
+    assert.equal(isWritablePoolEntry(openrouterNew), true);
+    assert.equal(isWritablePoolEntry(deepseekUpdated), true);
+    assert.equal(isWritablePoolEntry(nativeCodex), false);
+    assert.equal(isWritablePoolEntry(nativeClaude), false);
+    assert.equal(isWritablePoolEntry(nativeGemini), false);
+    assert.equal(isWritablePoolEntry(unsupportedAnthropic), false);
+    assert.equal(isWritablePoolEntry(samplePool({ id: 'codex1' })), false);
+    assert.equal(isWritablePoolEntry(samplePool({ id: 'claude2' })), false);
+    assert.equal(isWritablePoolEntry(samplePool({ id: 'gemini1' })), false);
+    assert.equal(isWritablePoolEntry(samplePool({ id: 'cline2' })), false);
+    assert.equal(isWritablePoolEntry(samplePool({ id: 'custom-env', provider: 'custom', base_url: 'https://api.example.com/v1', key_env: 'CUSTOM_KEY' })), false);
   });
 });

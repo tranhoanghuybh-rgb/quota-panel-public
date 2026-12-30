@@ -57,7 +57,7 @@ Yêu cầu IDE tương thích Antigravity / VS Code `>= 1.104.0`. Nếu tự bui
 - **Tải trực tiếp từ GitHub Release** (bắt buộc xác thực SHA-256; tự dừng nếu thiếu `--sha256`):
 
   ```sh
-  curl -fsSL https://raw.githubusercontent.com/tranhoanghuybh-rgb/quota-panel-public/main/install.sh | sh -s -- --version v1.1.0 --sha256 <SHA256_TREN_RELEASE>
+  curl -fsSL https://raw.githubusercontent.com/tranhoanghuybh-rgb/quota-panel-public/main/install.sh | sh -s -- --version v1.2.0 --sha256 <SHA256_TREN_RELEASE>
   ```
 
 ### Windows 10 / 11 (`install.ps1` — PowerShell 5.1 & PowerShell 7)
@@ -73,7 +73,7 @@ Yêu cầu IDE tương thích Antigravity / VS Code `>= 1.104.0`. Nếu tự bui
   ```powershell
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/tranhoanghuybh-rgb/quota-panel-public/main/install.ps1' -OutFile install.ps1
-  powershell -ExecutionPolicy Bypass -File .\install.ps1 -Version v1.1.0 -ExpectedSha256 '<SHA256_TREN_RELEASE>'
+  powershell -ExecutionPolicy Bypass -File .\install.ps1 -Version v1.2.0 -ExpectedSha256 '<SHA256_TREN_RELEASE>'
   ```
 
 ### Cài thủ công bằng tệp VSIX
@@ -84,22 +84,31 @@ Yêu cầu IDE tương thích Antigravity / VS Code `>= 1.104.0`. Nếu tự bui
 
 ---
 
+## Điểm mới ở v1.2.0
+
+- **Đa tài khoản Claude Code CLI (`claude1..N`) & Gemini CLI (`gemini1..N`):** Đăng nhập, cô lập hồ sơ, sắp thứ tự ưu tiên và tự chuyển tài khoản dự phòng cho nhiều tài khoản **Claude Code CLI** và **Gemini CLI** song song với Codex và Cloud API. Mỗi tài khoản chạy trong thư mục hồ sơ tách biệt (`CLAUDE_CONFIG_DIR` tại `~/.claude`, `~/.claude-acc2..N`; `GEMINI_CLI_HOME` tại `~/.config/agent-bridge/gemini-profiles/acc1..N` — tuyệt đối không đụng tới `~/.gemini/config/rules/`), kèm thông báo hướng dẫn cài đặt ngắn gọn nếu máy chưa cài CLI.
+- **Cảnh báo hạn mức & số dư tùy chỉnh:** Tự đặt ngưỡng cảnh báo phần trăm hạn mức (`%`) và số dư API (`USD`) trong tab **Cài đặt**. Thông báo chỉ hiện tối đa 1 lần mỗi chu kỳ hồi hạn mức, hoàn toàn không spam.
+- **Sao lưu & khôi phục cấu hình không kèm key (0% bí mật):** Xuất danh sách pool, thứ tự ưu tiên, tên gọi riêng, ngôn ngữ và ngưỡng cảnh báo ra tệp JSON an toàn chứa **0% API Key, token hay cookie**. Khi khôi phục, hệ thống kiểm tra schema nghiêm ngặt (chặn bí mật, URL localhost/nội bộ và dữ liệu lỗi), cho xem trước thay đổi và liệt kê các tài khoản API cần nhập lại key vào `SecretStorage`.
+- **Kiểm tra bản phát hành mới không gửi telemetry:** Kiểm tra bản mới từ GitHub Releases ngay trong tab **Cài đặt** mà không gửi bất kỳ dữ liệu theo dõi nào, hỗ trợ bỏ qua phiên bản muốn bỏ và chỉ cho phép mở liên kết phát hành chính thức của kho mã nguồn.
+
+---
+
 ## Hướng dẫn nhanh
 
 ### Giao diện lần đầu trắng sạch
 
 - Lần đầu mở khi chưa thêm tài khoản ngoài, bảng chỉ hiển thị hạn mức **Antigravity** sẵn có cùng màn hình trống gọn gàng với 2 nút rõ ràng: **+ Thêm tài khoản / API** và **Hướng dẫn nhanh** — không tạo thẻ mẫu ảo.
-- Người nâng cấp từ `v1.0.3` được giữ nguyên toàn bộ tài khoản và cấu hình trong `pools.d/*.json` và `priority.json`.
+- Người nâng cấp từ `v1.0.3` hoặc `v1.1.x` được giữ nguyên toàn bộ tài khoản và cấu hình trong `pools.d/*.json` và `priority.json`.
 
 ### 3 Tab gọn gàng
 
 1. **Hạn mức** (`Quota`) — Hạn mức Antigravity, các thẻ tài khoản đang bật (số luồng đang chạy, phần trăm còn lại hoặc số dư trực tiếp DeepSeek/OpenRouter, đồng hồ tạm nghỉ/hồi hạn mức, thông báo lỗi dễ hiểu kèm nút sửa 1 chạm) và dòng ước tính chi phí trong ngày theo bảng giá đóng gói sẵn (`quota.config.json`).
-2. **Tài khoản** (`Accounts`) — Thêm tài khoản theo đúng cách trả tiền (**Gói tháng** hoặc **API Key**), kéo thả hoặc bấm `↑ / ↓` để sắp thứ tự ưu tiên, bật/tắt từng tài khoản và thao tác nhanh qua menu (**Đổi tên**, **Sửa**, **Nhân bản**, **Xóa** — xóa chỉ gỡ khỏi Quota Panel, không ảnh hưởng tài khoản trả phí thật).
-3. **Cài đặt** (`Settings`) — Chọn ngôn ngữ (**Tự động / Tiếng Việt / English**), kiểm tra kết nối 1 chạm (**Kiểm tra thông mạch**), tùy chỉnh hoặc khôi phục luật điều phối Nano (tự động sao lưu), nhờ Antigravity cài giúp CLI/Python còn thiếu, sao chép thông tin chẩn đoán đã che bí mật, mở **Hướng dẫn nhanh** và dọn sạch luật trước khi gỡ tiện ích.
+2. **Tài khoản** (`Accounts`) — Thêm tài khoản theo đúng cách trả tiền (**Gói tháng** — ChatGPT Plus/Pro qua Codex, Claude Pro/Max qua Claude Code CLI `claude1..N`, Gemini qua Gemini CLI `gemini1..N` — hoặc **API Key**), kéo thả hoặc bấm `↑ / ↓` để sắp thứ tự ưu tiên, bật/tắt từng tài khoản và thao tác nhanh qua menu (**Đổi tên**, **Sửa**, **Nhân bản**, **Xóa** — xóa chỉ gỡ khỏi Quota Panel, không ảnh hưởng tài khoản trả phí thật).
+3. **Cài đặt** (`Settings`) — Chọn ngôn ngữ (**Tự động / Tiếng Việt / English**), kiểm tra kết nối 1 chạm (**Kiểm tra thông mạch**), cấu hình **cảnh báo hạn mức & số dư**, xuất/khôi phục **bản sao lưu 0% key**, **kiểm tra bản cập nhật không telemetry**, tùy chỉnh hoặc khôi phục luật điều phối Nano (tự động sao lưu), nhờ Antigravity cài giúp CLI/Python còn thiếu, sao chép thông tin chẩn đoán đã che bí mật, mở **Hướng dẫn nhanh** và dọn sạch luật trước khi gỡ tiện ích.
 
 ### Mẹo đăng nhập nhiều tài khoản
 
-- Hỗ trợ mở trình duyệt qua `vscode.env.openExternal` kèm nút **Sao chép liên kết** (chạy tốt trên cả máy cá nhân lẫn Remote/Cloud Workspace).
+- Hỗ trợ mở trình duyệt qua `vscode.env.openExternal` kèm nút **Sao chép liên kết** (chạy tốt trên cả máy cá nhân lẫn Remote/Cloud Workspace); riêng Claude Code CLI (`claude1..N`) và Gemini CLI (`gemini1..N`) mở terminal đăng nhập với thư mục hồ sơ tách biệt.
 - Khi thêm tài khoản thứ hai cùng nhà cung cấp, hãy mở cửa sổ ẩn danh trước:
   - **macOS:** `Cmd+Shift+N`
   - **Windows & Linux:** `Ctrl+Shift+N`
@@ -115,8 +124,8 @@ Yêu cầu IDE tương thích Antigravity / VS Code `>= 1.104.0`. Nếu tự bui
 
 ## Bảo mật (0% rò rỉ khóa)
 
-- API Key nhập qua ô mật khẩu và lưu **độc quyền trong `SecretStorage` của IDE / OS Keyring** — tuyệt đối không ghi dạng văn bản thuần vào `pools.d/*.json`, `priority.json`, webview, thông tin chẩn đoán hay nhật ký.
-- Áp dụng CSP theo nonce nghiêm ngặt, không dùng CDN ngoài và không thu thập telemetry.
+- API Key nhập qua ô mật khẩu và lưu **độc quyền trong `SecretStorage` của IDE / OS Keyring** — tuyệt đối không ghi dạng văn bản thuần vào `pools.d/*.json`, `priority.json`, bản sao lưu cấu hình, webview, thông tin chẩn đoán hay nhật ký.
+- Áp dụng CSP theo nonce nghiêm ngặt, không dùng CDN ngoài, chỉ mở liên kết phát hành đã kiểm chứng và không thu thập telemetry.
 - Không bao giờ dán API Key vào khung chat. Xem thêm tại [SECURITY.md](SECURITY.md) và chi tiết bộ điều phối tại [worker-orchestrator/README.md](worker-orchestrator/README.md).
 
 ---

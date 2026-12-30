@@ -415,8 +415,17 @@ def discover_native(home=None, *, include_unavailable=False):
             seen.add(real)
         except OSError:
             continue
-    return [row for _, row in sorted(codex + cline,
-            key=lambda entry: (entry[1]["pool"] != "codex", entry[0], entry[1]["id"]))]
+    cli = []
+    for prof in discover_native_cli(home):
+        auth = bool(prof.get("has_auth"))
+        if not auth and not include_unavailable:
+            continue
+        entry = dict(id=prof["id"], pool=prof["kind"], aliases=[f"acc{prof['number']}"],
+                     home=prof["home"], verified=auth, **({"auth_present": auth} if include_unavailable else {}))
+        cli.append((prof["number"], entry))
+    order = {"codex": 0, "cline": 1, "claude": 2, "gemini": 3}
+    return [row for _, row in sorted(codex + cline + cli,
+            key=lambda entry: (order.get(entry[1]["pool"], 4), entry[0], entry[1]["id"]))]
 
 
 def _strict_json(raw):
@@ -504,12 +513,13 @@ def native_id(card_id):
 def card_priority(priority, pools, native):
     """Read v1 pool order or v2 card order without discarding absent IDs."""
     by_pool = {pool_id: [] for pool_id in pools}
+    cli_cards = []
     for entry in native:
-        by_pool[entry["pool"]].append(entry["id"])
+        (cli_cards if entry["pool"] in NATIVE_CLI_PROFILES else by_pool[entry["pool"]]).append(entry["id"])
     for pool_id, pool in pools.items():
         if pool["engine"] == "openai-compatible" and not native_id(pool_id):
             by_pool[pool_id].append(pool_id)
-    defaults = [card for pool in effective_order(None, pools) for card in by_pool[pool]]
+    defaults = [card for pool in effective_order(None, pools) for card in by_pool[pool]] + cli_cards
     if isinstance(priority, dict) and type(priority.get("version")) is int and priority["version"] == 2:
         order = priority.get("order")
         hidden = priority.get("hidden", [])
@@ -521,7 +531,7 @@ def card_priority(priority, pools, native):
             raise ValueError("invalid card priority")
         listed = set(order)
         return order + [card for card in defaults if card not in listed], hidden
-    return [card for pool in effective_order(priority, pools) for card in by_pool[pool]], []
+    return [card for pool in effective_order(priority, pools) for card in by_pool[pool]] + cli_cards, []
 
 
 def _read_snapshot(home, pools_fd, *, capabilities=False):
@@ -686,7 +696,8 @@ def card_rows(snapshot, *, api_auth=None):
     cards = {}
     for entry in snapshot["all_native"]:
         card_id, pool_id = entry["id"], entry["pool"]
-        row = dict(pools[pool_id])
+        row = (dict(id=card_id, name=card_id, engine=pool_id, provider=pool_id, model=None, base_url=None,
+                    max_parallel=2, enabled=True) if pool_id in NATIVE_CLI_PROFILES else dict(pools[pool_id]))
         if pool_id == "cline" and card_id in snapshot.get("cline_settings", {}):
             row.update({key: snapshot["cline_settings"][card_id][key] for key in ("provider", "model", "base_url", "max_parallel")})
         row.update(id=card_id, pool=pool_id, name=card_id, runtimeId=card_id,
@@ -771,6 +782,8 @@ def _capability_entries(snapshot, cards, programs, models, cli_profiles=()):
     entries = {}
     for card in cards:
         card_id, engine = card["id"], card["engine"]
+        if engine in NATIVE_CLI_PROFILES:
+            continue
         chat_only = engine == "openai-compatible"
         settings = snapshot["cline_settings"].get(card_id)
         model_profiles = [(card["model"], 1 if chat_only or not card["model"] else 2,
@@ -904,25 +917,18 @@ def load_capabilities(home=None):
         state_fd = _open_dir(home, parts)
         try:
             fcntl.flock(state_fd, fcntl.LOCK_EX)
-            api_auth = {pool_id: _api_auth_present(home, pool)
-                        for pool_id, pool in snapshot["pools"].items()
-                        if pool["engine"] == "openai-compatible"}
+            api_auth = {pid: _api_auth_present(home, p) for pid, p in snapshot["pools"].items() if p["engine"] == "openai-compatible"}
             programs = _capability_programs(home)
             models = _codex_models(programs)
             cli_profiles = discover_native_cli(home)
-            fingerprint = hashlib.sha256(json.dumps(
-                [CAPABILITIES_VERSION, snapshot["revision"], snapshot["pools"],
-                 snapshot["cline_settings"], api_auth, programs, models, cli_profiles,
-                 snapshot["diagnostics"], CODEX_PROFILES, NATIVE_CLI_PROFILES, ROLE_REQUIREMENTS],
-                ensure_ascii=True, sort_keys=True,
-            ).encode("ascii")).hexdigest()
+            fp_src = [CAPABILITIES_VERSION, snapshot["revision"], snapshot["pools"], snapshot["cline_settings"],
+                      api_auth, programs, models, cli_profiles, snapshot["diagnostics"], CODEX_PROFILES, NATIVE_CLI_PROFILES, ROLE_REQUIREMENTS]
+            fingerprint = hashlib.sha256(json.dumps(fp_src, ensure_ascii=True, sort_keys=True).encode("ascii")).hexdigest()
             table = _cached_capabilities(state_fd, fingerprint)
             if table is None:
-                cards = card_rows(snapshot, api_auth=api_auth)
-                entries = _capability_entries(snapshot, cards, programs, models, cli_profiles)
+                entries = _capability_entries(snapshot, card_rows(snapshot, api_auth=api_auth), programs, models, cli_profiles)
                 table = dict(version=CAPABILITIES_VERSION, fingerprint=fingerprint, entries=entries,
-                             routes=_capability_routes(entries, snapshot["card_order"]),
-                             diagnostics=snapshot["diagnostics"])
+                             routes=_capability_routes(entries, snapshot["card_order"]), diagnostics=snapshot["diagnostics"])
                 _write_capabilities(state_fd, table)
             return table
         finally:
@@ -1044,21 +1050,15 @@ def _cli_main(argv):
             result = _balance_result("invalid")
         print(json.dumps(result))
     elif len(argv) == 3 and argv[0] == "--store-api-credential":
-        credential = sys.stdin.buffer.read(4097).decode("ascii", errors="replace")
         try:
-            store_credential(Path.home(), argv[1], argv[2], credential)
+            store_credential(Path.home(), argv[1], argv[2], sys.stdin.buffer.read(4097).decode("ascii", errors="replace"))
         except (OSError, ValueError):
             sys.exit("API credential store unavailable")
-    elif argv == ["--capabilities"]:
+    elif argv in (["--capabilities"], ["--snapshot"]):
         try:
-            print(json.dumps(load_capabilities(), ensure_ascii=True, sort_keys=True))
+            print(json.dumps(load_capabilities(), ensure_ascii=True, sort_keys=True) if argv == ["--capabilities"] else export_snapshot())
         except (OSError, RuntimeError):
-            sys.exit("capability registry unavailable")
-    elif argv == ["--snapshot"]:
-        try:
-            print(export_snapshot())
-        except (OSError, RuntimeError):
-            sys.exit("pool snapshot unavailable")
+            sys.exit("capability registry unavailable" if argv == ["--capabilities"] else "pool snapshot unavailable")
     else:
         sys.exit("usage: bridge_pools.py --snapshot | --capabilities | --balance ID REVISION")
     return 0

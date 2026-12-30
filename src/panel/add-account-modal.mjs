@@ -18,6 +18,9 @@ function buildPlanButton(item, t, isEn, onChoosePlan, doc) {
     btn.setAttribute('aria-disabled', 'true');
     btn.append(node('span', isEn ? 'Phase 2 · Soon' : 'Phase 2 · Sắp có', 'qp-tag qp-tag-soon', doc));
   } else {
+    if (item.hintI18nKey) {
+      btn.append(node('span', t(item.hintI18nKey), 'qp-provider-hint qp-muted', doc));
+    }
     btn.addEventListener('click', () => onChoosePlan?.(item));
   }
   return btn;

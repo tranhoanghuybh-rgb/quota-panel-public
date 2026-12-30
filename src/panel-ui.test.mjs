@@ -10,9 +10,10 @@ import { renderAddAccountPicker } from './panel/add-account-modal.mjs';
 import { renderApiForm } from './panel/api-form.mjs';
 import { renderFirstRunCard, renderQuickGuideDialog, renderReadyBanner } from './panel/onboarding.mjs';
 import { renderQuotaTab } from './panel/quota-tab.mjs';
+import { buildAlertsSection, buildBackupSection, buildUpdateSection } from './panel/phase2-settings.mjs';
 import { renderSettingsTab } from './panel/settings-tab.mjs';
 import { TABS, renderHeader, renderTabPanel } from './panel/tabs.mjs';
-import { createRawRuleController } from './panel/view-model.mjs';
+import { buildPanelViewModel, createRawRuleController } from './panel/view-model.mjs';
 
 const TEST_CRED = 'test-cred-001';
 
@@ -61,11 +62,14 @@ class MockElement {
     this.title = '';
     this.hidden = false;
     this.disabled = false;
+    this.checked = false;
     this.open = false;
     this.tabIndex = 0;
     this.draggable = false;
     this.max = 0;
     this.min = '';
+    this.step = '';
+    this.rows = 0;
     this.noValidate = false;
     this.autocomplete = '';
     this.spellcheck = true;
@@ -696,12 +700,29 @@ describe('add-account-modal.mjs: payment-model grouping, deploy.com in Top 6, ze
 
     const planButtons = planGroup.querySelectorAll('.qp-provider-btn');
     assert.equal(planButtons.length, 3);
-    assert.equal(planButtons[0].dataset.provider, 'codex');
-    assert.equal(planButtons[0].disabled, false);
-    assert.equal(planButtons[1].disabled, true);
-    assert.equal(planButtons[2].disabled, true);
-    planButtons[0].dispatchEvent({ type: 'click' });
-    assert.deepEqual(chosenPlans, ['codex']);
+    assert.deepEqual(planButtons.map(b => b.dataset.provider), ['codex', 'claude', 'gemini']);
+    for (const btn of planButtons) {
+      assert.equal(btn.disabled, false);
+      assert.equal(btn.dataset.comingSoon, undefined);
+      btn.dispatchEvent({ type: 'click' });
+    }
+    assert.deepEqual(chosenPlans, ['codex', 'claude', 'gemini']);
+    assert.match(planButtons[1].getAllText(), /Claude Code/i);
+    assert.match(planButtons[2].getAllText(), /Gemini CLI/i);
+
+    const enDoc = createMockDoc();
+    const { t: tEn } = createTranslator({ preference: 'en' });
+    const enRoot = enDoc.createElement('div');
+    const enPlans = [];
+    renderAddAccountPicker({
+      container: enRoot, t: tEn, onChoosePlan: p => enPlans.push(p.id), doc: enDoc,
+    });
+    const enPlanBtns = enRoot.querySelector('[data-group="plan"]').querySelectorAll('.qp-provider-btn');
+    assert.match(enPlanBtns[1].getAllText(), /Claude Code CLI/i);
+    assert.match(enPlanBtns[2].getAllText(), /Gemini CLI/i);
+    enPlanBtns[1].dispatchEvent({ type: 'click' });
+    enPlanBtns[2].dispatchEvent({ type: 'click' });
+    assert.deepEqual(enPlans, ['claude', 'gemini']);
 
     const top6 = apiGroup.querySelector('[data-api-list="popular"]').querySelectorAll('.qp-provider-btn');
     assert.equal(top6.length, 6);
@@ -992,6 +1013,336 @@ describe('settings-tab.mjs: language switch, Ping, assistant actions, VI/EN coff
     enRoot.querySelector('[data-action="support"]').dispatchEvent({ type: 'click' });
     assert.equal(intlBox.hidden, false);
     assert.deepEqual(enModes, ['international']);
+
+    assert.ok(root.querySelector('[data-section="update"]'));
+    assert.ok(root.querySelector('[data-section="alerts"]'));
+    assert.ok(root.querySelector('[data-section="backup"]'));
+
+    // MINOR-4a: statusEl is positioned right after Backup and before Assistant (visible near Update/Alerts/Backup)
+    const sectionOrder = root.children.map(el => el.dataset.section || el.className);
+    const backupIdx = sectionOrder.indexOf('backup');
+    const assistantIdx = sectionOrder.indexOf('assistant');
+    const statusIdx = sectionOrder.findIndex(v => v.includes('qp-settings-status'));
+    assert.equal(statusIdx, backupIdx + 1);
+    assert.ok(statusIdx < assistantIdx);
+
+    // MINOR-2: statusMessage hydrates across re-renders so trailing host updates do not wipe restore status
+    const hydratedRoot = doc.createElement('div');
+    renderSettingsTab({
+      container: hydratedRoot,
+      t,
+      state: { locale: 'vi', localePreference: 'vi', statusMessage: 'Đã khôi phục cấu hình an toàn.' },
+      handlers: {},
+      doc,
+    });
+    assert.equal(hydratedRoot.querySelector('.qp-settings-status').textContent, 'Đã khôi phục cấu hình an toàn.');
+  });
+});
+
+describe('phase2-settings.mjs: alerts thresholds, 0%-key backup/restore preview & release update banner', () => {
+  it('clamps alert thresholds, guards Save against double-click, and updates status', async () => {
+    const doc = createMockDoc();
+    const { t } = createTranslator({ preference: 'en' });
+    const statusEl = doc.createElement('p');
+    const saved = [];
+    const pending = deferred();
+
+    const section = buildAlertsSection(
+      t,
+      { enabled: false, lowQuotaPercent: 99, lowBalanceUsd: 0.01 },
+      payload => {
+        saved.push(payload);
+        return pending.promise;
+      },
+      statusEl,
+      doc,
+    );
+
+    const checkbox = section.querySelector('#qp-alerts-enabled');
+    const quotaInput = section.querySelector('#qp-alerts-quota');
+    const balanceInput = section.querySelector('#qp-alerts-balance');
+    const saveBtn = section.querySelector('[data-action="save-alerts"]');
+
+    assert.equal(checkbox.checked, false);
+    assert.equal(quotaInput.value, '90');
+    assert.equal(balanceInput.value, '0.1');
+    assert.equal(quotaInput.getAttribute('min'), '1');
+    assert.equal(quotaInput.getAttribute('max'), '90');
+    assert.equal(balanceInput.getAttribute('min'), '0.1');
+    assert.equal(balanceInput.getAttribute('max'), '1000');
+
+    checkbox.checked = true;
+    quotaInput.value = '0';
+    balanceInput.value = '1234.567';
+    saveBtn.dispatchEvent({ type: 'click' });
+    assert.equal(saveBtn.disabled, true);
+    saveBtn.dispatchEvent({ type: 'click' });
+    assert.equal(saved.length, 1);
+    assert.deepEqual(saved[0], { enabled: true, lowQuotaPercent: 1, lowBalanceUsd: 1000 });
+    assert.equal(quotaInput.value, '1');
+    assert.equal(balanceInput.value, '1000');
+
+    pending.resolve({ ok: true });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(saveBtn.disabled, false);
+    assert.equal(statusEl.textContent, 'Alert limits saved.');
+
+    // Failed save does not display saved status.
+    const errStatus = doc.createElement('p');
+    const errSec = buildAlertsSection(t, null, () => ({ ok: false, message: 'Write failed' }), errStatus, doc);
+    errSec.querySelector('[data-action="save-alerts"]').dispatchEvent({ type: 'click' });
+    assert.equal(errStatus.textContent, 'Write failed');
+  });
+
+  it('shows 0%-key backup note, guards Export, previews restore counts, clears textarea after Apply', async () => {
+    const doc = createMockDoc();
+    const { t } = createTranslator({ preference: 'vi' });
+    const statusEl = doc.createElement('p');
+    const exportDeferred = deferred();
+    const applyDeferred = deferred();
+    const applied = [];
+    let exportCalls = 0;
+
+    const section = buildBackupSection(
+      t,
+      {
+        onExportBackup: () => {
+          exportCalls += 1;
+          return exportDeferred.promise;
+        },
+        onPreviewRestore: raw => {
+          if (raw === 'bad') return { ok: false };
+          return {
+            ok: true,
+            plan: {
+              poolsToAdd: [{ id: 'deepseek' }, { id: 'openrouter' }],
+              poolsToUpdate: [{ id: 'openai' }],
+              apiPoolsNeedingKey: [{ id: 'deepseek' }, { id: 'openrouter' }],
+            },
+          };
+        },
+        onApplyRestore: raw => {
+          applied.push(raw);
+          return applyDeferred.promise;
+        },
+      },
+      statusEl,
+      doc,
+    );
+
+    assert.match(section.querySelector('[data-backup-note="zero-key"]').textContent, /0%\s*API Key/i);
+
+    const exportBtn = section.querySelector('[data-action="export-backup"]');
+    exportBtn.dispatchEvent({ type: 'click' });
+    assert.equal(exportBtn.disabled, true);
+    exportBtn.dispatchEvent({ type: 'click' });
+    assert.equal(exportCalls, 1);
+    exportDeferred.resolve({ ok: true });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(exportBtn.disabled, false);
+    assert.match(statusEl.textContent, /0%\s*API Key/i);
+
+    const input = section.querySelector('#qp-backup-input');
+    const previewBtn = section.querySelector('[data-action="preview-backup"]');
+    const applyBtn = section.querySelector('[data-action="apply-backup"]');
+    const previewEl = section.querySelector('[data-backup-preview="true"]');
+    assert.equal(applyBtn.disabled, true);
+    assert.equal(previewEl.hidden, true);
+
+    // Invalid payload keeps Apply disabled.
+    input.value = 'bad';
+    previewBtn.dispatchEvent({ type: 'click' });
+    assert.equal(applyBtn.disabled, true);
+    assert.equal(previewEl.hidden, false);
+    assert.equal(previewEl.dataset.tone, 'error');
+
+    // Valid payload displays {add, update, keys} summary and enables Apply.
+    input.value = '{"schemaVersion":1,"containsSecrets":false,"data":{"pools":[]}}';
+    previewBtn.dispatchEvent({ type: 'click' });
+    assert.equal(applyBtn.disabled, false);
+    assert.equal(previewEl.dataset.tone, 'ok');
+    assert.match(previewEl.textContent, /thêm 2, cập nhật 1.*2 tài khoản API/);
+
+    // Editing textarea invalidates preview and disables Apply.
+    input.dispatchEvent({ type: 'input' });
+    assert.equal(applyBtn.disabled, true);
+    assert.equal(previewEl.hidden, true);
+
+    // Re-preview and Apply clears textarea and stays disabled after apply.
+    previewBtn.dispatchEvent({ type: 'click' });
+    assert.equal(applyBtn.disabled, false);
+    applyBtn.dispatchEvent({ type: 'click' });
+    assert.equal(applyBtn.disabled, true);
+    applyBtn.dispatchEvent({ type: 'click' });
+    assert.equal(applied.length, 1);
+
+    applyDeferred.resolve({ ok: true });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(input.value, '');
+    assert.equal(applyBtn.disabled, true);
+    assert.equal(previewEl.hidden, true);
+    assert.equal(statusEl.textContent, 'Đã khôi phục cấu hình an toàn.');
+
+    // BLOCKER-1 & MINOR-2: preview shows skipped native count, apply shows apiPoolsNeedingKey + skipped, and runtime error never shows backupInvalid
+    const statusEvents = [];
+    const status2 = doc.createElement('p');
+    let nextApplyResp = {
+      ok: true,
+      applied: { poolsAdded: 1, poolsUpdated: 0, poolsSkipped: 2 },
+      apiPoolsNeedingKey: [{ id: 'openrouter-1', name: 'OpenRouter Main' }],
+      skippedPools: [{ id: 'codex1' }, { id: 'claude1' }],
+    };
+    const section2 = buildBackupSection(
+      createTranslator({ preference: 'en' }).t,
+      {
+        onStatusChange: msg => statusEvents.push(msg),
+        onPreviewRestore: () => ({
+          ok: true,
+          plan: {
+            poolsToAdd: [{ id: 'openrouter-1' }],
+            poolsToUpdate: [],
+            poolsSkipped: [{ id: 'codex1' }, { id: 'claude1' }],
+            apiPoolsNeedingKey: [{ id: 'openrouter-1', name: 'OpenRouter Main' }],
+          },
+        }),
+        onApplyRestore: () => nextApplyResp,
+      },
+      status2,
+      doc,
+    );
+    const input2 = section2.querySelector('#qp-backup-input');
+    const previewBtn2 = section2.querySelector('[data-action="preview-backup"]');
+    const applyBtn2 = section2.querySelector('[data-action="apply-backup"]');
+    const previewEl2 = section2.querySelector('[data-backup-preview="true"]');
+    input2.value = '{"schemaVersion":1,"containsSecrets":false,"data":{"pools":[]}}';
+    previewBtn2.dispatchEvent({ type: 'click' });
+    assert.match(previewEl2.textContent, /Skipped 2 sign-in\/unsupported/);
+    applyBtn2.dispatchEvent({ type: 'click' });
+    assert.match(status2.textContent, /Settings restored safely\./);
+    assert.match(status2.textContent, /OpenRouter Main/);
+    assert.match(status2.textContent, /Skipped 2/);
+    assert.equal(statusEvents.at(-1), status2.textContent);
+
+    // Runtime failure with errors[] (no message) must display actual error, NOT backupInvalid
+    nextApplyResp = { ok: false, reason: 'runtime_failed', errors: ['Registry revision conflict'] };
+    input2.value = '{"schemaVersion":1,"containsSecrets":false,"data":{"pools":[]}}';
+    previewBtn2.dispatchEvent({ type: 'click' });
+    applyBtn2.dispatchEvent({ type: 'click' });
+    assert.equal(previewEl2.dataset.tone, 'error');
+    assert.equal(previewEl2.textContent, 'Registry revision conflict');
+    assert.doesNotMatch(previewEl2.textContent, /invalid or contains sensitive data/i);
+  });
+
+  it('buildPanelViewModel surfaces claude1/gemini1 accounts and cooldownUntil timers cleanly', () => {
+    const futureMs = Date.now() + 90_000;
+    const vm = buildPanelViewModel({
+      snapshot: {
+        version: 1,
+        revision: 'a'.repeat(64),
+        order: ['codex', 'cline'],
+        rows: [
+          { id: 'codex', name: 'Codex', pool: 'codex', engine: 'codex', enabled: true },
+          { id: 'cline', name: 'Cline', pool: 'cline', engine: 'cline', enabled: true },
+        ],
+        hidden: [],
+      },
+      quota: {
+        accounts: [
+          { id: 'claude1', engine: 'claude', pool: 'claude', status: 'READY', load: 0, capacity: 2, quota: [] },
+          { id: 'gemini1', engine: 'gemini', pool: 'gemini', status: 'COOLDOWN', load: 0, capacity: 2, cooldownUntil: futureMs, quota: [] },
+        ],
+      },
+      aliases: { claude1: 'Claude Work' },
+    });
+    assert.equal(vm.runMode, 'configured');
+    assert.deepEqual(vm.accounts.map(a => a.id), ['claude1', 'gemini1']);
+    assert.equal(vm.accounts[0].displayName, 'Claude Work');
+    assert.equal(vm.accounts[1].resting, true);
+    assert.ok(vm.accounts[1].cooldownSeconds >= 80 && vm.accounts[1].cooldownSeconds <= 95);
+  });
+
+  it('renders current version, check updates flow, non-intrusive update banner, view release & dismiss', async () => {
+    const doc = createMockDoc();
+    const { t } = createTranslator({ preference: 'en' });
+    const root = doc.createElement('div');
+    const opened = [];
+    const dismissed = [];
+    const checkDeferred = deferred();
+    let checkCalls = 0;
+
+    renderSettingsTab({
+      container: root,
+      t,
+      state: {
+        locale: 'en',
+        localePreference: 'en',
+        updateState: {
+          currentVersion: '1.2.0',
+          hasUpdate: true,
+          latestVersion: '1.3.0',
+          releaseUrl: 'https://github.com/tranhoanghuybh-rgb/quota-panel-public/releases/tag/v1.3.0',
+        },
+      },
+      handlers: {
+        onCheckUpdate: () => {
+          checkCalls += 1;
+          return checkDeferred.promise;
+        },
+        onOpenRelease: state => opened.push(state.latestVersion),
+        onDismissUpdate: ver => {
+          dismissed.push(ver);
+          return { ok: true };
+        },
+      },
+      doc,
+    });
+
+    const updateCard = root.querySelector('[data-section="update"]');
+    assert.equal(updateCard.querySelector('.qp-update-version').textContent, 'v1.2.0');
+    const banner = updateCard.querySelector('[data-update-banner="true"]');
+    assert.ok(banner);
+    assert.match(banner.getAllText(), /v1\.3\.0/);
+
+    banner.querySelector('[data-action="open-release"]').dispatchEvent({ type: 'click' });
+    assert.deepEqual(opened, ['1.3.0']);
+
+    banner.querySelector('[data-action="dismiss-update"]').dispatchEvent({ type: 'click' });
+    assert.deepEqual(dismissed, ['1.3.0']);
+    assert.equal(updateCard.querySelector('[data-update-banner="true"]'), null);
+
+    // Manual update check: locks button while in flight, updates status & banner when resolved.
+    const checkBtn = updateCard.querySelector('[data-action="check-update"]');
+    checkBtn.dispatchEvent({ type: 'click' });
+    assert.equal(checkBtn.disabled, true);
+    assert.equal(checkBtn.textContent, 'Checking...');
+    checkBtn.dispatchEvent({ type: 'click' });
+    assert.equal(checkCalls, 1);
+
+    checkDeferred.resolve({ ok: true, hasUpdate: false, currentVersion: '1.2.0', latestVersion: '1.2.0' });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(checkBtn.disabled, false);
+    assert.equal(checkBtn.textContent, 'Check for updates');
+    assert.equal(root.querySelector('.qp-settings-status').textContent, 'You are using the latest version.');
+    assert.equal(updateCard.querySelector('[data-update-banner="true"]'), null);
+
+    // Standalone buildUpdateSection dynamically reveals banner when check finds a newer version.
+    const status2 = doc.createElement('p');
+    const card2 = buildUpdateSection(
+      t,
+      { currentVersion: '1.2.0', hasUpdate: false },
+      { onCheckUpdate: () => ({ ok: true, hasUpdate: true, latestVersion: 'v1.4.0', releaseUrl: 'https://github.com/tranhoanghuybh-rgb/quota-panel-public/releases/tag/v1.4.0' }) },
+      status2,
+      doc,
+    );
+    assert.equal(card2.querySelector('[data-update-banner="true"]'), null);
+    card2.querySelector('[data-action="check-update"]').dispatchEvent({ type: 'click' });
+    assert.ok(card2.querySelector('[data-update-banner="true"]'));
+    assert.match(card2.querySelector('[data-update-banner="true"]').getAllText(), /v1\.4\.0/);
+    assert.match(status2.textContent, /v1\.4\.0/);
   });
 });
 
@@ -1004,7 +1355,10 @@ describe('Security & CSS invariants across all Wave 1D-2 modules', () => {
       './panel/accounts-tab.mjs',
       './panel/add-account-modal.mjs',
       './panel/api-form.mjs',
+      './panel/dialogs.mjs',
+      './panel/phase2-settings.mjs',
       './panel/settings-tab.mjs',
+      './panel/view-model.mjs',
     ];
     for (const rel of files) {
       const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
@@ -1035,5 +1389,128 @@ describe('Security & CSS invariants across all Wave 1D-2 modules', () => {
     const declBodies = [...css.matchAll(/\{([^{}]+)\}/g)].map(m => m[1]).join('\n');
     const propHexes = [...declBodies.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map(m => m[0].toLowerCase());
     assert.deepEqual(propHexes, ['#ffffff']);
+  });
+
+  it('classifies Gemini/Claude Cloud API pools (engine openai-compatible) as API, never native plan', async () => {
+    const vmMod = await import('./panel/view-model.mjs');
+    const geminiApi = {
+      id: 'gemini',
+      pool: 'gemini',
+      engine: 'openai-compatible',
+      provider: 'gemini',
+      name: 'Gemini API',
+      enabled: true,
+    };
+    const claudeApi = {
+      id: 'claude',
+      pool: 'claude',
+      engine: 'openai-compatible',
+      provider: 'anthropic',
+      name: 'Claude API',
+      enabled: true,
+    };
+    const geminiCli = {
+      id: 'gemini1',
+      pool: 'gemini',
+      engine: 'gemini',
+      provider: 'gemini',
+      name: 'Gemini 1',
+      enabled: true,
+    };
+    const claudeCli = {
+      id: 'claude1',
+      pool: 'claude',
+      engine: 'claude',
+      provider: 'claude',
+      name: 'Claude 1',
+      enabled: true,
+    };
+
+    assert.equal(vmMod.isApiEngineAccount(geminiApi), true);
+    assert.equal(vmMod.isNativePlanAccount(geminiApi), false);
+    assert.equal(vmMod.isNativeManagedAccount(geminiApi), false);
+    assert.equal(vmMod.isApiEngineAccount(claudeApi), true);
+    assert.equal(vmMod.isNativeManagedAccount(claudeApi), false);
+
+    assert.equal(vmMod.isApiEngineAccount(geminiCli), false);
+    assert.equal(vmMod.isNativePlanAccount(geminiCli), true);
+    assert.equal(vmMod.isNativeManagedAccount(geminiCli), true);
+    assert.equal(vmMod.isNativePlanAccount(claudeCli), true);
+    assert.equal(vmMod.isNativeManagedAccount(claudeCli), true);
+
+    const vm = vmMod.buildPanelViewModel({
+      snapshot: { version: 2, order: ['gemini', 'gemini1'], rows: [geminiApi, geminiCli], hidden: [], canWrite: true },
+      quota: { accounts: [], antigravity: [], balancesById: {}, credentialStates: { gemini: false, gemini1: false } },
+      aliases: {},
+    });
+    const vmGeminiApi = vm.accounts.find(a => a.id === 'gemini');
+    const vmGeminiCli = vm.accounts.find(a => a.id === 'gemini1');
+    assert.deepEqual(vmGeminiApi?.error, { code: 'AUTH' });
+    assert.equal(vmGeminiCli?.error, null);
+
+    const doc = createMockDoc();
+    const root = doc.createElement('div');
+    doc.body.append(root);
+    const { t } = createTranslator({ preference: 'en' });
+    const duplicated = [];
+    renderAccountsTab({
+      container: root,
+      t,
+      state: { accounts: [vmGeminiApi, vmGeminiCli], hidden: [] },
+      onDuplicate: acc => duplicated.push(acc.id),
+      doc,
+    });
+    const rows = root.querySelectorAll('.qp-account-row');
+    assert.equal(rows.length, 2);
+    assert.match(rows[0].getAllText(), /API Key/);
+    assert.match(rows[1].getAllText(), /Monthly plan/i);
+
+    rows[0].querySelector('[data-action="more-actions"]').dispatchEvent({ type: 'click', stopPropagation() {} });
+    const dupBtn = rows[0].querySelector('[data-action="duplicate"]');
+    assert.ok(dupBtn, 'Gemini API pool must expose Duplicate in popover menu');
+    dupBtn.dispatchEvent({ type: 'click' });
+    assert.deepEqual(duplicated, ['gemini']);
+
+    rows[1].querySelector('[data-action="more-actions"]').dispatchEvent({ type: 'click', stopPropagation() {} });
+    assert.equal(rows[1].querySelector('[data-action="duplicate"]'), null, 'Native Gemini CLI must not expose Duplicate');
+
+    const panelSrc = readFileSync(new URL('./panel.mjs', import.meta.url), 'utf8');
+    assert.match(panelSrc, /async function toggleAccountEnabled[\s\S]*?const native = isNativeManagedAccount\(acc\);/);
+    assert.match(panelSrc, /onDuplicate:\s*acc\s*=>\s*\{\s*if\s*\(isNativeManagedAccount\(acc\)\)\s*return;/);
+
+    // Coexistence regression: gemini API must never steal gemini1 CLI cooldown/error runtime via findRuntime.
+    const coVm = vmMod.buildPanelViewModel({
+      snapshot: { version: 2, order: ['gemini1', 'gemini'], rows: [geminiCli, geminiApi], hidden: [], canWrite: true },
+      quota: {
+        accounts: [
+          {
+            id: 'gemini1',
+            engine: 'gemini',
+            pool: 'gemini',
+            status: 'COOLDOWN',
+            load: 1,
+            capacity: 2,
+            cooldownUntil: Date.now() + 300_000,
+            error: { code: 'RATE_LIMIT' },
+          },
+        ],
+        antigravity: [],
+        balancesById: {},
+        credentialStates: { gemini: false, gemini1: false },
+      },
+      aliases: {},
+    });
+    const coApi = coVm.accounts.find(a => a.id === 'gemini');
+    const coCli = coVm.accounts.find(a => a.id === 'gemini1');
+    assert.equal(coApi?.resting, false);
+    assert.equal(coApi?.cooldownSeconds, 0);
+    assert.deepEqual(coApi?.error, { code: 'AUTH' });
+    assert.equal(coCli?.resting, true);
+    assert.deepEqual(coCli?.error, { code: 'RATE_LIMIT' });
+
+    // !snapshot fallback: bridge.mjs emits { id: 'codex1', engine: 'codex1', pool: 'codex' }.
+    const fallbackCodex = { id: 'codex1', engine: 'codex1', pool: 'codex' };
+    assert.equal(vmMod.isNativePlanAccount(fallbackCodex), true);
+    assert.equal(vmMod.isNativeManagedAccount(fallbackCodex), true);
   });
 });

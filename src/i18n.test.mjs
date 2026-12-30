@@ -78,6 +78,30 @@ describe('i18n dictionaries (VI/EN parity and copy invariants)', () => {
       assert.ok(Object.hasOwn(vi, errKey), `missing ${errKey} in vi`);
       assert.ok(Object.hasOwn(en, errKey), `missing ${errKey} in en`);
     }
+
+    const phase2Keys = [
+      'settings.alertsTitle', 'settings.alertsEnable', 'settings.alertsQuotaLabel',
+      'settings.alertsBalanceLabel', 'settings.alertsSaveBtn', 'settings.alertsSaved',
+      'settings.backupTitle', 'settings.backupNote', 'settings.backupExportBtn',
+      'settings.backupExportDone', 'settings.backupRestoreBtn', 'settings.backupRestorePlaceholder',
+      'settings.backupPreviewBtn', 'settings.backupPreviewSummary', 'settings.backupApplyBtn',
+      'settings.backupApplied', 'settings.backupAppliedKeysNote', 'settings.backupSkippedNote',
+      'settings.backupInvalid',
+      'settings.updateTitle', 'settings.updateCheckBtn', 'settings.updateChecking',
+      'settings.updateUpToDate', 'settings.updateAvailable', 'settings.updateOpenBtn',
+      'settings.updateDismissBtn',
+      'addModal.planClaudeHint', 'addModal.planGeminiHint',
+    ];
+    for (const key of phase2Keys) {
+      assert.ok(Object.hasOwn(vi, key), `missing Phase 2 key "${key}" in vi`);
+      assert.ok(Object.hasOwn(en, key), `missing Phase 2 key "${key}" in en`);
+    }
+    assert.match(vi['settings.backupNote'], /0%\s*API Key/i);
+    assert.match(en['settings.backupNote'], /0%\s*API keys/i);
+    assert.deepEqual(extractPlaceholders(vi['settings.backupPreviewSummary']), ['add', 'keys', 'update']);
+    assert.deepEqual(extractPlaceholders(en['settings.backupPreviewSummary']), ['add', 'keys', 'update']);
+    assert.deepEqual(extractPlaceholders(vi['settings.updateAvailable']), ['version']);
+    assert.deepEqual(extractPlaceholders(en['settings.updateAvailable']), ['version']);
   });
 });
 
@@ -208,7 +232,11 @@ describe('VS Code NLS files and package.json manifest', () => {
     const nlsEn = readJsonRelative('../package.nls.json');
     const nlsVi = readJsonRelative('../package.nls.vi.json');
 
-    assert.equal(pkg.version, '1.1.0');
+    assert.equal(
+      pkg.version,
+      '1.2.0',
+      `expected package.json version 1.2.0, got ${pkg.version}`,
+    );
     assert.ok(Array.isArray(pkg.extensionKind));
     assert.ok(pkg.extensionKind.includes('ui'));
     assert.ok(pkg.extensionKind.includes('workspace'));

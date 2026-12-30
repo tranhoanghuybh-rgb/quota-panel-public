@@ -250,12 +250,12 @@ def priority_write_error(snapshot):
 def public_snapshot(snapshot):
     cards = registry.card_rows(snapshot)
     for row in cards:
-        pool = snapshot["pools"][row["pool"]]
-        row["key_env"] = pool["key_env"]
+        pool = snapshot["pools"].get(row["pool"]) if row.get("engine") not in ("claude", "gemini") else None
+        row["key_env"] = pool["key_env"] if pool else None
         kind = "unsupported"
         if row["pool"] in ("codex", "cline"):
             kind = row["pool"]
-        elif (row["id"] == pool["id"] == "deepseek-official"
+        elif (pool and row["id"] == pool["id"] == "deepseek-official"
               and pool["engine"] == "openai-compatible" and pool["provider"] == "deepseek"
               and registry.api_credential_origin(pool) == "https://api.deepseek.com"):
             kind = "deepseekBalance"

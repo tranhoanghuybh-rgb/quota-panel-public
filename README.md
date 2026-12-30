@@ -57,7 +57,7 @@ Requires an Antigravity / VS Code compatible IDE (`>= 1.104.0`). Building from s
 - **From a GitHub Release** (mandatory SHA-256 verification; fails closed if `--sha256` is omitted):
 
   ```sh
-  curl -fsSL https://raw.githubusercontent.com/tranhoanghuybh-rgb/quota-panel-public/main/install.sh | sh -s -- --version v1.1.0 --sha256 <SHA256_FROM_RELEASE>
+  curl -fsSL https://raw.githubusercontent.com/tranhoanghuybh-rgb/quota-panel-public/main/install.sh | sh -s -- --version v1.2.0 --sha256 <SHA256_FROM_RELEASE>
   ```
 
 ### Windows 10 / 11 (`install.ps1` — PowerShell 5.1 & PowerShell 7)
@@ -73,7 +73,7 @@ Requires an Antigravity / VS Code compatible IDE (`>= 1.104.0`). Building from s
   ```powershell
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/tranhoanghuybh-rgb/quota-panel-public/main/install.ps1' -OutFile install.ps1
-  powershell -ExecutionPolicy Bypass -File .\install.ps1 -Version v1.1.0 -ExpectedSha256 '<SHA256_FROM_RELEASE>'
+  powershell -ExecutionPolicy Bypass -File .\install.ps1 -Version v1.2.0 -ExpectedSha256 '<SHA256_FROM_RELEASE>'
   ```
 
 ### Manual VSIX Install
@@ -84,22 +84,31 @@ Requires an Antigravity / VS Code compatible IDE (`>= 1.104.0`). Building from s
 
 ---
 
+## What's New in v1.2.0
+
+- **Multi-Account Claude Code CLI (`claude1..N`) & Gemini CLI (`gemini1..N`):** Connect, isolate, prioritize, and auto-failover multiple native **Claude Code CLI** and **Gemini CLI** accounts alongside Codex and Cloud APIs. Each profile uses isolated environment directories (`CLAUDE_CONFIG_DIR` for `~/.claude`, `~/.claude-acc2..N`; `GEMINI_CLI_HOME` under `~/.config/agent-bridge/gemini-profiles/acc1..N` — never touching `~/.gemini/config/rules/`), with clear missing-CLI install guidance when a CLI is not yet installed.
+- **Configurable Quota & Balance Alerts:** Set custom low-quota (`%`) and low-balance (`USD`) alert thresholds in **Settings**. Warnings fire at most once per reset cycle so you stay informed without alert spam.
+- **0%-Key Config Backup & Restore:** Export your pool layout, priority order, aliases, language preference, and alert thresholds as safe JSON containing **0% API keys, tokens, or cookies**. Restoring validates the schema strictly (rejecting secrets, private/localhost URLs, and malformed payloads), previews changes first, and lists API pools that still need their key re-entered in `SecretStorage`.
+- **Zero-Telemetry Update Check:** Check GitHub Releases directly from **Settings** with zero telemetry or tracking identifiers, dismiss versions you want to skip, and open only verified official release URLs.
+
+---
+
 ## Quick Start
 
 ### Clean First-Run Slate
 
 - On first launch with no external accounts added yet, Quota Panel displays only your built-in **Antigravity** quota and a clean empty state with two clear actions: **+ Add account / API** and **Quick Guide** — no fake placeholder cards.
-- Upgrading from `v1.0.3` preserves all existing accounts and settings in `pools.d/*.json` and `priority.json`.
+- Upgrading from `v1.0.3` or `v1.1.x` preserves all existing accounts and settings in `pools.d/*.json` and `priority.json`.
 
 ### 3 Simple Tabs
 
 1. **Quota** — Live Antigravity usage, active account cards (running tasks, remaining quota or live DeepSeek/OpenRouter balance, rest/reset timers, plain-language error guidance with 1-click fix), and a compact daily cost estimate using bundled pricing (`quota.config.json`).
-2. **Accounts** — Add accounts grouped by how you pay (**Monthly Plan** vs **API Key**), drag or click `↑ / ↓` to set failover priority, toggle accounts on/off, and manage cards via the menu (**Rename**, **Edit**, **Duplicate**, **Remove** — removing only unlinks from Quota Panel without affecting your real subscription).
-3. **Settings** — Switch language (**Auto / Tiếng Việt / English**), run a 1-click read-only connection check (**Test active accounts**), customize or reset the Nano orchestration rule (with automatic backup), ask Antigravity to install missing CLI/Python tools, copy redacted diagnostics, open the **Quick Guide**, or clean up orchestration rules before uninstalling.
+2. **Accounts** — Add accounts grouped by how you pay (**Monthly Plan** — ChatGPT Plus/Pro via Codex, Claude Pro/Max via Claude Code CLI `claude1..N`, Gemini via Gemini CLI `gemini1..N` — vs **API Key**), drag or click `↑ / ↓` to set failover priority, toggle accounts on/off, and manage cards via the menu (**Rename**, **Edit**, **Duplicate**, **Remove** — removing only unlinks from Quota Panel without affecting your real subscription).
+3. **Settings** — Switch language (**Auto / Tiếng Việt / English**), run a 1-click read-only connection check (**Test active accounts**), configure **low-quota & low-balance alerts**, export/restore **0%-key configuration backups**, run a **zero-telemetry update check**, customize or reset the Nano orchestration rule (with automatic backup), ask Antigravity to install missing CLI/Python tools, copy redacted diagnostics, open the **Quick Guide**, or clean up orchestration rules before uninstalling.
 
 ### Multi-Account Login Tip
 
-- Sign-in uses `vscode.env.openExternal` plus **Copy sign-in link** (works on desktop and Remote/Cloud Workspaces).
+- Sign-in uses `vscode.env.openExternal` plus **Copy sign-in link** (works on desktop and Remote/Cloud Workspaces), while Claude Code CLI (`claude1..N`) and Gemini CLI (`gemini1..N`) launch isolated login terminals with dedicated profile directories.
 - When adding a second account for the same provider, open an incognito/private window first:
   - **macOS:** `Cmd+Shift+N`
   - **Windows & Linux:** `Ctrl+Shift+N`
@@ -115,8 +124,8 @@ Requires an Antigravity / VS Code compatible IDE (`>= 1.104.0`). Building from s
 
 ## Security (0% Key Leakage)
 
-- API keys are entered via password fields and stored **exclusively in IDE `SecretStorage` / OS Keyring** — never written in plaintext to `pools.d/*.json`, `priority.json`, webview state, diagnostics, or logs.
-- Strict nonce-based Webview CSP, zero external CDNs, and zero telemetry.
+- API keys are entered via password fields and stored **exclusively in IDE `SecretStorage` / OS Keyring** — never written in plaintext to `pools.d/*.json`, `priority.json`, config backups, webview state, diagnostics, or logs.
+- Strict nonce-based Webview CSP, zero external CDNs, verified release-URL allowlist, and zero telemetry.
 - Never paste API keys in chat. See [SECURITY.md](SECURITY.md) for vulnerability reporting and [worker-orchestrator/README.md](worker-orchestrator/README.md) for bridge internals.
 
 ---

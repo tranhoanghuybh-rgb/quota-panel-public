@@ -3,26 +3,35 @@
 from contextlib import contextmanager
 import ctypes
 import hashlib
+from importlib import import_module
 import json
 from pathlib import Path
 import re
 import stat
 import unicodedata
 
-if __package__:
-    from . import winfs
-    from .credentials import CredentialError, parse_https_endpoint
-    from .locks import FileLock, lock_order_guard
-else:
-    import winfs
-    from credentials import CredentialError, parse_https_endpoint
-    from locks import FileLock, lock_order_guard
 
+def _imp(name, optional=False):
+    try:
+        return import_module(f".{name}", __package__) if __package__ else import_module(name)
+    except ImportError:
+        if not optional:
+            raise
+        return None
+
+
+winfs = _imp("winfs")
+_creds = _imp("credentials")
+CredentialError, parse_https_endpoint = _creds.CredentialError, _creds.parse_https_endpoint
+_locks = _imp("locks")
+FileLock, lock_order_guard = _locks.FileLock, _locks.lock_order_guard
+native_profiles = _imp("native_profiles", optional=True)
 
 _LIMIT = 65536
 _SLUG = re.compile(r"[a-z][a-z0-9-]{0,47}")
 _ACCOUNT = re.compile(r"acc([2-9]|[1-9][0-9]+)")
-_NATIVE_ID = re.compile(r"codex(?:-acc)?[0-9]+|cline(?:[0-9]+|-.*)?")
+_NATIVE_ID = re.compile(r"(?:codex(?:-acc)?|claude|gemini)[0-9]+|cline(?:[0-9]+|-.*)?")
+_NATIVE_CLI_POOLS = ("claude", "gemini")
 _DEEPSEEK = "deepseek-official"
 _DEEPSEEK_ORIGIN = "https://api.deepseek.com"
 _DEFAULT_POOLS = {
@@ -41,11 +50,9 @@ class RegistryError(ValueError):
 def _valid_id(value):
     return isinstance(value, str) and _SLUG.fullmatch(value) is not None
 
-
 def _visible(value, limit):
     return (isinstance(value, str) and 0 < len(value) <= limit and value.strip()
             and not any(unicodedata.category(char).startswith("C") for char in value))
-
 
 def _invalid_pool():
     return RegistryError("INVALID_REQUEST", "Invalid pool configuration.")
@@ -90,22 +97,16 @@ def _validate_pool(pool, pool_id):
     return dict(pool)
 
 
-def _unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate JSON field.")
-        result[key] = value
-    return result
-
-
-def _invalid_constant(_):
-    raise ValueError("Invalid JSON constant.")
-
-
 def _decode(raw):
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object,
-                      parse_constant=_invalid_constant)
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate JSON field.")
+            result[key] = value
+        return result
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique,
+                      parse_constant=lambda _: (_ for _ in ()).throw(ValueError("Invalid JSON constant.")))
 
 
 def _read(path):
@@ -116,7 +117,6 @@ def _read(path):
     except OSError:
         return "unsafe", b""
 
-
 def _directory(path):
     try:
         with winfs._pinned_directory(path):
@@ -125,7 +125,6 @@ def _directory(path):
         return "missing", []
     except OSError:
         return "unsafe", []
-
 
 def _ensure_directory(path):
     try:
@@ -137,7 +136,6 @@ def _ensure_directory(path):
         raise RegistryError("UNSAFE_PATH", "Unsafe registry directory.") from None
     _ensure_directory(path.parent)
     winfs.ensure_private_dir(path)
-
 
 @contextmanager
 def _lock(paths):
@@ -238,10 +236,17 @@ def _discover_native(home):
             continue
         cards[card_id] = (rank, dict(id=card_id, pool=pool, aliases=aliases,
                                     home=str(path), verified=verified))
+    if native_profiles is not None:
+        for kind in native_profiles.VALID_KINDS:
+            for prof in native_profiles.discover_cli_profiles(home, kind):
+                if not prof["has_auth"]:
+                    continue
+                cards[prof["id"]] = (prof["number"], dict(
+                    id=prof["id"], pool=kind, aliases=[f"acc{prof['number']}"], home=prof["home"], verified=True))
     for card_id in duplicates:
         cards.pop(card_id, None)
-    ranked = sorted(cards.values(), key=lambda item: (item[1]["pool"] != "codex",
-                                                     item[0], item[1]["id"]))
+    pool_order = {"codex": 0, "cline": 1, "claude": 2, "gemini": 3}
+    ranked = sorted(cards.values(), key=lambda item: (pool_order.get(item[1]["pool"], 4), item[0], item[1]["id"]))
     return [entry for _, entry in ranked], duplicates
 
 
@@ -249,15 +254,17 @@ def _rows(pools, native, settings):
     rows = {}
     for entry in native:
         card_id, pool_id = entry["id"], entry["pool"]
-        row = dict(pools[pool_id])
+        row = (dict(version=1, id=pool_id, name=pool_id.capitalize(), engine=pool_id, provider=pool_id,
+                    model=None, base_url=None, key_env=None, max_parallel=2, enabled=True)
+               if pool_id in _NATIVE_CLI_POOLS else dict(pools[pool_id]))
         if pool_id == "cline" and card_id in settings:
             for key in ("provider", "model", "base_url", "max_parallel"):
                 row[key] = settings[card_id][key]
-        reason = "disabled" if not row["enabled"] else (
-            None if entry["verified"] else "native-auth-unavailable")
+        reason = "disabled" if not row["enabled"] else (None if entry["verified"] else "native-auth-unavailable")
         resource = {key: entry[key] for key in ("id", "aliases", "verified")}
+        metric = pool_id if pool_id in ("codex", "cline") else "unsupported"
         rows[card_id] = dict(row, id=card_id, name=card_id, pool=pool_id, runtimeId=card_id,
-                             resources=[resource], reason=reason, canDelete=True, metricKind=pool_id)
+                             resources=[resource], reason=reason, canDelete=True, metricKind=metric)
     for pool_id, pool in pools.items():
         if pool["engine"] != "openai-compatible":
             continue
@@ -319,7 +326,8 @@ def _snapshot(paths):
         diagnostics.append("Priority configuration is " + status + ".")
 
     rows = _rows(pools, native, settings)
-    default_pools = ["codex", "cline", _DEEPSEEK, *sorted(pools.keys() - {"codex", "cline", _DEEPSEEK})]
+    default_pools = ["codex", "cline", "claude", "gemini", _DEEPSEEK,
+                     *sorted(pools.keys() - {"codex", "cline", "claude", "gemini", _DEEPSEEK})]
     pool_order = default_pools
     if priority and priority["version"] == 1:
         pool_order = priority["order"] + [pool_id for pool_id in default_pools
@@ -347,13 +355,11 @@ def _check_write(snapshot, expected):
         raise RegistryError("UNSAFE_PATH" if snapshot[-1] != "invalid" else "INVALID_REQUEST",
                             "Registry configuration is unavailable for writing.")
 
-
 def _encoded(value):
     data = (json.dumps(value, ensure_ascii=True, indent=2) + "\n").encode("utf-8")
     if len(data) > _LIMIT:
         raise RegistryError("TOO_LARGE", "Registry document is too large.")
     return data
-
 
 def _write_priority(snapshot, order, hidden):
     path, duplicate = snapshot[4:6]
@@ -376,21 +382,17 @@ def _delete_file(path):
             with winfs._open_regular(path):
                 path.unlink()
 
-
 if winfs._WINDOWS:
     from ctypes import wintypes
-
     _set_file_info = winfs._bind(
         winfs._kernel32, "SetFileInformationByHandle",
-        wintypes.BOOL, wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
-    )
+        wintypes.BOOL, wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
 
 
 def read_pools(paths):
     """Read the public registry snapshot under the shared lock."""
     with _lock(paths):
         return _snapshot(paths)[0]
-
 
 def save_pool(paths, pool_id, config, expected_revision=None):
     """Create or replace one validated pool and return the updated snapshot."""
@@ -408,7 +410,6 @@ def save_pool(paths, pool_id, config, expected_revision=None):
         _ensure_directory(path.parent)
         winfs.atomic_write_bytes(path, data, create_new=status == "missing")
         return _snapshot(paths)[0]
-
 
 def delete_pool(paths, pool_id, expected_revision=None):
     """Hide a native card or remove a custom pool, returning the updated snapshot."""
@@ -436,7 +437,6 @@ def delete_pool(paths, pool_id, expected_revision=None):
 def read_priority(paths):
     """Read priority with the same revision as the pool snapshot."""
     return read_pools(paths)
-
 
 def save_priority(paths, order, expected_revision=None):
     """Reorder visible cards while preserving the positions of absent and hidden cards."""

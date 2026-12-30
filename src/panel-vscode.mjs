@@ -52,6 +52,14 @@ const management = setupManagement(requestHost, {
   cleanupRule: () => callHost('cleanupRule'),
   resetRule: () => callHost('resetRule'),
   dismissReadyBanner: () => ipc.post({ type: 'dismissReadyBanner' }),
+  addNativeCliAccount: (provider, account) => callHost('addNativeCliAccount', { payload: { provider, ...(account ? { account } : {}) } }),
+  saveAlertThresholds: thresholds => callHost('saveAlertThresholds', { payload: { thresholds } }),
+  exportConfigBackup: () => callHost('exportConfigBackup', { payload: {} }),
+  previewConfigRestore: rawText => callHost('previewConfigRestore', { payload: { rawText } }),
+  applyConfigRestore: rawText => callHost('applyConfigRestore', { payload: { rawText } }),
+  checkReleaseUpdate: (force = true) => callHost('checkReleaseUpdate', { payload: { force } }),
+  dismissReleaseUpdate: version => callHost('dismissReleaseUpdate', { payload: { version } }),
+  openReleaseUrl: url => callHost('openReleaseUrl', { payload: { url } }),
 });
 
 ipc.onMessage(data => {
@@ -71,8 +79,14 @@ ipc.onMessage(data => {
   if (data.type === 'aliases') return management.setAliases(data.aliases);
   if (data.type === 'readyBanner') return management.setReadyBanner(data.show);
   if (data.type === 'ruleUpdated') return management.setRuleUpdated(data);
-  if (data.type === 'probeResult') return void resolveCall(data.callId, data.result);
-  if (data.type === 'saveApiResult') return void resolveCall(data.callId, data);
+  if (data.type === 'phase2State') {
+    const wasCall = resolveCall(data.callId, data);
+    management.setPhase2State(data, { silent: wasCall });
+    return;
+  }
+  if (['probeResult', 'saveApiResult', 'backupExported', 'backupPreview', 'backupApplied', 'releaseUrlOpened', 'nativeCliAccountResult'].includes(data.type)) {
+    return void resolveCall(data.callId, data.type === 'probeResult' ? data.result : data);
+  }
   if (data.type === 'pingResults') {
     resolveCall(data.callId, data.results);
     management.setPingResults(data.results);

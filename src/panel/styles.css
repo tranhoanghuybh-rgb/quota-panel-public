@@ -226,6 +226,16 @@ progress::-moz-progress-bar { background: var(--tone, var(--accent)); border-rad
 .qp-advanced-summary { cursor: pointer; min-height: 28px; font-weight: 600; display: flex; align-items: center; }
 .qp-advanced-body { margin-top: 6px; }
 .qp-settings-status:empty { display: none; }
+.qp-settings-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.qp-checkbox-row { display: flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; }
+.qp-checkbox { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.qp-backup-input { resize: vertical; min-height: 76px; font: .85rem/1.4 var(--vscode-editor-font-family, ui-monospace, monospace); }
+.qp-backup-preview[data-tone="ok"] { border-color: color-mix(in srgb, var(--good) 45%, transparent); color: var(--good); }
+.qp-backup-preview[data-tone="error"] { border-color: color-mix(in srgb, var(--bad) 45%, transparent); color: var(--bad); }
+.qp-update-banner-host[hidden], .qp-update-version[hidden] { display: none; }
+.qp-update-banner { margin-top: 2px; min-width: 0; max-width: 100%; }
+.qp-update-banner .qp-form-actions { margin-top: 0; }
+.qp-banner-text { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 
 /* Legacy v1.0.3 panel compatibility selectors */
 header:not(.qp-header), .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }

@@ -361,7 +361,8 @@ def card_rows(snapshot, *, programs=None, slots=(), roots=None):
     entries = [(e["id"], e["pool"], e) for e in snapshot["all_native"]]
     entries.extend((pid, pid, None) for pid, p in pools.items() if p["engine"] == "openai-compatible")
     for card_id, pool_id, entry in entries:
-        row = {k: v for k, v in pools[pool_id].items() if k != "version"}
+        src = _default_pool(pool_id, max_parallel=2) if entry and pool_id in NATIVE_CLI_PROFILES else pools[pool_id]
+        row = {k: v for k, v in src.items() if k != "version"}
         setting = snapshot["cline_settings"].get(card_id) if entry and pool_id == "cline" else None
         if setting:
             row.update({k: setting[k] for k in ("provider", "model", "base_url", "max_parallel")})
@@ -400,8 +401,6 @@ def public_snapshot(snapshot, *, programs=None, slots=(), roots=None):
     rows = [row for row in cards if not row["hidden"]]
     return dict(version=1, revision=snapshot["revision"], order=[r["id"] for r in rows], rows=rows,
                 hidden=[r["id"] for r in cards if r["hidden"]], diagnostics=snapshot["diagnostics"], canWrite=snapshot["canWrite"])
-
-
 def status_snapshot(r, d):
     """Return ordered public cards enriched with CLI, load, and cooldown state."""
     return public_snapshot(load_snapshot(r, d), programs=_programs(r.home), slots=bridge_slots.status_rows(r, d), roots=r)

@@ -96,7 +96,8 @@ import { renderAddAccountPicker } from './panel/add-account-modal.mjs';
 import { renderApiForm } from './panel/api-form.mjs';
 import { renderSettingsTab } from './panel/settings-tab.mjs';
 import {
-  buildPanelViewModel, createRawRuleController, openRenameDialog, openSimpleConfirmDialog,
+  buildPanelViewModel, buildSettingsTabProps, createRawRuleController,
+  isApiEngineAccount, isNativeManagedAccount, openRenameDialog, openSimpleConfirmDialog,
 } from './panel/view-model.mjs';
 
 const els = {
@@ -123,6 +124,8 @@ const ui = {
   rule: null,
   ruleCustomized: false,
   pingResults: null,
+  phase2: { thresholds: null, release: null },
+  settingsStatus: '',
   showReadyBanner: false,
   lastReceived: null,
   latestSequence: 0,
@@ -189,8 +192,13 @@ function openAddModal() {
     container: els.modalDialog,
     t,
     shortcut: ui.shortcut,
-    onChoosePlan: () => {
+    onChoosePlan: async item => {
       dismiss(true);
+      if (item?.id === 'claude' || item?.id === 'gemini') {
+        const res = await ui.extra.addNativeCliAccount?.(item.id);
+        if (els.loginMessage && res?.message) els.loginMessage.textContent = res.message;
+        return;
+      }
       void ui.triggerAddAccount?.();
     },
     onChooseApi: preset => openApiModal(preset, null, true),
@@ -239,11 +247,18 @@ async function reorderAccount(sourceId, targetIndex) {
 
 async function toggleAccountEnabled(acc, nextEnabled) {
   if (!ui.snapshot?.canWrite || !ui.request) return;
-  const res = await ui.request('savePool', ui.snapshot.revision, { pool: { id: acc.id, enabled: nextEnabled }, create: false });
+  const native = isNativeManagedAccount(acc);
+  const res = native
+    ? await ui.request(nextEnabled ? 'restoreCard' : 'deletePool', ui.snapshot.revision, { id: acc.id })
+    : await ui.request('savePool', ui.snapshot.revision, { pool: { id: acc.id, enabled: nextEnabled }, create: false });
   applyRegistryResult(res);
 }
 
 function handleAccountFixOrEdit(acc) {
+  if (isApiEngineAccount(acc)) {
+    openApiModal(getProviderPreset(acc.provider), acc, false);
+    return;
+  }
   if (acc.pool === 'cline' || acc.id === 'cline') {
     void ui.request?.('configureCline', ui.snapshot?.revision, { id: acc.id });
     return;
@@ -252,17 +267,17 @@ function handleAccountFixOrEdit(acc) {
     void ui.triggerAddAccount?.();
     return;
   }
+  if (acc.engine === 'claude' || acc.engine === 'gemini') {
+    void ui.extra.addNativeCliAccount?.(acc.engine, acc.id);
+    return;
+  }
   openApiModal(getProviderPreset(acc.provider), acc, false);
 }
 
 function confirmDialogAction(t, titleKey, bodyKey, action, danger = false) {
   return new Promise(resolve => openSimpleConfirmDialog({
-    dialog: els.confirmDialog,
-    t,
-    titleText: t(titleKey),
-    bodyText: t(bodyKey),
-    confirmText: t('common.confirm'),
-    danger,
+    dialog: els.confirmDialog, t, titleText: t(titleKey), bodyText: t(bodyKey),
+    confirmText: t('common.confirm'), danger,
     onConfirm: async () => resolve(await action?.()),
     onCancel: () => resolve({ ok: false }),
   }));
@@ -271,26 +286,18 @@ function confirmDialogAction(t, titleKey, bodyKey, action, danger = false) {
 function renderActiveTab(panel, vm, t, locale) {
   const enabledCount = vm.enabledCount;
   if (ui.activeTab === 'quota') {
-    renderQuotaTab({
-      container: panel,
-      t,
-      state: {
-        loading: ui.loading,
-        locale,
-        runMode: vm.runMode,
-        antigravity: vm.antigravity,
-        accounts: vm.accounts,
-        dailyCost: vm.dailyCost,
-        showReadyBanner: ui.showReadyBanner,
-      },
-      onAddAccount: openAddModal,
-      onOpenGuide: openQuickGuide,
-      onFixAccount: handleAccountFixOrEdit,
-      onDismissReady: () => {
-        ui.showReadyBanner = false;
-        ui.extra.dismissReadyBanner?.();
-      },
-    });
+  renderQuotaTab({
+    container: panel, t,
+    state: {
+      loading: ui.loading, locale, runMode: vm.runMode, antigravity: vm.antigravity,
+      accounts: vm.accounts, dailyCost: vm.dailyCost, showReadyBanner: ui.showReadyBanner,
+    },
+    onAddAccount: openAddModal, onOpenGuide: openQuickGuide, onFixAccount: handleAccountFixOrEdit,
+    onDismissReady: () => {
+      ui.showReadyBanner = false;
+      ui.extra.dismissReadyBanner?.();
+    },
+  });
     return;
   }
   if (ui.activeTab === 'accounts') {
@@ -309,7 +316,7 @@ function renderActiveTab(panel, vm, t, locale) {
       }),
       onEdit: handleAccountFixOrEdit,
       onDuplicate: acc => {
-        if (['codex', 'cline'].includes(acc.pool) || acc.engine === 'codex' || acc.id === 'cline') return;
+        if (isNativeManagedAccount(acc)) return;
         const ids = (ui.snapshot?.rows || []).map(r => r.id);
         const tpl = duplicatePoolTemplate(acc, ids, { copySuffix: t('accounts.copySuffix') });
         openApiModal(getProviderPreset(tpl.provider), tpl, true);
@@ -328,34 +335,7 @@ function renderActiveTab(panel, vm, t, locale) {
   renderSettingsTab({
     container: panel,
     t,
-    state: {
-      locale,
-      localePreference: ui.localePreference,
-      pingResults: ui.pingResults,
-      ruleCustomized: ui.ruleCustomized,
-    },
-    handlers: {
-      onChangeLocale: pref => {
-        ui.localePreference = pref;
-        renderAll();
-        ui.extra.setLocale?.(pref);
-      },
-      onPing: async () => {
-        const results = await ui.extra.pingWorkers?.();
-        ui.pingResults = Array.isArray(results) ? results : [];
-        return ui.pingResults;
-      },
-      onOpenGuide: openQuickGuide,
-      onCustomizeRule: () => ui.extra.copyAgentPrompt?.('customize_rule'),
-      onResetRule: () => confirmDialogAction(t, 'settings.resetRuleBtn', 'settings.resetRuleConfirm', () => ui.extra.resetRule?.()),
-      onInstallMissingTools: () => ui.extra.copyAgentPrompt?.('install_cli'),
-      onCopyDiagnostics: () => ui.extra.copyDiagnostics?.(),
-      onOpenSupport: ({ mode }) => {
-        if (mode === 'vietqr') coffeeDialog?.showModal?.();
-      },
-      onCleanupRule: () => confirmDialogAction(t, 'settings.cleanupBtn', 'settings.cleanupConfirm', () => ui.extra.cleanupRule?.(), true),
-      onEditRawRule: () => void rawRule.open(),
-    },
+    ...buildSettingsTabProps({ ui, locale, t, renderAll, openQuickGuide, confirmDialogAction, rawRule, coffeeDialog }),
   });
 }
 
@@ -398,6 +378,7 @@ function renderAll() {
     },
     onOpenGuide: openQuickGuide,
     onSelectTab: tab => {
+      if (tab !== 'settings') ui.settingsStatus = '';
       ui.activeTab = tab;
       renderAll();
     },
@@ -501,6 +482,13 @@ export function setupManagement(request, extra = {}) {
     setPingResults(results) {
       ui.pingResults = Array.isArray(results) ? results : [];
       if (ui.activeTab === 'settings') renderAll();
+    },
+    setPhase2State({ thresholds, release } = {}, { silent = false } = {}) {
+      ui.phase2 = {
+        thresholds: thresholds ?? ui.phase2.thresholds,
+        release: release ?? ui.phase2.release,
+      };
+      if (!silent && ui.activeTab === 'settings') renderAll();
     },
     setReadyBanner(show) {
       ui.showReadyBanner = Boolean(show);

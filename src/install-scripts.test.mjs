@@ -200,7 +200,7 @@ test('install.ps1 stays within 115 LOC and is strictly compatible with PowerShel
 
   assert.match(content, /param\s*\(/i);
   assert.match(content, /\[string\]\$VsixPath\s*=\s*''/);
-  assert.match(content, /\[string\]\$Version\s*=\s*'v1\.1\.0'/);
+  assert.match(content, /\[string\]\$Version\s*=\s*'v1\.2\.0'/);
   assert.match(content, /\[string\]\$ExpectedSha256\s*=\s*''/);
   assert.match(content, /\[Net\.ServicePointManager\]::SecurityProtocol\s*=\s*\[Net\.SecurityProtocolType\]::Tls12/);
   assert.match(content, /-UseBasicParsing/);
