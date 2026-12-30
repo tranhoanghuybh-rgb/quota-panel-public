@@ -16,7 +16,7 @@ export function createPlatform({ platform = process.platform, arch = process.arc
   const pathApi = isWindows ? win32 : posix;
   const { join } = pathApi;
   const editors = ['.vscode', '.antigravity', '.antigravity-ide', '.vscode-oss'];
-  const envValue = name => env[Object.keys(env).find(key => key.toUpperCase() === name)];
+  const envValue = name => env[Object.keys(env).find(key => key.toUpperCase() === name.toUpperCase())];
 
   function directories(root) {
     try {
@@ -102,10 +102,15 @@ export function createPlatform({ platform = process.platform, arch = process.arc
 
   function safeEnv() {
     if (!isWindows) {
-      return { ...env, PATH: augmentPosixPath(env, { platform, home: homeDir(), filesystem }) };
+      const cleaned = Object.fromEntries(
+        Object.entries(env).filter(([key]) => !/^PYTHON/i.test(key)),
+      );
+      return { ...cleaned, PATH: augmentPosixPath(env, { platform, home: homeDir(), filesystem }) };
     }
     const allowed = ['SYSTEMROOT', 'WINDIR', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH',
-      'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'TEMP', 'TMP', 'LANG'];
+      'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'TEMP', 'TMP', 'LANG',
+      'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'ComSpec',
+      'npm_config_prefix', 'CLAUDE_BIN_OVERRIDE', 'GEMINI_BIN_OVERRIDE'];
     const selected = allowed.flatMap(name => {
       const value = envValue(name);
       return typeof value === 'string' ? [[name, value]] : [];

@@ -89,11 +89,19 @@ export async function runEditCline({ vscode, snapshot, revision, id, t }) {
   return configureCline(revision, pool, key, origin);
 }
 
-export async function runChooseBrowser({ vscode, isWindows, saved, token, discoverBrowsers, t }) {
-  const supported = isWindows || process.platform === 'linux' || process.platform === 'darwin';
+export async function runChooseBrowser({ vscode, isWindows, saved, token, discoverBrowsers, t, platform = process.platform }) {
+  const supported = isWindows || platform === 'linux' || platform === 'darwin';
   const installed = supported ? await discoverBrowsers() : [];
   if (token?.isCancellationRequested) return {};
-  if (!installed.length) return { message: tr(t, 'dialog.noBrowser', {}, 'Không tìm thấy trình duyệt được hỗ trợ trên máy này.') };
+  if (!installed.length) {
+    if (!isWindows && platform === 'linux') {
+      return {
+        browser: { id: 'copy-link', name: tr(t, 'dialog.copyLinkBrowser', {}, 'Sao chép liên kết đăng nhập'), command: [], firefox: false, profiles: [] },
+        browserArgs: [],
+      };
+    }
+    return { message: tr(t, 'dialog.noBrowser', {}, 'Không tìm thấy trình duyệt được hỗ trợ trên máy này.') };
+  }
   const remembered = installed.find(b => b.id === saved?.browser);
   const browserOpts = remembered ? [remembered, ...installed.filter(b => b !== remembered)] : installed;
   const choice = await vscode.window.showQuickPick(

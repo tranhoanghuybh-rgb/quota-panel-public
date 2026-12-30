@@ -1,19 +1,13 @@
 """Shared native bridge leases. All slot mutations hold the scheduler lock."""
 from contextlib import contextmanager
-import fcntl
-import json
-import os
+import fcntl, json, os, re, secrets, shutil, stat, sys, time
 from pathlib import Path
-import re
-import secrets
-import sys
-import time
 
 import bridge_platform
 from bridge_pools import _sibling, card_rows, load_snapshot
-from bridge_state import atomic, read
+from bridge_state import atomic, read, state_root
 
-ROOT = Path.home() / ".local/state/agent-bridge"
+ROOT = state_root()
 SLOTS = ROOT / "slots"
 NATIVE_LIMITS = {"codex": 4, "cline": 2}
 
@@ -38,23 +32,32 @@ def alive(process):
     return identity(process[0]) == process
 
 
+def _remove_slot_dir(slot):
+    if slot.is_symlink() or not slot.is_dir():
+        return
+    fd = os.open(slot, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for name in os.listdir(fd):
+            if stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+                shutil.rmtree(slot / name)
+            else:
+                os.unlink(name, dir_fd=fd)
+    finally:
+        os.close(fd)
+    slot.rmdir()
+
+
 def reap(resource):
     busy = set()
     for slot in (SLOTS / resource).glob("[0-9]*"):
         if not slot.name.isdecimal():
             continue
-        owner_file = slot / "owner.json"
         try:
-            owner = read(owner_file)
-        except FileNotFoundError:
-            # Creation and registration share this lock, so an empty slot is abandoned.
-            slot.rmdir()
-            continue
-        if owner["boot"] == bridge_platform.boot_id() and any(alive(p) for p in [owner["owner"], *owner["children"]]):
-            busy.add(int(slot.name))
-        else:
-            owner_file.unlink()
-            slot.rmdir()
+            owner = read(slot / "owner.json")
+            live = owner["boot"] == bridge_platform.boot_id() and any(alive(p) for p in [owner["owner"], *owner["children"]])
+        except (FileNotFoundError, ValueError, KeyError, TypeError):
+            live = False
+        busy.add(int(slot.name)) if live else _remove_slot_dir(slot)
     return busy
 
 
@@ -65,12 +68,9 @@ def capacities(snapshot):
 
 
 def pool(resource):
-    if re.fullmatch(r"codex-acc[1-9][0-9]*", resource):
-        return "codex"
-    if resource == "cline":
-        return "cline"
-    if re.fullmatch(r"api-[a-z0-9][a-z0-9-]*", resource):
-        return resource[4:]
+    if re.fullmatch(r"codex-acc[1-9][0-9]*", resource): return "codex"
+    if resource == "cline": return "cline"
+    if re.fullmatch(r"api-[a-z0-9][a-z0-9-]*", resource): return resource[4:]
     raise ValueError("invalid slot resource")
 
 
@@ -231,8 +231,7 @@ def release(lease, run, seq, pid, attempt=None):
             timing = read(attempt / "slot.json")
             timing["released_at"] = time.monotonic()
             atomic(attempt / "slot.json", timing)
-        path.unlink()
-        path.parent.rmdir()
+        _remove_slot_dir(path.parent)
 
 
 def deadline_for(duration):

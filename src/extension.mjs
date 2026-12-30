@@ -112,7 +112,7 @@ export function activate(context, {
       installBridge: async () => { autoInstalling = true; try { return await installer.installBridge(); } finally { autoInstalling = false; } },
     },
     onAutoInstallComplete: async outcome => {
-      if (!webview || stopped || !['installed', 'upgraded', 'up_to_date'].includes(outcome?.action)) return;
+      if (stopped || !['installed', 'upgraded', 'up_to_date'].includes(outcome?.action)) return;
       if (isWindows) void postWindowsBridgeStatus(webview, outcome.status, outcome.action !== 'up_to_date');
       else {
         lastBridgeStatus = outcome.status ?? await installer.bridgeStatus();
@@ -125,7 +125,7 @@ export function activate(context, {
     onLocaleChanged: () => { status.name = tr('app.title'); if (activeView) activeView.title = tr('app.title'); refreshStatusBar(); },
     onRuleChanged: refreshStatusBar,
     onNativeCliClosed: ({ hasAuth, panel }) => refreshAfterMutation(hasAuth ? panel : null),
-    onSnapshotUpdated: async next => { registryMutationSequence = ++sequence; setSnapshot(next); await refreshAfterMutation(); },
+    onSnapshotUpdated: async next => { registryMutationSequence = ++sequence; invalidateBalance(); setSnapshot(next); await refreshAfterMutation(); },
     readRuleAction: () => (isWindows ? executeWindowsAction('readRule', null, {}) : readRule()),
     saveRuleAction: (rev, text) => (isWindows ? executeWindowsAction('saveRule', rev, { text }) : saveRule(rev, text)),
     setRuleEnabledAction: (rev, enabled) => (isWindows ? executeWindowsAction('setRuleEnabled', rev, { enabled }) : setRuleEnabled(rev, enabled)),
@@ -217,7 +217,7 @@ export function activate(context, {
 
   function setSnapshot(registry) {
     const hasBalanceCard = (registry?.canReadBalance || registry?.canWrite) &&
-      registry.rows.some(row => row.metricKind === 'deepseekBalance');
+      registry.rows.some(row => row.metricKind === 'deepseekBalance' || row.metricKind === 'openrouterBalance' || row.provider === 'openrouter');
     if ((!isWindows && registry?.revision !== snapshot?.revision) || !hasBalanceCard) invalidateBalance();
     snapshot = registry;
     snapshotSequence = ++sequence;
@@ -252,8 +252,8 @@ export function activate(context, {
       lastBridgeStatus = state;
       refreshStatusBar();
     }
-    await panel.postMessage({ ...state, type: 'bridgeStatus', sequence: request });
-    if (activeView?.webview !== panel || stopped || request !== bridgeStatusSequence) return;
+    await panel?.postMessage({ ...state, type: 'bridgeStatus', sequence: request });
+    if ((panel && activeView?.webview !== panel) || stopped || request !== bridgeStatusSequence) return;
     await refreshWindowsSnapshot();
   }
 
@@ -417,11 +417,9 @@ export function activate(context, {
     ...(typeof context.secrets?.onDidChange === 'function' ? [
       context.secrets.onDidChange(({ key }) => {
         if (stopped) return;
-        if (isWindows && key === deepSeekSecret) {
-          ++generation;
-          invalidateBalance();
-          updateBalance();
-        }
+        if (isWindows && key === deepSeekSecret) ++generation;
+        invalidateBalance();
+        updateBalance();
         void syncCredentials(true);
       }),
     ] : []),
@@ -516,8 +514,7 @@ export function activate(context, {
             const response = respond({ status: 'ok', result, sequence: ackSequence });
             if (registryChanged) {
               registryMutationSequence = ackSequence;
-              if ((type === 'savePool' && payload.pool.id === 'deepseek-official') ||
-                  (type === 'deletePool' && payload.id === 'deepseek-official')) invalidateBalance();
+              if (type === 'savePool' || type === 'deletePool') invalidateBalance();
               setSnapshot(result);
             }
             if (['readRule', 'saveRule', 'setRuleEnabled'].includes(type)) {
@@ -563,6 +560,7 @@ export function activate(context, {
     }),
   );
 
+  if (isWindows) void postWindowsBridgeStatus(null);
   void extended.runAutoInstall();
   void extended.checkReleaseOnStartup(() => webview);
   update();

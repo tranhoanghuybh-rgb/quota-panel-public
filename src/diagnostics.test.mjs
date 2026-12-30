@@ -75,6 +75,70 @@ describe('scrubPathsAndSecrets (SET-02-AC01)', () => {
     assert.equal(scrubbed.includes('dana'), false);
     assert.match(scrubbed, /~\\\\\.codex/);
   });
+
+  it('scrubs JSON-escaped and unescaped Unicode multi-word Windows paths via both exact homeDir and WIN_HOME_RE', () => {
+    const unicodeHome = ['C:', '\\Us', 'ers\\', 'Nguyễn Văn Mẫu'].join('');
+    const jsonPayload = JSON.stringify({
+      config: `${unicodeHome}\\.config\\agent-bridge`,
+      home: unicodeHome,
+    });
+    const unescaped = `Path: ${unicodeHome}\\.config\\agent-bridge\nSlash: C:/Users/Nguyễn Văn Mẫu/.config/agent-bridge`;
+
+    const viaExact = scrubPathsAndSecrets(jsonPayload, { homeDir: unicodeHome });
+    assert.equal(viaExact.includes('Nguyễn'), false);
+    assert.equal(viaExact.includes('Văn'), false);
+    assert.equal(viaExact.includes('Mẫu'), false);
+    assert.equal(viaExact.includes('uyễn'), false);
+    assert.equal(viaExact.includes('"~\\\\.config\\\\agent-bridge"'), true);
+    assert.equal(viaExact.includes('"home":"~"'), true);
+
+    const viaRegex = scrubPathsAndSecrets(`${jsonPayload}\n${unescaped}`, { homeDir: '/home/example' });
+    assert.equal(viaRegex.includes('Nguyễn'), false);
+    assert.equal(viaRegex.includes('Văn'), false);
+    assert.equal(viaRegex.includes('Mẫu'), false);
+    assert.equal(viaRegex.includes('uyễn'), false);
+    assert.equal(viaRegex.includes('"~\\\\.config\\\\agent-bridge"'), true);
+    assert.equal(viaRegex.includes('"home":"~"'), true);
+    assert.equal(viaRegex.includes('~\\.config\\agent-bridge'), true);
+    assert.equal(viaRegex.includes('~/.config/agent-bridge'), true);
+  });
+
+  it('scrubs custom/short JSON secret fields and env assignments without breaking non-secret fields', () => {
+    const raw = [
+      '{"api_key":"custom_secret_token_999","apiKey":"short_k1"}',
+      '{"refresh_token":"rt_secret_999","access_token":"at_secret_888"}',
+      '{"client_secret":"cs_secret_777","secret":"s123"}',
+      '{"max_tokens":16,"key_env":"DEEPSEEK_API_KEY","api_key":""}',
+      'DEEPSEEK_API_KEY=sk-secret-abc',
+      'OPENAI_API_KEY=custom_env_secret_12345',
+      'CUSTOM_SVC_API_KEY=k_short MY_APP_TOKEN=tok_short OAUTH_SECRET=sec_short',
+    ].join('\n');
+
+    const scrubbed = scrubPathsAndSecrets(raw, { homeDir: '/home/example' });
+    for (const secret of [
+      'custom_secret_token_999',
+      'short_k1',
+      'rt_secret_999',
+      'at_secret_888',
+      'cs_secret_777',
+      's123',
+      'sk-secret-abc',
+      'custom_env_secret_12345',
+      'k_short',
+      'tok_short',
+      'sec_short',
+    ]) {
+      assert.equal(scrubbed.includes(secret), false, `secret leaked: ${secret}`);
+    }
+
+    assert.equal(scrubbed.includes('{"api_key":"[REDACTED]","apiKey":"[REDACTED]"}'), true);
+    assert.equal(scrubbed.includes('{"refresh_token":"[REDACTED]","access_token":"[REDACTED]"}'), true);
+    assert.equal(scrubbed.includes('{"client_secret":"[REDACTED]","secret":"[REDACTED]"}'), true);
+    assert.equal(scrubbed.includes('{"max_tokens":16,"key_env":"DEEPSEEK_API_KEY","api_key":""}'), true);
+    assert.equal(scrubbed.includes('DEEPSEEK_API_KEY=[REDACTED]'), true);
+    assert.equal(scrubbed.includes('OPENAI_API_KEY=[REDACTED]'), true);
+    assert.equal(scrubbed.includes('CUSTOM_SVC_API_KEY=[REDACTED] MY_APP_TOKEN=[REDACTED] OAUTH_SECRET=[REDACTED]'), true);
+  });
 });
 
 describe('buildSafeDiagnostics (SET-02-AC01)', () => {
@@ -148,6 +212,22 @@ describe('buildSafeDiagnostics (SET-02-AC01)', () => {
     assert.match(report, /- Bridge: unknown/);
     assert.match(report, /- Rule State: unknown/);
     assert.match(report, /\(none\)/);
+  });
+
+  it('scrubs long scalar reasons BEFORE 120-char truncation so offset secrets/paths never leak', () => {
+    const secret = 'tok_enterprise_long_reason_secret_9876543210';
+    const report = buildSafeDiagnostics({
+      version: '1.1.0',
+      bridgeStatus: {
+        installed: true,
+        state: 'error',
+        reason: `${'x'.repeat(105)} C:\\Users\\Nguyễn Văn Mẫu\\.config ${secret}`,
+      },
+      extraSecrets: [secret],
+    });
+    assert.equal(report.includes('Nguyễn'), false);
+    assert.equal(report.includes('Văn'), false);
+    assert.equal(report.includes('tok_enterprise'), false);
   });
 });
 

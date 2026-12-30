@@ -121,7 +121,8 @@ function buildEntries(accounts, snapshot, aliases, quota) {
   const entries = accountList
     .filter(acc => {
       const id = typeof acc.id === 'string' && acc.id ? acc.id : acc.engine;
-      return typeof id === 'string' && id && id !== 'antigravity' && !hidden.has(id) && acc.enabled !== false;
+      return typeof id === 'string' && id && id !== 'antigravity' && !hidden.has(id)
+        && acc.enabled !== false && !isPhantomDefaultRow({ ...acc, id }, phantomCtx);
     })
     .map(acc => {
       const id = typeof acc.id === 'string' && acc.id ? acc.id : acc.engine;

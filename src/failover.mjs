@@ -53,6 +53,20 @@ function isQuotaExhausted(account) {
   return account.quota.some(win => Number.isFinite(win?.usedPercent) && win.usedPercent >= 100);
 }
 
+function hasValidQuota(account) {
+  return Array.isArray(account?.quota)
+    && account.quota.some(w => Number.isFinite(w?.usedPercent) && w.usedPercent >= 0 && w.usedPercent <= 100);
+}
+
+function resolveAccountStatus(runtime, row) {
+  if (runtime && runtime.status === null && hasValidQuota(runtime)) {
+    const eng = String(runtime.engine ?? row?.engine ?? '').toLowerCase();
+    const pool = String(runtime.pool ?? row?.pool ?? '').toLowerCase();
+    if (eng === 'codex' || pool === 'codex' || /^codex[1-9]\d*$/.test(eng)) return 'READY';
+  }
+  return String(runtime?.status ?? row?.status ?? 'UNKNOWN').toUpperCase();
+}
+
 function resolveOrderedAccounts(accounts, snapshot, aliases) {
   const accountList = Array.isArray(accounts) ? accounts.filter(acc => acc && typeof acc === 'object') : [];
   const enabledRows = orderEnabledRows(snapshot);
@@ -62,7 +76,7 @@ function resolveOrderedAccounts(accounts, snapshot, aliases) {
       return {
         id: row.id,
         name: resolveDisplayName(row.id, row.name ?? runtime?.name ?? row.id, aliases),
-        status: String(runtime?.status ?? row.status ?? 'UNKNOWN').toUpperCase(),
+        status: resolveAccountStatus(runtime, row),
         exhausted: isQuotaExhausted(runtime ?? row),
       };
     });
@@ -77,7 +91,7 @@ function resolveOrderedAccounts(accounts, snapshot, aliases) {
       return {
         id,
         name: resolveDisplayName(id, acc.name ?? id, aliases),
-        status: String(acc.status ?? 'UNKNOWN').toUpperCase(),
+        status: resolveAccountStatus(acc, null),
         exhausted: isQuotaExhausted(acc),
       };
     });

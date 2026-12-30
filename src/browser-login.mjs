@@ -7,6 +7,7 @@ import { homeDir, pathApi } from './platform.mjs';
 import { augmentPosixPath } from './platform-paths.mjs';
 
 const authorizePrefix = 'https://auth.openai.com/oauth/authorize?';
+const WINDOWS_LOGIN_ARGS = ['-c', 'cli_auth_credentials_store="file"', 'login'];
 const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 
 export function isValidOpenAiAuthUrl(raw) {
@@ -31,7 +32,7 @@ function killWindowsTree(child) {
 }
 
 function runWindowsBrowserLogin(binary, directory, browserArgs, signal) {
-  const cli = spawn(binary.command, [...binary.args, 'login'], {
+  const cli = spawn(binary.command, [...binary.args, ...WINDOWS_LOGIN_ARGS], {
     shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, CODEX_HOME: directory, BROWSER: pathApi.join(directory, 'no-browser') },
   });
@@ -112,7 +113,7 @@ export async function createWindowsBrowserLogin(binary, home = homeDir()) {
     options: {
       name: 'Đăng nhập Codex',
       shellPath: binary.command,
-      shellArgs: [...binary.args, 'login'],
+      shellArgs: [...binary.args, ...WINDOWS_LOGIN_ARGS],
       env: { CODEX_HOME: directory, BROWSER: null },
       isTransient: true,
     },

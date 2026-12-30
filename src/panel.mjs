@@ -190,12 +190,12 @@ function openAddModal() {
   openDialogElement(els.modalDialog);
 }
 
-function reportActionFailure(res, isRule = false) {
+function reportActionFailure(res, isRule = false, { autoReloadRule = true } = {}) {
   if (!res || ['ok', 'cancelled', 'superseded'].includes(res.status)) return;
   const { t } = getTranslator();
   const isConflict = res.status === 'conflict';
   if (els.loginMessage) els.loginMessage.textContent = isConflict ? t('error.conflict') : (res.message || t('error.unknown'));
-  if (isConflict) { if (isRule) void loadRuleState(); else ui.extra.requestRefresh?.(); }
+  if (isConflict) { if (isRule) { if (autoReloadRule) void loadRuleState(); } else ui.extra.requestRefresh?.(); }
   renderAll();
 }
 
@@ -212,14 +212,17 @@ function applyRegistryResult(res) {
 
 async function reorderAccount(sourceId, targetIndex) {
   if (!ui.snapshot?.canWrite || !ui.request) return;
+  const rowIds = new Set((ui.snapshot.rows || []).map(r => r.id));
+  if (!rowIds.has(sourceId)) return;
   const vm = buildPanelViewModel(ui);
   const visibleIds = vm.accounts.map(a => a.id);
   const from = visibleIds.indexOf(sourceId);
   if (from < 0 || targetIndex < 0 || targetIndex >= visibleIds.length || from === targetIndex) return;
   visibleIds.splice(from, 1);
   visibleIds.splice(targetIndex, 0, sourceId);
-  const hiddenIds = (ui.snapshot.order || []).filter(id => !visibleIds.includes(id));
-  const res = await ui.request('savePriority', ui.snapshot.revision, { order: [...visibleIds, ...hiddenIds] });
+  const kept = visibleIds.filter(id => rowIds.has(id));
+  const rest = [...(ui.snapshot.order || []), ...rowIds].filter((id, i, arr) => rowIds.has(id) && !kept.includes(id) && arr.indexOf(id) === i);
+  const res = await ui.request('savePriority', ui.snapshot.revision, { order: [...kept, ...rest] });
   applyRegistryResult(res);
 }
 
@@ -294,7 +297,7 @@ function renderActiveTab(panel, vm, t, locale) {
       onDismissToolsBanner: () => { ui.toolsBannerDismissed = true; ui.extra.dismissToolsBanner?.(); renderAll(); },
       state: {
         accounts: vm.accounts, hidden: vm.hidden, missingTools: ui.missingTools,
-        toolsBannerDismissed: ui.toolsBannerDismissed, readOnly: ui.snapshot?.canWrite === false, aliases: ui.aliases,
+        toolsBannerDismissed: ui.toolsBannerDismissed, readOnly: ui.snapshot?.canWrite === false || !ui.request, aliases: ui.aliases,
       },
       onAddAccount: openAddModal, onReorder: reorderAccount, onToggleEnabled: toggleAccountEnabled,
       onRename: acc => openRenameDialog({ dialog: els.modalDialog, t, currentName: acc.displayName, onSave: alias => ui.extra.setAlias?.(acc.id, alias) }),
@@ -329,7 +332,7 @@ const rawRule = createRawRuleController({
   setRule: next => { ui.rule = next; ui.ruleCustomized = true; },
   getTranslator, loadRuleState,
   requestRuleSave: (rev, text) => ui.request?.('saveRule', rev, { text }),
-  onFailure: res => reportActionFailure(res, true),
+  onFailure: res => reportActionFailure(res, true, { autoReloadRule: false }),
   onSaved: () => renderAll(),
 });
 
@@ -464,7 +467,6 @@ export function setupManagement(request, extra = {}) {
       if (preference) ui.localePreference = preference;
       if (locale) ui.hostLocale = locale;
       if (shortcut) ui.shortcut = shortcut;
-      ui.settingsStatus = '';
       renderAll();
     },
     setAliases(next) {

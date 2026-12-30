@@ -13,7 +13,13 @@ import sys
 import tempfile
 import uuid
 
-ROOT = Path.home() / ".local/state/agent-bridge/projects"
+def state_root(home=None):
+    xdg = os.environ.get("XDG_STATE_HOME", "")
+    base = Path(xdg) if xdg.startswith("/") and "\x00" not in xdg else (Path.home() if home is None else Path(home)) / ".local/state"
+    return base / "agent-bridge"
+
+
+ROOT = state_root() / "projects"
 FIELDS = ("turns", "in_tok", "cached_tok", "out_tok", "reason_tok")
 HEADER = ("timestamp", "account", "role", "model", "thinking", *FIELDS)
 

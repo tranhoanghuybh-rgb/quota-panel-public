@@ -3,26 +3,11 @@
 from contextlib import suppress
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-import fcntl
-import grp
-import hashlib
+import fcntl, grp, hashlib, importlib.util, json, os, pwd, re, secrets, shutil, signal, ssl, stat, subprocess, sys, unicodedata
 from http.client import HTTPSConnection, HTTPException
-import importlib.util
 from ipaddress import IPv6Address
-import json
-import secrets
-import os
 from pathlib import Path
-import pwd
-import re
-import shutil
-import signal
-import ssl
-import stat
-import subprocess
-import sys
 from threading import Timer
-import unicodedata
 from urllib.parse import unquote, urlsplit
 
 
@@ -443,6 +428,17 @@ def _strict_json(raw):
     return json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=reject_constant)
 
 
+def _state_base(home):
+    xdg = os.environ.get("XDG_STATE_HOME", "")
+    if xdg.startswith("/") and "\x00" not in xdg and Path(home) == Path.home():
+        base = Path(xdg)
+        try:
+            return Path(home), (*base.relative_to(home).parts, "agent-bridge")
+        except ValueError:
+            return base, ("agent-bridge",)
+    return Path(home), (".local", "state", "agent-bridge")
+
+
 def _open_dir(home, parts, private=False):
     fd = os.open(home, DIR_FLAGS)
     try:
@@ -582,7 +578,7 @@ def _read_snapshot(home, pools_fd, *, capabilities=False):
 
     state_fd = None
     try:
-        state_fd = _open_dir(home, (".local", "state", "agent-bridge"))
+        state_fd = _open_dir(*_state_base(home))
         status, raw = _read_file(state_fd, "priority.json")
     except FileNotFoundError:
         status, raw = "missing", b""
@@ -643,7 +639,10 @@ def _with_snapshot_lock(home, read, lock):
                 break
         try:
             fcntl.flock(fd, lock)
-            current = _open_dir(home, parts, private=True)
+            try:
+                current = _open_dir(home, parts, private=True)
+            except FileNotFoundError:
+                continue
             try:
                 if not os.path.samestat(os.fstat(fd), os.fstat(current)):
                     continue
@@ -651,8 +650,6 @@ def _with_snapshot_lock(home, read, lock):
                 break
             finally:
                 os.close(current)
-        except FileNotFoundError:
-            continue
         finally:
             os.close(fd)
     return snapshot
@@ -903,18 +900,20 @@ def _write_capabilities(state_fd, table):
 def load_capabilities(home=None):
     """Load status entries and static candidate routes without an inference call."""
     home = Path.home() if home is None else Path(home)
-    parts = (".local", "state", "agent-bridge")
+    s_base, parts = _state_base(home)
 
     def read(pools_fd):
         snapshot = _read_snapshot(home, pools_fd, capabilities=True)
+        if s_base != home:
+            s_base.mkdir(mode=0o700, parents=True, exist_ok=True)
         for index, part in enumerate(parts):
-            parent_fd = _open_dir(home, parts[:index])
+            parent_fd = _open_dir(s_base, parts[:index])
             try:
                 with suppress(FileExistsError):
                     os.mkdir(part, 0o700, dir_fd=parent_fd)
             finally:
                 os.close(parent_fd)
-        state_fd = _open_dir(home, parts)
+        state_fd = _open_dir(s_base, parts)
         try:
             fcntl.flock(state_fd, fcntl.LOCK_EX)
             api_auth = {pid: _api_auth_present(home, p) for pid, p in snapshot["pools"].items() if p["engine"] == "openai-compatible"}

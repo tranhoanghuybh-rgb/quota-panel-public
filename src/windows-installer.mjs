@@ -70,14 +70,14 @@ async function verifyPayload(dir, digest, arch, allowLegacy = false) {
   const bytes = await regular(join(dir, 'manifest.json'));
   if (sha256(bytes) !== digest) throw new Error('Unexpected manifest digest');
   const manifest = JSON.parse(bytes);
-  if (manifest.arch !== arch) return null;
   if (manifest.runtime === null) {
-    if (!verifyWindowsManifest(dir, manifest, { expectedDigest: digest, expectedArch: arch, allowLegacy }).ok) {
+    if (!Object.hasOwn(architectures, manifest.arch)) return null;
+    if (!verifyWindowsManifest(dir, manifest, { expectedDigest: digest, expectedArch: manifest.arch, allowLegacy }).ok) {
       throw new Error('Invalid Windows payload');
     }
     return manifest;
   }
-
+  if (manifest.arch !== arch) return null;
   // The shared verifier handles the flat application payload. Validate the
   // pinned runtime tree separately and pass only application entries to it.
   const { runtime, files, ...metadata } = manifest;
@@ -283,8 +283,8 @@ export function createWindowsInstaller({
         return failure(manifest.runtime ? 'INTEGRITY' : 'PYTHON_MISSING', message, previous);
       }
       // Setup owns the Windows transaction, including the rule and existing configuration.
-      const result = await runPython(python, [...pythonFlags, join(payloadDir, 'setup.py'), 'install'],
-        payloadDir, env, 60_000);
+      const result = await runPython(python, [...pythonFlags, join(payloadDir, 'setup.py'),
+        previous.state === 'damaged' ? 'repair' : 'install'], payloadDir, env, 60_000);
       const after = await readStatus();
       let data;
       try { data = JSON.parse(result.output); } catch { /* Never expose child output. */ }

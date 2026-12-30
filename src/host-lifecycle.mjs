@@ -1,6 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFile, rm } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { setAlias } from './aliases.mjs';
 import { createAutoInstaller } from './auto-install.mjs';
 import { checkDuplicateCodexLogin } from './duplicate-guard.mjs';
@@ -8,81 +7,21 @@ import { createFailoverTracker } from './failover.mjs';
 import { classifyWorkspaceState, hasExistingUserConfig } from './first-run.mjs';
 import { createOpenRouterBalanceReader, OPENROUTER_ORIGIN } from './openrouter.mjs';
 import { readFallbackKeyFile } from './host-credentials.mjs';
+import { buildPoolSchema, pingNativeRow, resolveHostPaths } from './host-lifecycle-helpers.mjs';
 import { createPhase2HostController, LOCALE_KEY } from './host-phase2.mjs';
 import { discoverAuthedNativeCliProfiles } from './native-cli-launch.mjs';
 import { applyManualToggle, normalizeOrchPrefs, reconcileOrchestratorState } from './orch-state.mjs';
-import { generatePoolId } from './providers/catalog.mjs';
 import { applyRuleUpgrade, sha256Text } from './rule-upgrade.mjs';
 import { cleanupPlaybookSkill, deployPlaybookSkill } from './skill-deploy.mjs';
 import { cleanupManagedRule } from './uninstall-cleanup.mjs';
 
+export { buildPoolSchema, pingNativeRow, resolveHostPaths };
 export const ORCH_PREFS_KEY = 'quota-panel.orchPrefs';
 export const HAD_ACCOUNTS_KEY = 'quota-panel.hadConfiguredAccounts';
 const OPENROUTER_RE = /^https:\/\/openrouter\.ai(?:\/|$)/i;
+const phase2CallStore = new AsyncLocalStorage();
 
 const isOpenRouterRow = row => row?.provider === 'openrouter' || OPENROUTER_RE.test(String(row?.base_url ?? ''));
-
-export function buildPoolSchema(raw, norm, create, existingIds) {
-  const provider = typeof raw?.provider === 'string' && raw.provider.trim() ? raw.provider.trim().toLowerCase() : 'custom';
-  const rawId = typeof raw?.id === 'string' ? raw.id.trim() : '';
-  const id = (!create && rawId) || rawId || generatePoolId(provider, existingIds);
-  const p = Number(raw?.max_parallel ?? raw?.maxParallel ?? 4);
-  return {
-    version: 1, id, name: String(raw?.name ?? id).trim() || id, engine: 'openai-compatible', provider,
-    model: typeof raw?.model === 'string' && raw.model.trim() ? raw.model.trim() : null,
-    base_url: norm.baseUrl, key_env: null,
-    max_parallel: Number.isInteger(p) && p >= 1 && p <= 64 ? p : 4, enabled: raw?.enabled !== false,
-  };
-}
-
-export function pingNativeRow(row, accounts, t) {
-  const target = String(row.id || '').toLowerCase();
-  const hit = (accounts || []).find(a => String(a?.id ?? a?.engine ?? '').toLowerCase() === target);
-  if (!hit) {
-    return {
-      ok: false, latencyMs: 1, status: 'error', errorCode: 'AUTH',
-      message: typeof t === 'function' ? t('accounts.statusNeedsLogin') : 'Not connected',
-    };
-  }
-  const st = String(hit.status || '').toUpperCase();
-  if (st === 'READY' || st === 'BUSY') return { ok: true, latencyMs: 1, status: 'ok', message: 'PONG' };
-  if (st === 'COOLDOWN') {
-    return {
-      ok: false, latencyMs: 1, status: 'resting', errorCode: 'RATE_LIMIT',
-      message: typeof t === 'function' ? t('error.429') : 'Resting',
-    };
-  }
-  const fallback = st === 'LOGIN_REQUIRED' || st === 'UNAUTHORIZED'
-    ? (typeof t === 'function' ? t('accounts.statusNeedsLogin') : 'Sign-in needed')
-    : (typeof t === 'function' ? t('accounts.statusError') : (st || 'Unavailable'));
-  return { ok: false, latencyMs: 1, status: 'error', errorCode: 'AUTH', message: fallback };
-}
-
-export function resolveHostPaths(platform, extensionPath) {
-  const isWin = Boolean(platform?.isWindows);
-  const home = typeof platform?.homeDir === 'function' ? platform.homeDir() : homedir();
-  const cfgDir = typeof platform?.configDir === 'function' ? platform.configDir() : join(home, '.config', 'agent-bridge');
-  const activeRule = typeof platform?.ruleActivePath === 'function'
-    ? platform.ruleActivePath()
-    : join(home, '.gemini', 'config', 'rules', 'worker-orchestrator.md');
-  const disabledRule = typeof platform?.ruleDisabledPath === 'function'
-    ? platform.ruleDisabledPath()
-    : join(cfgDir, 'rule.disabled.md');
-  const res = join(extensionPath, 'resources', 'worker-orchestrator');
-  return {
-    home, cfgDir, activeRule, disabledRule,
-    aliasesFile: join(cfgDir, 'aliases.json'),
-    aliasesLock: join(cfgDir, '.aliases.lock'),
-    ruleReceipt: join(cfgDir, 'rule-receipt.json'),
-    ruleLock: join(cfgDir, '.rule.lock'),
-    skillTarget: join(home, '.gemini', 'config', 'skills', 'worker-orchestrator-playbook', 'SKILL.md'),
-    skillReceipt: join(cfgDir, 'skill-receipt.json'),
-    skillLock: join(cfgDir, '.skill.lock'),
-    legacySkillDir: join(home, '.gemini', 'config', 'skills', 'worker-orchestrator'),
-    bundledRule: join(res, isWin ? 'windows' : 'rule', 'worker-orchestrator.md'),
-    bundledSkill: join(res, isWin ? 'windows' : join('skill', 'worker-orchestrator-playbook'), 'SKILL.md'),
-  };
-}
 
 export async function readBundledRuleText(ctx) {
   const text = await readFile(ctx.paths.bundledRule, 'utf8').catch(() => null);
@@ -138,6 +77,7 @@ export async function reconcileOrchestratorLifecycle(ctx, panel) {
   const rule = await ctx.readRuleAction().catch(() => null);
   if (!rule || (rule.state !== 'enabled' && rule.state !== 'disabled')) return null;
   ctx.ruleState = rule.state;
+  if (ws.mode === 'degraded_offline') return { action: 'noop', rule, showReadyBanner: false };
   const prefs = normalizeOrchPrefs(store.get(ORCH_PREFS_KEY));
   const res = reconcileOrchestratorState({
     enabledExternalCount: ws.enabledExternalCount,
@@ -216,7 +156,7 @@ export function createOpenRouterTracker(secretStore, { cfgDir = null, isWindows 
 
 export async function cleanupManagedRuleAndSkill(ctx) {
   await readBundledRuleText(ctx);
-  await cleanupManagedRule({
+  const ruleRes = await cleanupManagedRule({
     activePath: ctx.paths.activeRule, disabledPath: ctx.paths.disabledRule,
     receiptPath: ctx.paths.ruleReceipt, lockPath: ctx.paths.ruleLock,
     knownManagedHashes: ctx.bundledRuleHash ? [ctx.bundledRuleHash] : [],
@@ -224,6 +164,7 @@ export async function cleanupManagedRuleAndSkill(ctx) {
   await cleanupPlaybookSkill({
     targetPath: ctx.paths.skillTarget, receiptPath: ctx.paths.skillReceipt, lockPath: ctx.paths.skillLock,
   }).catch(() => null);
+  return ruleRes;
 }
 
 export function listNativeCliProfilesLifecycle(ctx) {
@@ -242,44 +183,46 @@ export function initPhase2Lifecycle(ctx, getLocaleInfo) {
     onNativeCliClosed: opts => ctx.onNativeCliClosed?.(opts),
     savePoolAction: async (rev, pool, opts) => {
       const next = await ctx.savePoolAction?.(rev, pool, opts);
-      if (next) ctx.pendingRestoredSnapshot = next;
+      const state = phase2CallStore.getStore();
+      if (next && state) state.restoredSnapshot = next;
       return next;
     },
     savePriorityAction: async (rev, order) => {
       const next = await ctx.savePriorityAction?.(rev, order);
-      if (next) ctx.pendingRestoredSnapshot = next;
+      const state = phase2CallStore.getStore();
+      if (next && state) state.restoredSnapshot = next;
       return next;
     },
     setAliasAction: async (cardId, next) => {
       ctx.aliases = await setAlias(ctx.paths.aliasesFile, ctx.paths.aliasesLock, cardId, next, { platform: ctx.platformName });
-      ctx.pendingAliasesChanged = true;
+      const state = phase2CallStore.getStore();
+      if (state) state.aliasesChanged = true;
     },
     setLocaleAction: async pref => {
       await ctx.context.globalState?.update?.(LOCALE_KEY, pref);
       const info = getLocaleInfo(ctx);
       ctx.failover = createFailoverTracker({ locale: info.locale });
-      ctx.pendingLocaleInfo = info;
+      const state = phase2CallStore.getStore();
+      if (state) state.localeInfo = info;
     },
   });
 }
 
 export async function delegatePhase2Lifecycle(ctx, msg, panel) {
-  ctx.pendingRestoredSnapshot = null;
-  ctx.pendingAliasesChanged = false;
-  ctx.pendingLocaleInfo = null;
-  const handled = await ctx.phase2.handlePhase2Message(msg, panel);
+  const callState = { restoredSnapshot: null, aliasesChanged: false, localeInfo: null };
+  const handled = await phase2CallStore.run(callState, () => ctx.phase2.handlePhase2Message(msg, panel));
   if (!handled) return false;
-  if (ctx.pendingLocaleInfo) {
-    const info = ctx.pendingLocaleInfo;
+  if (callState.localeInfo) {
+    const info = callState.localeInfo;
     ctx.onLocaleChanged?.();
     void panel.postMessage({ type: 'locale', preference: info.preference, locale: info.locale, shortcut: info.shortcut });
   }
-  if (ctx.pendingAliasesChanged) {
+  if (callState.aliasesChanged) {
     ctx.onLocaleChanged?.();
     void panel.postMessage({ type: 'aliases', aliases: ctx.aliases });
   }
-  if (ctx.pendingRestoredSnapshot) {
-    await ctx.onSnapshotUpdated?.(ctx.pendingRestoredSnapshot);
+  if (callState.restoredSnapshot) {
+    await ctx.onSnapshotUpdated?.(callState.restoredSnapshot);
     await reconcileOrchestratorLifecycle(ctx, panel);
   }
   return true;

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   createActionRegistry, formatActionError, hasFields, prepareWindowsActionArgs,
@@ -267,12 +269,46 @@ test('panel/formatters: remainingForWindow, resetCountdown, isCline, statusSumma
   assert.equal(typeof syncNode, 'function');
 });
 
-test('build outputs: dist/panel.html and dist/panel-vscode.html inline CSS, enforce CSP, and have zero CDNs or inline handlers', async () => {
-  execFileSync(process.execPath, ['src/build.mjs'], { cwd: REPO_ROOT });
-  execFileSync(process.execPath, ['src/build.mjs', '--vsix'], { cwd: REPO_ROOT });
+test('build outputs: dist/panel.html and dist/panel-vscode.html inline CSS, enforce CSP, and have zero CDNs or inline handlers', async t => {
+  const outDir = await mkdtemp(join(tmpdir(), 'quota-panel-csp-'));
+  t.after(() => rm(outDir, { recursive: true, force: true }));
 
-  const mcpHtml = await readFile(new URL('../dist/panel.html', import.meta.url), 'utf8');
-  const vsHtml = await readFile(new URL('../dist/panel-vscode.html', import.meta.url), 'utf8');
+  const buildUrl = new URL('./build.mjs', import.meta.url).href;
+  const outDirUrl = pathToFileURL(outDir).href.replace(/\/?$/, '/');
+  const loader = [
+    'let targetUrl, tmpDistUrl;',
+    'export function initialize(data) { ({ targetUrl, tmpDistUrl } = data); }',
+    'export async function load(url, context, nextLoad) {',
+    "  const match = process.platform === 'win32' ? url.toLowerCase() === targetUrl.toLowerCase() : url === targetUrl;",
+    '  if (match) {',
+    '    const res = await nextLoad(url, context);',
+    "    const raw = Buffer.isBuffer(res.source) ? res.source.toString('utf8') : String(res.source);",
+    '    const distLine = "const dist = new URL(\'../dist/\', import.meta.url);";',
+    "    const entryMarker = 'await mkdir(dist, { recursive: true });';",
+    '    if (!raw.includes(distLine) || !raw.includes(entryMarker)) {',
+    "      throw new Error('Unexpected src/build.mjs layout for isolated panel build');",
+    '    }',
+    '    const idx = raw.indexOf(entryMarker);',
+    "    const source = raw.slice(0, idx).replace(distLine, 'const dist = new URL(' + JSON.stringify(tmpDistUrl) + ');')",
+    "      + 'await mkdir(dist, { recursive: true });\\n'",
+    "      + \"await buildPanel('./panel-mcp.mjs', 'panel.html');\\n\"",
+    "      + \"await buildPanel('./panel-vscode.mjs', 'panel-vscode.html', '__QUOTA_NONCE__');\\n\";",
+    "    return { format: 'module', source, shortCircuit: true };",
+    '  }',
+    '  return nextLoad(url, context);',
+    '}',
+  ].join('\n');
+  const runner = [
+    "import { register } from 'node:module';",
+    `register('data:text/javascript,' + encodeURIComponent(${JSON.stringify(loader)}), {`,
+    `  data: { targetUrl: ${JSON.stringify(buildUrl)}, tmpDistUrl: ${JSON.stringify(outDirUrl)} },`,
+    '});',
+    `await import(${JSON.stringify(buildUrl)});`,
+  ].join('\n');
+  execFileSync(process.execPath, ['--input-type=module', '-e', runner], { cwd: REPO_ROOT });
+
+  const mcpHtml = await readFile(join(outDir, 'panel.html'), 'utf8');
+  const vsHtml = await readFile(join(outDir, 'panel-vscode.html'), 'utf8');
 
   for (const [name, content] of [['panel.html', mcpHtml], ['panel-vscode.html', vsHtml]]) {
     assert.ok(content.includes('--vscode-foreground'), `${name} should inline styles.css`);

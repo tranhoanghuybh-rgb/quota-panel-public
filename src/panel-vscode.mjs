@@ -2,6 +2,7 @@ import { setupManagement, setupPanel, showQuota } from './panel.mjs';
 import { createHostIpc } from './panel/ipc.mjs';
 
 const CALL_TIMEOUT_MS = 30_000;
+const DIALOG_TIMEOUT_MS = 5 * 60_000;
 const RESOLVED_TYPES = new Set([
   'probeResult', 'saveApiResult', 'backupExported', 'backupFilePicked',
   'backupPreview', 'backupApplied', 'releaseUrlOpened', 'nativeCliAccountResult',
@@ -17,14 +18,14 @@ const loginLink = document.querySelector('#login-link');
 const loginUrl = document.querySelector('#login-url');
 const loginMessage = document.querySelector('#login-message');
 
-function callHost(type, payload = {}) {
+function callHost(type, payload = {}, timeoutMs = CALL_TIMEOUT_MS) {
   const callId = `c${++nextCallId}`;
   return new Promise(resolve => {
-    const timer = setTimeout(() => {
+    const timer = timeoutMs > 0 ? setTimeout(() => {
       if (!pendingCalls.has(callId)) return;
       pendingCalls.delete(callId);
       resolve({ ok: false, reason: 'timeout' });
-    }, CALL_TIMEOUT_MS);
+    }, timeoutMs) : null;
     timer?.unref?.();
     pendingCalls.set(callId, { resolve, timer });
     try {
@@ -47,9 +48,7 @@ function resolveCall(callId, value) {
 }
 
 document.querySelector('#open-login')?.addEventListener('click', () => {
-  const url = loginUrl?.value?.trim();
-  if (url && /^https:\/\//i.test(url)) ipc.post({ type: 'openExternalLogin', url });
-  else ipc.post({ type: 'openLoginUrl' });
+  ipc.post({ type: 'openLoginUrl' });
 });
 document.querySelector('#copy-login')?.addEventListener('click', () => {
   ipc.post({ type: 'copyLoginUrl' });
@@ -75,8 +74,8 @@ const management = setupManagement(requestHost, {
   purgeNativeProfile: id => callHost('purgeNativeProfile', { id }),
   addNativeCliAccount: (provider, account) => callHost('addNativeCliAccount', { payload: { provider, ...(account ? { account } : {}) } }),
   saveAlertThresholds: thresholds => callHost('saveAlertThresholds', { payload: { thresholds } }),
-  exportConfigBackup: () => callHost('exportConfigBackup', { payload: {} }),
-  pickBackupFile: () => callHost('pickBackupFile', { payload: {} }),
+  exportConfigBackup: () => callHost('exportConfigBackup', { payload: {} }, DIALOG_TIMEOUT_MS),
+  pickBackupFile: () => callHost('pickBackupFile', { payload: {} }, DIALOG_TIMEOUT_MS),
   previewConfigRestore: rawText => callHost('previewConfigRestore', { payload: { rawText } }),
   applyConfigRestore: rawText => callHost('applyConfigRestore', { payload: { rawText } }),
   checkReleaseUpdate: (force = true) => callHost('checkReleaseUpdate', { payload: { force } }),

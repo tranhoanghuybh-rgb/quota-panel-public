@@ -103,6 +103,13 @@ function makeFailure(id, latencyMs, classified, t, extraSecrets) {
   return { id, ok: false, latencyMs, status, errorCode: classified.code, message: formatFriendlyError(classified, t, { extraSecrets }) || 'Ping failed' };
 }
 
+function extractReplyText(payload) {
+  const firstText = list => (Array.isArray(list) ? list.find(item => typeof item?.text === 'string')?.text : null);
+  const content = payload.choices?.[0]?.message?.content;
+  if (typeof content === 'string') return content;
+  return firstText(content) ?? (content != null && !Array.isArray(content) ? String(content) : null) ?? firstText(payload.content) ?? 'PONG';
+}
+
 async function parsePingResponse(response, { id, key, elapsed, t }) {
   if (!response || typeof response.status !== 'number') return makeFailure(id, elapsed(), classifyApiError({ code: 'SERVER' }), t, [key]);
   if (response.status < 200 || response.status >= 300) {
@@ -113,10 +120,9 @@ async function parsePingResponse(response, { id, key, elapsed, t }) {
   if (!body.ok) return makeFailure(id, elapsed(), classifyApiError({ code: body.code }), t, [key]);
   const payload = parseJsonObject(body.text);
   if (!payload || payload.error) return makeFailure(id, elapsed(), classifyApiError({ code: 'SERVER' }), t, [key]);
-  const snippet = payload.choices?.[0]?.message?.content
-    ?? (Array.isArray(payload.content) ? payload.content.find(part => typeof part?.text === 'string')?.text : null)
-    ?? 'PONG';
-  const message = redactSecrets(String(snippet).trim().slice(0, 64), [key]) || 'PONG';
+  const rawSnippet = String(extractReplyText(payload)).trim();
+  const masked = key ? rawSnippet.split(key).join('[REDACTED]') : rawSnippet;
+  const message = redactSecrets(masked, [key]).slice(0, 64) || 'PONG';
   return { id, ok: true, latencyMs: elapsed(), status: 'ok', errorCode: null, message };
 }
 
@@ -142,29 +148,38 @@ export async function pingCloudApiPool({ pool, apiKey, fetchImpl = fetch, timeou
   }
 }
 
-const isCloudApiRow = row => row.engine === 'openai-compatible' || row.engine === 'anthropic'
-  || Boolean(String(row.base_url ?? row.baseUrl ?? '').trim()) || row.id === 'deepseek-official' || row.pool === 'deepseek-official';
+const CLOUD_API_ENGINES = new Set(['openai-compatible', 'anthropic']);
+const NATIVE_ENGINE_RE = /^(?:codex|cline|claude|gemini)(?:[-_]?\d+|-cli)?$/;
+function isCloudApiRow(row) {
+  const engine = String(row?.engine ?? '').trim().toLowerCase();
+  if (CLOUD_API_ENGINES.has(engine)) return true;
+  if (NATIVE_ENGINE_RE.test(engine)) return false;
+  const pool = String(row?.pool ?? '').trim().toLowerCase();
+  const id = String(row?.id ?? '').trim().toLowerCase();
+  if (NATIVE_ENGINE_RE.test(pool) || NATIVE_ENGINE_RE.test(id)) return false;
+  return Boolean(String(row?.base_url ?? row?.baseUrl ?? '').trim()) || id === 'deepseek-official' || pool === 'deepseek-official';
+}
 
 async function pingSingleRow(row, deps) {
   const id = typeof row.id === 'string' ? row.id : '';
   const startedAt = deps.now();
   const elapsed = () => Math.max(0, Math.round(deps.now() - startedAt));
-  const extra = typeof row.apiKey === 'string' && row.apiKey ? [row.apiKey] : [];
+  const extra = [row.apiKey, row.api_key].filter(v => typeof v === 'string' && v);
+  let resolvedKey = null;
   try {
     if (isCloudApiRow(row)) {
-      const apiKey = typeof deps.getApiKey === 'function' ? await deps.getApiKey(row) : row.apiKey;
-      return await pingCloudApiPool({ pool: row, apiKey, fetchImpl: deps.fetchImpl, timeoutMs: deps.timeoutMs, now: deps.now, locale: deps.locale });
+      resolvedKey = typeof deps.getApiKey === 'function' ? await deps.getApiKey(row) : (row.apiKey ?? row.api_key);
+      return await pingCloudApiPool({ pool: row, apiKey: resolvedKey, fetchImpl: deps.fetchImpl, timeoutMs: deps.timeoutMs, now: deps.now, locale: deps.locale });
     }
-    if (typeof deps.pingNativeWorker !== 'function') {
-      return { id, ok: false, latencyMs: elapsed(), status: 'error', errorCode: 'UNAVAILABLE', message: 'Worker ping unavailable' };
-    }
+    if (typeof deps.pingNativeWorker !== 'function') return { id, ok: false, latencyMs: elapsed(), status: 'error', errorCode: 'UNAVAILABLE', message: 'Worker ping unavailable' };
     const res = await deps.pingNativeWorker(row, { prompt: PING_PROMPT, timeoutMs: deps.timeoutMs });
     const ok = Boolean(res?.ok);
     const status = ok ? 'ok' : (res?.status === 'resting' ? 'resting' : 'error');
     const latencyMs = Number.isFinite(res?.latencyMs) ? Math.max(0, Math.round(res.latencyMs)) : elapsed();
     return { id, ok, latencyMs, status, errorCode: ok ? null : (res?.errorCode ?? 'ERROR'), message: redactSecrets(res?.message ?? (ok ? 'PONG' : 'Worker unavailable'), extra) };
   } catch (err) {
-    return { id, ok: false, latencyMs: elapsed(), status: 'error', errorCode: isTimeoutError(err) ? 'TIMEOUT' : 'ERROR', message: redactSecrets(err?.message ?? 'Ping failed', extra) || 'Ping failed' };
+    const secrets = typeof resolvedKey === 'string' && resolvedKey ? [...extra, resolvedKey] : extra;
+    return { id, ok: false, latencyMs: elapsed(), status: 'error', errorCode: isTimeoutError(err) ? 'TIMEOUT' : 'ERROR', message: redactSecrets(err?.message ?? 'Ping failed', secrets) || 'Ping failed' };
   }
 }
 

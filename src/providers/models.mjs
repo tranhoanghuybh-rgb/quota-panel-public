@@ -134,6 +134,7 @@ function parseModelsPayload(text) {
   let payload;
   try { payload = JSON.parse(text); } catch { return null; }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  if (payload.error) return null;
   const list = Array.isArray(payload.data) ? payload.data : Array.isArray(payload.models) ? payload.models : [];
   const unique = new Set();
   for (const item of list) {

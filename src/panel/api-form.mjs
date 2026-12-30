@@ -158,6 +158,10 @@ async function handleFormSubmit(event, ctx) {
       baseUrl: req.norm.baseUrl, protocol: req.norm.protocol,
       model: ctx.modelInput.value.trim() || null,
       maxParallel: clampParallel(ctx.parallelInput.value),
+      ...(ctx.initialPool ? {
+        enabled: ctx.initialPool.enabled !== false,
+        ...(Object.hasOwn(ctx.initialPool, 'key_env') ? { key_env: ctx.initialPool.key_env ?? null } : {}),
+      } : {}),
       apiKey: req.apiKey || null,
     });
     if (res && res.ok === false) ctx.showError(formatErrorMessage(res.error, ctx.t, req.apiKey));

@@ -58,7 +58,8 @@ function parseLockRecord(raw) {
   }
 }
 
-function isLockStale(record, mtimeMs, staleMs, now = Date.now()) {
+function isLockStale(record, mtimeMs, staleMs, raw, now = Date.now()) {
+  if (raw === '\0') return true;
   if (record) {
     const sameHost = !record.host || record.host === hostname();
     if (process.platform !== 'win32' && sameHost && isPidDead(record.pid)) return true;
@@ -131,10 +132,19 @@ function createRelease(lockPath, token, fsOps) {
   };
 }
 
+async function inspectForRecovery(lockPath, fsOps) {
+  try {
+    return await inspectLock(lockPath, fsOps);
+  } catch (error) {
+    if (TRANSIENT_CODES.has(error?.code)) return 'busy';
+    throw error;
+  }
+}
+
 async function recoverStaleLock(lockPath, staleMs, fsOps) {
-  const snapshot = await inspectLock(lockPath, fsOps);
+  const snapshot = await inspectForRecovery(lockPath, fsOps);
   if (!snapshot) return true;
-  if (!isLockStale(snapshot.record, snapshot.mtimeMs, staleMs)) return false;
+  if (snapshot === 'busy' || !isLockStale(snapshot.record, snapshot.mtimeMs, staleMs, snapshot.raw)) return false;
 
   const recoverPath = `${lockPath}.recover`;
   const recoverToken = randomBytes(16).toString('hex');
@@ -143,7 +153,7 @@ async function recoverStaleLock(lockPath, staleMs, fsOps) {
       if (err?.code === 'ELOOP' || err?.code === 'EISDIR' || err?.code === 'EINVAL') throw err;
       return null;
     });
-    if (rec && isLockStale(rec.record, rec.mtimeMs, staleMs)) {
+    if (rec && isLockStale(rec.record, rec.mtimeMs, staleMs, rec.raw)) {
       await unlinkWithRetry(recoverPath, fsOps).catch(() => {});
     }
     return false;
@@ -151,9 +161,10 @@ async function recoverStaleLock(lockPath, staleMs, fsOps) {
 
   const releaseRecover = createRelease(recoverPath, recoverToken, fsOps);
   try {
-    const confirm = await inspectLock(lockPath, fsOps);
+    const confirm = await inspectForRecovery(lockPath, fsOps);
     if (!confirm) return true;
-    if (!isLockStale(confirm.record, confirm.mtimeMs, staleMs) || confirm.raw !== snapshot.raw) {
+    if (confirm === 'busy' || !isLockStale(confirm.record, confirm.mtimeMs, staleMs, confirm.raw)
+        || confirm.raw !== snapshot.raw) {
       return false;
     }
     return await unlinkWithRetry(lockPath, fsOps).then(() => true, () => false);
@@ -172,7 +183,7 @@ export async function acquireLock(lockPath, opts = {}) {
     : DEFAULT_FS_OPS;
 
   await assertNoSymlinkAncestors(lockPath, { lstatFn: fsOps.lstat });
-  await fsOps.mkdir(dirname(lockPath), { recursive: true });
+  await fsOps.mkdir(dirname(lockPath), { recursive: true, mode: 0o700 });
   const token = randomBytes(16).toString('hex');
   const deadline = Date.now() + timeoutMs;
 

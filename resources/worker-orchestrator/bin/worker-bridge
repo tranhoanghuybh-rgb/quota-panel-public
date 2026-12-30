@@ -28,10 +28,7 @@ ACTION_ARG=""
 CODEX_ARGS=()
 CLINE_ARGS=()
 
-die() {
-  printf '[worker-bridge] %s\n' "$1" >&2
-  exit "${2:-1}"
-}
+die() { printf '[worker-bridge] %s\n' "$1" >&2; exit "${2:-1}"; }
 
 resolve_bin() {
   local target="${BIN_DIR}/$1"
@@ -277,23 +274,20 @@ case "${ACTION}" in
     exec "${TARGET_BRIDGE}" "--${ACTION}"
     ;;
   reset-cooldown)
+    SCOPE="${ENGINE}"; TARGET_VAL="${ACTION_ARG}"
     if [[ "${ENGINE}" =~ ^(claude|gemini)([1-9][0-9]*)?$ ]]; then
-      TARGET_KIND="${BASH_REMATCH[1]}"
-      TARGET_VAL="${ACTION_ARG}"
+      SCOPE="${BASH_REMATCH[1]}"
       [[ -z "${TARGET_VAL}" && -n "${BASH_REMATCH[2]:-}" ]] && TARGET_VAL="acc${BASH_REMATCH[2]}"
-      [[ -n "${TARGET_VAL}" ]] && exec "$(resolve_bin "${TARGET_KIND}-bridge")" --reset-cooldown "${TARGET_VAL}"
-      exec "$(resolve_bin "${TARGET_KIND}-bridge")" --reset-cooldown
-    elif [[ "${ENGINE}" == auto && "${ACTION_ARG}" =~ ^(claude|gemini)([1-9][0-9]*|-acc[1-9][0-9]*)$ ]]; then
-      exec "$(resolve_bin "${BASH_REMATCH[1]}-bridge")" --reset-cooldown "${ACTION_ARG}"
-    elif [[ "${ENGINE}" =~ ^codex([1-9][0-9]*)?$ && -n "${ACTION_ARG:-${BASH_REMATCH[1]:-}}" ]]; then
-      exec "$(resolve_bin codex-bridge)" --reset-cooldown "${ACTION_ARG:-codex-acc${BASH_REMATCH[1]:-}}"
-    elif [[ "${ENGINE}" == auto && -n "${ACTION_ARG}" ]]; then
-      exec "$(resolve_bin codex-bridge)" --reset-cooldown "${ACTION_ARG}"
-    fi
-    [[ -z "${ACTION_ARG}" ]] || die "Invalid cooldown target for --engine ${ENGINE}."
-    SCOPE="${ENGINE}"
-    [[ "${SCOPE}" != auto ]] || SCOPE="all"
-    python3 -B "$(resolve_bin native_profiles.py)" reset-cooldown "${SCOPE}" --cooldown-dir "${COOLDOWN_DIR}"
+    elif [[ "${ENGINE}" =~ ^codex([1-9][0-9]*)$ ]]; then
+      SCOPE="codex"; [[ -n "${TARGET_VAL}" ]] || TARGET_VAL="acc${BASH_REMATCH[1]}"
+    elif [[ "${ENGINE}" == auto && -n "${TARGET_VAL}" ]]; then
+      if [[ "${TARGET_VAL}" =~ ^(claude|gemini|codex)([1-9][0-9]*|-acc[1-9][0-9]*)$ ]]; then SCOPE="${BASH_REMATCH[1]}"
+      else SCOPE="${TARGET_VAL#api-}"; TARGET_VAL=""; fi
+    elif [[ "${ENGINE}" == auto ]]; then SCOPE="all"
+    elif [[ "${TARGET_VAL}" == "${ENGINE}" ]]; then TARGET_VAL=""; fi
+    RESET_CMD=(reset-cooldown "${SCOPE}" --cooldown-dir "${COOLDOWN_DIR}")
+    [[ -z "${TARGET_VAL}" ]] || RESET_CMD+=("${TARGET_VAL}")
+    python3 -B "$(resolve_bin native_profiles.py)" ${RESET_CMD[@]+"${RESET_CMD[@]}"} || exit 1
     echo "[worker-bridge] Cleared ${SCOPE} cooldowns."
     exit 0
     ;;
@@ -318,6 +312,7 @@ if [[ "$ENGINE" =~ ^(codex|claude|gemini)([1-9][0-9]*)$ ]]; then
   ACCOUNT="$pinned"
 fi
 [[ "$ENGINE" =~ ^[a-z][a-z0-9-]{0,62}$ && "$ACCOUNT" =~ ^(auto|acc[1-9][0-9]*)$ ]] || die "Invalid engine or account."
+[[ "${WORKTREE}" != 1 || ( "${ENGINE}" != claude && "${ENGINE}" != gemini ) ]] || die "--worktree is not supported for ${ENGINE}."
 [[ "$ENGINE" != cline || "$ACCOUNT" == auto ]] || die "Codex account cannot be used with Cline."
 if [[ -n "$VIEW" ]]; then
   if [[ "$ENGINE" == cline ]]; then
@@ -367,7 +362,7 @@ def candidates(real):
                     and options.get("--sandbox") != "read-only" and cline_profiles.cline_cli_available())
     def matches_target(row):
         name = row["pool"]
-        if target != "auto" and name != target:
+        if (target != "auto" and name != target) or (worktree == "1" and name in ("claude", "gemini")):
             return False
         if name in ("codex", "claude", "gemini"):
             return account_filter == "auto" or row["id"] == f"{name}{account_filter.removeprefix('acc')}"

@@ -9,7 +9,9 @@ export PATH
 PLATFORM_HELPER="${HOME}/.local/bin/bridge_platform.py"
 [[ -f "${PLATFORM_HELPER}" ]] || PLATFORM_HELPER="$(dirname -- "${BASH_SOURCE[0]}")/bridge_platform.py"
 CLINE_BIN="$(python3 -B "${PLATFORM_HELPER}" find-cline "${HOME}" || true)"
-LOG_DIR="${HOME}/.local/state/cline-bridge"
+STATE_BASE="${HOME}/.local/state"
+[[ -n "${XDG_STATE_HOME:-}" && "${XDG_STATE_HOME}" == /* ]] && STATE_BASE="${XDG_STATE_HOME}"
+LOG_DIR="${STATE_BASE}/cline-bridge"
 mkdir -p "${LOG_DIR}"
 
 MODE="act"
@@ -139,7 +141,7 @@ if [[ -n "${SESSION_ID}" ]]; then
   BOUND_ACCOUNT="$(python3 -B "${BRIDGE_STATE}" resume "${CWD}" cline default "${SESSION_ID}")" || exit 1
   if [[ -f "${BUDGET_HELPER}" ]]; then
     BUDGET_RC=0
-    python3 -B "${BUDGET_HELPER}" check-resume cline "${CWD}" "${SESSION_ID}" || BUDGET_RC=$?
+    BRIDGE_STATE_DIR="${BRIDGE_STATE_DIR:-${STATE_BASE}/agent-bridge}" python3 -B "${BUDGET_HELPER}" check-resume cline "${CWD}" "${SESSION_ID}" || BUDGET_RC=$?
     if [[ "${BUDGET_RC}" -eq 78 ]]; then
       exit 78
     fi
@@ -194,7 +196,9 @@ SLOT_HELPER="${HOME}/.local/bin/bridge_slots.py"
 SLOT_RUN="${RUN_DIR##*/}"
 SLOT_LEASE=""
 SLOT_OWNED=0
+PROMPT_TMP=""
 release_slot() {
+  [[ -z "${PROMPT_TMP}" ]] || rm -f "${PROMPT_TMP}"
   if [[ "${SLOT_OWNED}" == 1 && -n "${SLOT_LEASE}" ]]; then
     python3 -B "${SLOT_HELPER}" release "${SLOT_LEASE}" "${SLOT_RUN}" "${SEQ}" "${ATTEMPT:-}" "$$"
     SLOT_LEASE=""
@@ -218,12 +222,20 @@ EVENTS_FILE="${ATTEMPT}/events.jsonl"
 STDERR_FILE="${ATTEMPT}/stderr.log"
 
 # Keep the exact duration for slot waiting and the external timeout.
-CLINE_TIMEOUT="$(python3 -B -c 'import math,sys; d=sys.argv[1]; u={"s":1,"m":60,"h":3600,"d":86400}; print(max(1,math.ceil(float(d[:-1])*u[d[-1:]] if d[-1:] in u else float(d))))' "${TIMEOUT}")"
-CMD=("${CLINE_BIN}" --config "${PROFILE_HOME}" --cwd "${RUN_CWD}" --timeout "${CLINE_TIMEOUT}" --thinking "${THINKING}")
+CLINE_TIMEOUT="$(python3 -B -c 'import math,sys; d=sys.argv[1]; u={"s":1,"m":60,"h":3600,"d":86400}; s=float(d[:-1])*u[d[-1:]] if d[-1:] in u else float(d); print(0 if s <= 0 else max(1, math.ceil(s)))' "${TIMEOUT}")"
+CMD=("${CLINE_BIN}" --config "${PROFILE_HOME}" --cwd "${RUN_CWD}" --thinking "${THINKING}")
+[[ "${CLINE_TIMEOUT}" == 0 ]] || CMD+=(--timeout "${CLINE_TIMEOUT}")
 [[ "${MODE}" == "plan" ]] && CMD+=(--plan)
 [[ -n "${WORKTREE_FLAG}" ]] && CMD+=("${WORKTREE_FLAG}")
 [[ -n "${SESSION_ID}" ]] && CMD+=(--id "${SESSION_ID}")
-CMD+=(--json -- "${PROMPT}")
+PROMPT_BYTES="$(printf '%s' "${PROMPT}" | wc -c | tr -d '[:space:]')"
+if (( PROMPT_BYTES > 32768 )); then
+  PROMPT_TMP="$(mktemp "${TMPDIR:-/tmp}/cline-prompt.XXXXXX")"
+  printf '%s' "${PROMPT}" > "${PROMPT_TMP}"
+  CMD+=(--json)
+else
+  CMD+=(--json -- "${PROMPT}")
+fi
 
 printf '=== cline-bridge start: %s ===\ncwd: %s\nmode: %s | thinking: %s\nlog: %s\n===========================================\n' "$(python3 -B "${PLATFORM_HELPER}" iso-now)" "${CWD}" "${MODE}" "${THINKING}" "${LOG_FILE}" >"${LOG_FILE}"
 if [[ -z "${JSON_FLAG}" ]]; then cat "${LOG_FILE}"; fi
@@ -233,6 +245,7 @@ set +e
   unset CLINE_SANDBOX CLINE_SANDBOX_DATA_DIR
   export CLINE_DIR="${PROFILE_HOME}" CLINE_DATA_DIR="${PROFILE_HOME}/data"
   export CLINE_SESSION_BACKEND_MODE=local CLINE_TRUST_WORKSPACE=1 CLINE_TOOL_OUTPUT_TOKEN_LIMIT="${TOOL_OUTPUT_LIMIT}"
+  exec <"${PROMPT_TMP:-/dev/null}"
   [[ "${PROFILE}" == cline ]] || CMD=(python3 -B "${PROFILE_HELPER}" run-pid "${ATTEMPT}/cli.pid" -- ${CMD[@]+"${CMD[@]}"})
   exec python3 -B "${SLOT_HELPER}" spawn "${SLOT_LEASE}" "${SLOT_RUN}" "${SEQ}" "${ATTEMPT}" "${TIMEOUT}" ${CMD[@]+"${CMD[@]}"}
 } 2>"${STDERR_FILE}" | python3 -Bu -c '

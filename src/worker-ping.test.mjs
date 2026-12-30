@@ -270,6 +270,65 @@ describe('pingCloudApiPool (ORCH-04-AC01)', () => {
     assert.equal(rTextOk.ok, true);
     assert.equal(rTextOk.message, 'PONG');
   });
+
+  it('redacts full 75-char non-sk tokens and offset-truncated sk-proj tokens BEFORE slicing to 64 chars (P0-SEC-2)', async () => {
+    const longToken = `tok_enterprise_${'a1b2c3d4e5'.repeat(6)}`;
+    assert.equal(longToken.length, 75);
+
+    const rLong = await pingCloudApiPool({
+      pool: { id: 'p-long', base_url: 'https://api.example.com/v1' },
+      apiKey: longToken,
+      fetchImpl: async () => makeStreamResponse([
+        JSON.stringify({ choices: [{ message: { content: longToken } }] }),
+      ]),
+      locale: 'en',
+    });
+    assert.equal(rLong.ok, true);
+    assert.equal(rLong.message, '[REDACTED]');
+    assert.equal(rLong.message.includes('tok_enterprise_'), false);
+    assert.equal(rLong.message.includes(longToken.slice(0, 16)), false);
+
+    const rLongAnthropic = await pingCloudApiPool({
+      pool: { id: 'p-long-ant', provider: 'anthropic', base_url: 'https://api.anthropic.com/v1' },
+      apiKey: longToken,
+      fetchImpl: async () => makeStreamResponse([
+        JSON.stringify({ content: [{ type: 'text', text: `PONG ${longToken}` }] }),
+      ]),
+      locale: 'en',
+    });
+    assert.equal(rLongAnthropic.ok, true);
+    assert.equal(rLongAnthropic.message, 'PONG [REDACTED]');
+    assert.equal(rLongAnthropic.message.includes('tok_enterprise_'), false);
+
+    const skProj = ['sk', 'proj', 'OffsetSecret9876543210abcdef'].join('-');
+    const gluedOffsetPayload = `${'A'.repeat(55)}${skProj}`;
+    const spacedOffsetPayload = `${'A'.repeat(54)} ${skProj}`;
+    const rOffsetOwn = await pingCloudApiPool({
+      pool: { id: 'p-offset-own', base_url: 'https://api.example.com/v1' },
+      apiKey: skProj,
+      fetchImpl: async () => makeStreamResponse([
+        JSON.stringify({ choices: [{ message: { content: gluedOffsetPayload } }] }),
+      ]),
+      locale: 'en',
+    });
+    assert.equal(rOffsetOwn.ok, true);
+    assert.ok(rOffsetOwn.message.length <= 64);
+    assert.equal(rOffsetOwn.message.includes('sk-proj'), false);
+    assert.equal(rOffsetOwn.message.includes('Offset'), false);
+
+    const rOffsetOther = await pingCloudApiPool({
+      pool: { id: 'p-offset-other', base_url: 'https://api.example.com/v1' },
+      apiKey: 'test-cred-other-009',
+      fetchImpl: async () => makeStreamResponse([
+        JSON.stringify({ choices: [{ message: { content: spacedOffsetPayload } }] }),
+      ]),
+      locale: 'en',
+    });
+    assert.equal(rOffsetOther.ok, true);
+    assert.ok(rOffsetOther.message.length <= 64);
+    assert.equal(rOffsetOther.message.includes('sk-proj'), false);
+    assert.equal(rOffsetOther.message.includes('Offset'), false);
+  });
 });
 
 describe('pingEnabledWorkers (ORCH-04-AC01)', () => {
@@ -336,5 +395,40 @@ describe('pingEnabledWorkers (ORCH-04-AC01)', () => {
     assert.equal(results[4].message.includes('test-cred-leak-999'), false);
     assert.equal(results[0].ok, true);
     assert.equal(results[8].ok, true);
+  });
+
+  it('routes configured cline and native engines with base_url to pingNativeWorker instead of Cloud API fetch', async () => {
+    const nativeIds = [];
+    let fetchCalls = 0;
+    let apiKeyCalls = 0;
+    const rows = [
+      { id: 'cline', engine: 'cline', pool: 'cline', provider: 'deepseek', model: 'deepseek-chat', base_url: 'https://api.deepseek.com/v1', enabled: true },
+      { id: 'cline-pool-only', pool: 'cline', base_url: 'https://api.deepseek.com/v1', enabled: true },
+      { id: 'codex1', engine: 'codex', base_url: 'https://proxy.example.com/v1', enabled: true },
+      { id: 'claude1', engine: 'claude', base_url: 'https://proxy.example.com/v1', enabled: true },
+      { id: 'gemini1', engine: 'gemini-cli', base_url: 'https://proxy.example.com/v1', enabled: true },
+    ];
+
+    const results = await pingEnabledWorkers({
+      rows,
+      getApiKey: async () => {
+        apiKeyCalls += 1;
+        return 'should-not-be-requested';
+      },
+      fetchImpl: async () => {
+        fetchCalls += 1;
+        return makeStreamResponse(['{"choices":[{"message":{"content":"PONG"}}]}']);
+      },
+      pingNativeWorker: async (row, opts) => {
+        nativeIds.push(row.id);
+        assert.equal(opts.prompt, PING_PROMPT);
+        return { ok: true, latencyMs: 25, message: 'PONG' };
+      },
+    });
+
+    assert.equal(fetchCalls, 0);
+    assert.equal(apiKeyCalls, 0);
+    assert.deepEqual(nativeIds.sort(), rows.map(r => r.id).sort());
+    assert.equal(results.every(r => r.ok && r.message === 'PONG'), true);
   });
 });

@@ -14,10 +14,9 @@ find_codex_bin() {
 }
 
 CODEX_BIN="$(find_codex_bin || true)"
-LOG_DIR="${HOME}/.local/state/codex-bridge"
-STATE_DIR="${HOME}/.local/state/agent-bridge"
-COOLDOWN_DIR="${STATE_DIR}/cooldowns"
-USAGE_FILE="${LOG_DIR}/usage.tsv"
+STATE_BASE="${HOME}/.local/state"
+[[ -n "${XDG_STATE_HOME:-}" && "${XDG_STATE_HOME}" == /* ]] && STATE_BASE="${XDG_STATE_HOME}"
+LOG_DIR="${STATE_BASE}/codex-bridge"; STATE_DIR="${STATE_BASE}/agent-bridge"; COOLDOWN_DIR="${STATE_DIR}/cooldowns"; USAGE_FILE="${LOG_DIR}/usage.tsv"
 mkdir -p "${LOG_DIR}" "${COOLDOWN_DIR}"
 
 require_codex_bin() {
@@ -273,25 +272,18 @@ while [[ $# -gt 0 ]]; do
       ;;
     --reset-cooldown)
       if (( $# >= 2 )); then
-        if [[ ! "$2" =~ ^codex-acc[A-Za-z0-9_-]*$ ]]; then
-          echo "[codex-bridge] ERROR: Invalid cooldown key." >&2
-          exit 1
-        fi
+        KEY="$2"
+        [[ "${KEY}" =~ ^codex([1-9][0-9]*)$ ]] && KEY="codex-acc${BASH_REMATCH[1]}"
+        [[ "${KEY}" =~ ^acc([1-9][0-9]*)$ ]] && KEY="codex-acc${BASH_REMATCH[1]}"
+        [[ "${KEY}" =~ ^(codex-acc[A-Za-z0-9_-]*|cline|api-[a-z][a-z0-9-]*)$ ]] || { echo "[codex-bridge] ERROR: Invalid cooldown key." >&2; exit 1; }
         (
           cd -P -- "${COOLDOWN_DIR}"
-          if ! reset_path="$(python3 -B "${PLATFORM_HELPER}" realpath-m "$2.until")" ||
-             [[ "$reset_path" != "$PWD/"* ]]; then
-            echo "[codex-bridge] ERROR: Cooldown path is outside the cooldown directory." >&2
-            exit 1
-          fi
-          rm -f -- "$2.until"
+          reset_path="$(python3 -B "${PLATFORM_HELPER}" realpath-m "${KEY}.until")" && [[ "$reset_path" == "$PWD/"* ]] || { echo "[codex-bridge] ERROR: Cooldown path is outside the cooldown directory." >&2; exit 1; }
+          rm -f -- "${KEY}.until"
         )
-        echo "[codex-bridge] Cleared requested cooldown"
-        shift 2
+        echo "[codex-bridge] Cleared requested cooldown"; shift 2
       else
-        rm -f "${COOLDOWN_DIR}"/*.until
-        echo "[codex-bridge] Cleared all cooldowns"
-        shift
+        rm -f "${COOLDOWN_DIR}"/*.until; echo "[codex-bridge] Cleared all cooldowns"; shift
       fi
       exit 0
       ;;
@@ -326,7 +318,7 @@ if [[ -n "${RESUME_ID}" ]]; then
   ACCOUNT="${BOUND_ACCOUNT}"
   if [[ -f "${BUDGET_HELPER}" ]]; then
     BUDGET_RC=0
-    python3 -B "${BUDGET_HELPER}" check-resume codex "${CWD}" "${RESUME_ID}" || BUDGET_RC=$?
+    BRIDGE_STATE_DIR="${BRIDGE_STATE_DIR:-${STATE_DIR}}" python3 -B "${BUDGET_HELPER}" check-resume codex "${CWD}" "${RESUME_ID}" || BUDGET_RC=$?
     if [[ "${BUDGET_RC}" -eq 78 ]]; then
       exit 78
     fi

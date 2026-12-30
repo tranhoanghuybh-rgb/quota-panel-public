@@ -1,13 +1,10 @@
-import { accessSync, constants as fsConstants, statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { posix, win32 } from 'node:path';
 import { readAliases, resolveDisplayName, setAlias } from './aliases.mjs';
 import { buildAgentPrompt, PROMPT_KINDS } from './agent-prompts.mjs';
+import { isValidOpenAiAuthUrl } from './browser-login.mjs';
 import { buildSafeDiagnostics } from './diagnostics.mjs';
 import { createFailoverTracker } from './failover.mjs';
 import { classifyWorkspaceState } from './first-run.mjs';
 import { createTranslator, detectIncognitoShortcut, detectSystemLocale, LOCALE_PREFERENCES, resolveLocale } from './i18n/index.mjs';
-import { resolveNativeCliLaunch } from './native-cli-launch.mjs';
 import { purgeNativeProfile, validatePurgeTarget } from './profile-purge.mjs';
 import { classifyApiError } from './providers/errors.mjs';
 import { probeApiConnection } from './providers/models.mjs';
@@ -16,6 +13,7 @@ import { createSecretStore, validateApiKey } from './secret-store.mjs';
 import { formatStatusBar } from './status-bar.mjs';
 import { pingEnabledWorkers } from './worker-ping.mjs';
 import { classifySaveError, readSecretForRow, removeSecretForRow, resolveCredentialStates, resolveRowOrigin } from './host-credentials.mjs';
+import { detectMissingCliTools } from './host-lifecycle-helpers.mjs';
 import { buildPoolSchema, checkDuplicateCodexLifecycle, cleanupManagedRuleAndSkill, createOpenRouterTracker, delegatePhase2Lifecycle, dismissReadyBannerLifecycle, evaluateAlertsLifecycle, HAD_ACCOUNTS_KEY, initPhase2Lifecycle, listNativeCliProfilesLifecycle, pingNativeRow, readBundledRuleText, reconcileOrchestratorLifecycle, recordManualToggleLifecycle, resolveHostPaths, runAutoInstallLifecycle } from './host-lifecycle.mjs';
 
 const LOCALE_KEY = 'quota-panel.locale';
@@ -23,37 +21,6 @@ export const DISMISSED_TOOLS_KEY = 'quota-panel.dismissedToolsSig';
 const NATIVE_CLI_ID_RE = /^(?:claude|gemini)[1-9]\d*$/;
 const KOFI_SUPPORT_URL = 'https://ko-fi.com/tonycraft';
 const postNotice = (panel, callId, action, ok, message) => void panel.postMessage({ type: 'hostNotice', callId, action, ok, message });
-
-function findOnPath(name, env, isWin) {
-  const pathKey = Object.keys(env || {}).find(k => k.toUpperCase() === 'PATH');
-  const dirs = String(pathKey ? env[pathKey] : '').split(isWin ? ';' : ':').map(d => d.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean);
-  const joinPath = isWin ? win32.join : posix.join;
-  for (const dir of dirs) {
-    for (const file of isWin ? [`${name}.exe`, `${name}.cmd`, `${name}.bat`] : [name]) {
-      const full = joinPath(dir, file);
-      try { if (!isWin) accessSync(full, fsConstants.X_OK); if (statSync(full).isFile()) return full; } catch {}
-    }
-  }
-  return null;
-}
-
-function detectMissingCliTools(ctx) {
-  const missing = [];
-  try {
-    const env = ctx.platform?.safeEnv?.() ?? process.env;
-    const home = ctx.paths?.home ?? homedir();
-    const codex = ctx.platform?.resolveCodexBinary?.();
-    const codexCmd = typeof codex === 'string' ? codex : codex?.command;
-    if (!(codexCmd && (ctx.isWindows || posix.isAbsolute(codexCmd)))) missing.push('codex');
-    for (const tool of ['claude', 'gemini']) {
-      const cmd = ctx.isWindows ? tool : (env?.[`${tool.toUpperCase()}_BIN_OVERRIDE`] || findOnPath(tool, env, false) || tool);
-      if (!resolveNativeCliLaunch({ provider: tool, command: cmd, args: [], home, isWin: ctx.isWindows, env })) missing.push(tool);
-    }
-    const winNpm = ctx.isWindows ? `${env?.APPDATA ?? ''}\\npm;${home}\\AppData\\Roaming\\npm` : '';
-    if (!findOnPath('cline', env, ctx.isWindows) && !(winNpm && findOnPath('cline', { PATH: winNpm }, true))) missing.push('cline');
-  } catch {}
-  return missing;
-}
 
 function getLocaleInfo(ctx) {
   const raw = ctx.context.globalState?.get(LOCALE_KEY);
@@ -78,9 +45,10 @@ async function handleSaveApi(ctx, msg, panel) {
   const create = Boolean(msg.create);
   const norm = normalizeApiBaseUrl(msg.pool?.baseUrl ?? msg.pool?.base_url ?? '', { providerId: msg.pool?.provider });
   if (!norm.ok) return void panel.postMessage({ type: 'saveApiResult', callId: msg.callId, ok: false, error: classifyApiError({ code: norm.errorCode }) });
-  const pool = buildPoolSchema(msg.pool, norm, create, (snapshot?.rows || []).map(r => r.id));
+  const rows = snapshot?.rows || [];
+  const prevRow = !create && msg.pool?.id ? rows.find(r => r.id === String(msg.pool.id).trim()) : null;
+  const pool = buildPoolSchema(msg.pool, norm, create, rows.map(r => r.id), prevRow);
   const rawKey = typeof msg.apiKey === 'string' ? msg.apiKey.trim() : '';
-  const prevRow = !create ? (snapshot?.rows || []).find(r => r.id === pool.id) : null;
   const prevOrigin = prevRow ? resolveRowOrigin(prevRow) : null;
   try {
     const cleanKey = rawKey ? validateApiKey(rawKey) : '';
@@ -89,6 +57,7 @@ async function handleSaveApi(ctx, msg, panel) {
       await ctx.secretStore.store(pool.id, norm.origin, cleanKey);
       if (prevOrigin && prevOrigin !== norm.origin) await ctx.secretStore.remove(pool.id, prevOrigin).catch(() => {});
     }
+    if (cleanKey) ctx.openRouter?.clearCache();
     if (next) await ctx.onSnapshotUpdated(next);
     void panel.postMessage({ type: 'saveApiResult', callId: msg.callId, ok: true, snapshot: next });
     await reconcileOrchestratorLifecycle(ctx, panel);
@@ -103,16 +72,24 @@ async function handleRuleAction(ctx, msg, panel) {
     const bundled = await readBundledRuleText(ctx);
     if (!bundled) return postNotice(panel, msg.callId, 'resetRule', false, t('error.unknown'));
     try {
-      const cur = await ctx.readRuleAction().catch(() => null);
+      const cur = await ctx.readRuleAction();
       const nextRule = cur?.revision ? await ctx.saveRuleAction(cur.revision, bundled) : null;
-      if (nextRule?.state) { ctx.ruleState = nextRule.state; ctx.onRuleChanged?.(nextRule); }
+      if (!nextRule) return postNotice(panel, msg.callId, 'resetRule', false, t('error.unknown'));
+      if (nextRule.state) { ctx.ruleState = nextRule.state; ctx.onRuleChanged?.(nextRule); }
       void panel.postMessage({ type: 'ruleUpdated', rule: nextRule, ruleCustomized: false });
       postNotice(panel, msg.callId, 'resetRule', true, t('settings.ruleResetDone'));
     } catch { postNotice(panel, msg.callId, 'resetRule', false, t('error.unknown')); }
     return;
   }
-  try { await cleanupManagedRuleAndSkill(ctx); postNotice(panel, msg.callId, 'cleanupRule', true, t('settings.cleanupDone')); }
-  catch { postNotice(panel, msg.callId, 'cleanupRule', false, t('error.unknown')); }
+  try {
+    const res = await cleanupManagedRuleAndSkill(ctx);
+    const nextRule = await ctx.readRuleAction().catch(() => null);
+    ctx.ruleState = nextRule?.state ?? null;
+    ctx.onRuleChanged?.(nextRule);
+    void panel.postMessage({ type: 'ruleUpdated', rule: nextRule });
+    const kept = Array.isArray(res?.preservedCustom) && res.preservedCustom.length > 0;
+    postNotice(panel, msg.callId, 'cleanupRule', !kept, kept ? t('error.unknown') : t('settings.cleanupDone'));
+  } catch { postNotice(panel, msg.callId, 'cleanupRule', false, t('error.unknown')); }
 }
 
 async function handleClipboardAction(ctx, msg, panel) {
@@ -174,7 +151,7 @@ async function handlePingAndLogin(ctx, msg, panel) {
     return void panel.postMessage({ type: 'pingResults', callId: msg.callId, results });
   }
   const url = typeof msg.url === 'string' ? msg.url.trim() : '';
-  if (/^https:\/\//i.test(url) && ctx.vscode.env?.openExternal && ctx.vscode.Uri?.parse) {
+  if (isValidOpenAiAuthUrl(url) && ctx.vscode.env?.openExternal && ctx.vscode.Uri?.parse) {
     await ctx.vscode.env.openExternal(ctx.vscode.Uri.parse(url));
     void panel.postMessage({ type: 'loginActionResult', message: info.t('login.waiting') });
   }
@@ -266,7 +243,7 @@ export function createExtendedHost(deps) {
   const paths = resolveHostPaths(deps.platform, deps.context.extensionPath);
   const openRouter = createOpenRouterTracker(secretStore, { cfgDir: paths.cfgDir, isWindows });
   const ctx = {
-    ...deps, version: deps.version || '1.2.0', isWindows, platformName, secretStore, paths,
+    ...deps, version: deps.version || '1.2.0', isWindows, platformName, secretStore, paths, openRouter,
     aliases: {}, bundledRuleHash: null, failover: null, ruleState: null, phase2: null,
   };
   ctx.failover = createFailoverTracker({ locale: getLocaleInfo(ctx).locale });

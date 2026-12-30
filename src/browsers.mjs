@@ -178,11 +178,13 @@ export function browserArguments(browser, profile, privateWindow) {
   const args = [...browser.command];
   const urlIndex = args.indexOf('--');
   if (urlIndex !== -1) args.splice(urlIndex, 1);
+  const isFlatpak = browser.id?.endsWith(':flatpak')
+    || (/(?:^|[/\\])flatpak$/i.test(browser.command?.[0] || '') && browser.command?.includes('run'));
   if (browser.firefox) {
     if (profile) args.push('-P', profile.id);
     if (privateWindow) args.push('--private-window');
   } else {
-    if (profile && browser.config) args.push(`--user-data-dir=${browser.config}`);
+    if (profile && browser.config && !isFlatpak) args.push(`--user-data-dir=${browser.config}`);
     if (profile) args.push(`--profile-directory=${profile.id}`);
     if (privateWindow) args.push(browser.id?.startsWith('edge:') ? '--inprivate' : '--incognito');
   }

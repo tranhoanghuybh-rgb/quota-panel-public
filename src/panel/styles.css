@@ -109,7 +109,7 @@ button:where(:not(.qp-btn-primary):not(.qp-btn-danger):not(.qp-coffee-btn):not(.
 .qp-btn-fix { flex: none; color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
 .qp-btn-fix:hover { background: color-mix(in srgb, var(--bad) 20%, transparent); }
 .qp-banner, .qp-callout { padding: 8px; border-radius: 4px; border: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 10%, transparent); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.qp-banner[hidden], .qp-callout[hidden], .qp-model-picker[hidden], .qp-card-details[hidden], .qp-tools-banner[hidden] { display: none; }
+.qp-banner[hidden], .qp-callout[hidden], .qp-model-picker[hidden], .qp-card-details[hidden], .qp-tools-banner[hidden], .qp-provider-grid[hidden] { display: none; }
 .qp-callout-warn { background: color-mix(in srgb, var(--warn) 12%, transparent); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 .qp-tools-btn { color: var(--vscode-foreground, CanvasText); background: color-mix(in srgb, var(--accent) 16%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); font-weight: 600; }
 .qp-tools-btn:hover { background: color-mix(in srgb, var(--accent) 26%, transparent); }

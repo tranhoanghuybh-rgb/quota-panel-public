@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 from time import monotonic
 
@@ -84,6 +85,8 @@ def execute(r, opts: dict, d=None) -> dict:
             "cli_rc": None, "reason": "ERROR", "output": "", "stderr": "", "safe_retry": False}
     try:
         _remaining(deadline)
+        if options.get("worktree"):
+            return dict(base, reason="WORKTREE_UNSUPPORTED", stderr="[claude-bridge] --worktree is not supported.\n")
         if role not in _ROLES:
             return dict(base, reason="INVALID_ROLE")
         cwd = Path(options.get("cwd") or Path.cwd()).resolve(strict=True)
@@ -98,15 +101,18 @@ def execute(r, opts: dict, d=None) -> dict:
         if not picked:
             return dict(base, exit_code=75, reason=empty_reason, run_cwd=str(cwd))
         wrapped = bridge_events.wrap_prompt(prompt_text, raw=bool(options.get("raw")))
+        wrapped_b = wrapped.encode("utf-8")
+        use_stdin = len(wrapped_b) > 8192 or wrapped.lstrip().startswith("-")
         cooldown_s = int(os.environ.get("BRIDGE_COOLDOWN_SEC", "1800"))
         for acc, profile in picked:
-            cmd = [*cmd_prefix, "-p", wrapped, "--model", _ROLES[role]]
-            if options.get("plan"):
+            cmd = [*cmd_prefix, "-p", *([] if use_stdin else [wrapped]), "--model", _ROLES[role]]
+            if options.get("plan") or options.get("sandbox") == "read-only":
                 cmd.extend(["--permission-mode", "plan"])
             if options.get("json"):
                 cmd.extend(["--output-format", "json"])
             managed = [sys.executable, "-I", "-B", "-c", _ENV_LAUNCHER, ENV_KEY, str(profile), *cmd]
-            res = process.run_managed(managed, cwd=cwd, env=env_opt, timeout_s=_remaining(deadline))
+            res = process.run_managed(managed, cwd=cwd, env=env_opt,
+                                      stdin_bytes=wrapped_b if use_stdin else None, timeout_s=_remaining(deadline))
             raw_out = res.stdout.decode("utf-8", "replace")
             raw_err = res.stderr.decode("utf-8", "replace")
             out_txt = bridge_events.redact_value(raw_out)
@@ -138,13 +144,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--file", type=Path)
     parser.add_argument("--timeout", type=float, default=600.0)
     parser.add_argument("--login")
+    parser.add_argument("--sandbox", choices=("read-only", "workspace-write", "danger-full-access"))
     parser.add_argument("--reset-cooldown", nargs="?", const="")
-    for flag in ("plan", "raw", "json", "status", "add-account"):
+    for flag in ("plan", "worktree", "raw", "json", "status", "add-account"):
         parser.add_argument("--" + flag, action="store_true")
     try:
         ns = parser.parse_args(argv)
     except SystemExit as exc:
         return 0 if exc.code == 0 else 1
+    if ns.worktree:
+        print("[claude-bridge] --worktree is not supported.", file=sys.stderr)
+        return 1
     roots = paths.roots()
     deadline = monotonic() + ns.timeout
     if ns.status:
@@ -174,10 +184,14 @@ def main(argv: list[str] | None = None) -> int:
             if not native_profiles.is_safe_path(prof):
                 return 1
             winfs.ensure_private_dir(prof)
-            managed = [sys.executable, "-I", "-B", "-c", _ENV_LAUNCHER, ENV_KEY, str(prof), *cmd_prefix, "auth", "login"]
-            res = process.run_managed(managed, cwd=prof, timeout_s=_remaining(deadline))
-            return 124 if res.timed_out else (res.returncode or 0)
-        except TimeoutError:
+            if cmd_prefix[0].lower().endswith((".cmd", ".bat", ".ps1")):
+                return 126
+            child_env = {k: v for k, v in os.environ.items()
+                         if k not in ("CLAUDE_CONFIG_DIR", "GEMINI_CLI_HOME", "CODEX_HOME", "CLINE_DIR")}
+            child_env[ENV_KEY] = str(prof)
+            res = subprocess.run([*cmd_prefix, "auth", "login"], cwd=prof, env=child_env, timeout=_remaining(deadline))
+            return res.returncode or 0
+        except (TimeoutError, subprocess.TimeoutExpired):
             return 124
         except (OSError, ValueError):
             return 1

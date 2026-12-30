@@ -1,16 +1,55 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const PAYLOAD_MAP_REL = 'docs/specs/payload-map.json';
+const STRICT_TARGET_DIRS = [
+  'resources/worker-orchestrator/windows',
+  'resources/worker-orchestrator/bin',
+];
+
+const INSTALL_SH_REMOVALS = [
+  /^receipt_root=.*\n/m,
+  /^global=1\n/m,
+  /^status_home=''\n/m,
+  /\n      if \[\[ -n \$status_home \]\]; then rm -rf -- "\$status_home"; fi/,
+  /^sha256_file\(\) \{\n[\s\S]*?^ensure_private_dir\(\) \{\n[\s\S]*?^\}\n\n/m,
+  / receipt="\$receipt_root\/\$2"/,
+  /^  check_path "\$receipt"\n/m,
+  /^      if \(\( ! dry_run \)\) && declare -F write_receipt >\/dev\/null && \[\[ -f \$receipt \]\] && ! is_unmodified_managed "\$source" "\$receipt"; then write_receipt "\$source" "\$receipt"; fi\n/m,
+  /^      if \(\( ! dry_run \)\) && \[\[ ! -f \$receipt \]\]; then write_receipt "\$source" "\$receipt"; fi\n/m,
+  / && ! is_unmodified_managed "\$destination" "\$receipt"/,
+  /^    write_receipt "\$source" "\$receipt"\n/m,
+  /^ensure_private_dir "\$prefix\/\.local\/state\/agent-bridge"\nensure_private_dir "\$prefix\/\.config\/agent-bridge"\n\n/m,
+  /^retire_legacy_skill\(\) \{\n[\s\S]*?^\}\n\n/m,
+  /^if \(\( global \)\); then\n[\s\S]*?^fi\n/m,
+  /\n# --status creates runtime directories and takes the scheduler lock\.\n[\s\S]*$/,
+];
 
 function sha256Buf(buf) {
   return createHash('sha256').update(buf).digest('hex');
 }
 
+function normalizeKey(filePath) {
+  const abs = resolve(filePath);
+  return process.platform === 'win32' ? abs.toLowerCase() : abs;
+}
+
 function samePath(a, b) {
-  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  return normalizeKey(a) === normalizeKey(b);
+}
+
+function transformEmbeddedInstallSh(sourceText) {
+  let script = sourceText;
+  for (const pattern of INSTALL_SH_REMOVALS) {
+    if (!pattern.test(script)) {
+      return { ok: false, error: `pattern mismatch: ${pattern}` };
+    }
+    script = script.replace(pattern, '');
+  }
+  script = script.replace('--no-global) global=0 ;;', '--no-global) ;;');
+  return { ok: true, content: script };
 }
 
 function canonicalJson(value) {
@@ -41,13 +80,14 @@ function readManifestJson(rootDir, manifestRel, errors) {
   }
 }
 
-function verifyPair(rootDir, pair, errors) {
+function verifyPair(rootDir, pair, expectedTargets, errors) {
   if (!pair || typeof pair.source !== 'string' || typeof pair.target !== 'string') {
     errors.push('Invalid payload-map pair entry: missing source/target');
     return;
   }
   const srcPath = resolve(rootDir, pair.source);
   const dstPath = resolve(rootDir, pair.target);
+  expectedTargets.add(normalizeKey(dstPath));
   if (!existsSync(srcPath)) {
     errors.push(`Missing sync source file: ${pair.source}`);
     return;
@@ -75,14 +115,16 @@ function verifyFileHash(filePath, displayRel, expectedHash, expectedSize, manife
   }
 }
 
-function verifyManifestBody(rootDir, manifestRel, data, entry, baseDir, errors) {
+function verifyManifestBody(rootDir, manifestRel, data, entry, baseDir, expectedTargets, errors) {
   if (Array.isArray(data.files)) {
     for (const item of data.files) {
       if (!item || typeof item.path !== 'string') {
         errors.push(`Manifest ${manifestRel}: invalid file entry`);
         continue;
       }
-      verifyFileHash(resolve(baseDir, item.path), item.path, item.sha256, item.size, manifestRel, errors);
+      const targetPath = resolve(baseDir, item.path);
+      expectedTargets.add(normalizeKey(targetPath));
+      verifyFileHash(targetPath, item.path, item.sha256, item.size, manifestRel, errors);
     }
     if (typeof data.digest === 'string' && data.schema === 1) {
       const { digest, ...rest } = data;
@@ -94,7 +136,9 @@ function verifyManifestBody(rootDir, manifestRel, data, entry, baseDir, errors) 
   }
   if (data.files && typeof data.files === 'object') {
     for (const [rel, hash] of Object.entries(data.files)) {
-      verifyFileHash(resolve(baseDir, rel), rel, hash, undefined, manifestRel, errors);
+      const targetPath = resolve(baseDir, rel);
+      expectedTargets.add(normalizeKey(targetPath));
+      verifyFileHash(targetPath, rel, hash, undefined, manifestRel, errors);
     }
     return;
   }
@@ -102,41 +146,68 @@ function verifyManifestBody(rootDir, manifestRel, data, entry, baseDir, errors) 
     const customTarget = typeof entry === 'object' ? (entry.target || entry.file) : null;
     const targetRel = customTarget || 'install.sh';
     const targetPath = customTarget ? resolve(rootDir, targetRel) : resolve(baseDir, targetRel);
+    expectedTargets.add(normalizeKey(targetPath));
     verifyFileHash(targetPath, targetRel, data.sha256, undefined, manifestRel, errors);
     return;
   }
   errors.push(`Manifest ${manifestRel}: unrecognized schema (no "files" or "sha256")`);
 }
 
-function verifyManifestEntry(rootDir, entry, errors) {
+function verifyManifestEntry(rootDir, entry, expectedTargets, errors) {
   const manifestRel = typeof entry === 'string' ? entry : (entry?.path || entry?.manifest);
   if (typeof manifestRel !== 'string' || !manifestRel) {
     errors.push('Invalid manifest entry in payload-map.json');
     return;
   }
+  expectedTargets.add(normalizeKey(resolve(rootDir, manifestRel)));
   const loaded = readManifestJson(rootDir, manifestRel, errors);
   if (!loaded) return;
   const customDir = typeof entry === 'object' ? (entry.baseDir || entry.dir) : null;
   const baseDir = customDir ? resolve(rootDir, customDir) : dirname(loaded.fullPath);
-  verifyManifestBody(rootDir, manifestRel, loaded.data, entry, baseDir, errors);
+  verifyManifestBody(rootDir, manifestRel, loaded.data, entry, baseDir, expectedTargets, errors);
 }
 
-function verifyGeneratedEntry(rootDir, item, errors) {
+function verifyGeneratedTransform(item, srcPath, dstPath, errors) {
+  if (!existsSync(srcPath)) return;
+  if (item.generator === 'src/build.mjs#buildOrchestrator') {
+    const transformed = transformEmbeddedInstallSh(readFileSync(srcPath, 'utf8'));
+    if (!transformed.ok) {
+      errors.push(`Generated entry ${item.target}: ${item.source} failed buildOrchestrator transform (${transformed.error})`);
+      return;
+    }
+    if (Buffer.compare(Buffer.from(transformed.content, 'utf8'), readFileSync(dstPath)) !== 0) {
+      errors.push(`Generated drift detected: ${item.target} does not match build output of ${item.source}`);
+    }
+    return;
+  }
+  if (typeof item.generator === 'string' && item.generator.trim()) {
+    errors.push(`Generated entry ${item.target}: unsupported generator "${item.generator}"`);
+    return;
+  }
+  if (Buffer.compare(readFileSync(srcPath), readFileSync(dstPath)) !== 0) {
+    errors.push(`Generated drift detected: ${item.target} differs from ${item.source}`);
+  }
+}
+
+function verifyGeneratedEntry(rootDir, item, expectedTargets, errors) {
   if (!item || typeof item.source !== 'string' || typeof item.target !== 'string') {
     errors.push('Invalid payload-map generated entry: missing source/target');
     return;
   }
   const srcPath = resolve(rootDir, item.source);
   const dstPath = resolve(rootDir, item.target);
+  expectedTargets.add(normalizeKey(dstPath));
   if (!existsSync(srcPath)) errors.push(`Missing generated source file: ${item.source}`);
   if (!existsSync(dstPath)) {
     errors.push(`Missing generated target file: ${item.target}`);
     return;
   }
+  verifyGeneratedTransform(item, srcPath, dstPath, errors);
   if (typeof item.manifest !== 'string' || !item.manifest.trim()) {
     errors.push(`Generated entry ${item.target}: missing "manifest" reference`);
     return;
   }
+  expectedTargets.add(normalizeKey(resolve(rootDir, item.manifest)));
   const loaded = readManifestJson(rootDir, item.manifest, errors);
   if (!loaded) return;
   const { data, fullPath } = loaded;
@@ -156,6 +227,30 @@ function verifyGeneratedEntry(rootDir, item, errors) {
   }
 }
 
+function scanDirForStrays(rootDir, relRoot, dir, expectedTargets, errors) {
+  const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  let hasEntries = false;
+  for (const entry of entries) {
+    hasEntries = true;
+    const full = join(dir, entry.name);
+    const rel = relative(rootDir, full).replace(/\\/g, '/');
+    if (entry.isDirectory()) {
+      const subHasEntries = scanDirForStrays(rootDir, relRoot, full, expectedTargets, errors);
+      if (!subHasEntries) errors.push(`Unexpected stray directory in ${relRoot}: ${rel}`);
+    } else if (!expectedTargets.has(normalizeKey(full))) {
+      errors.push(`Unexpected stray file in ${relRoot}: ${rel}`);
+    }
+  }
+  return hasEntries;
+}
+
+function verifyNoStrayFiles(rootDir, expectedTargets, errors) {
+  for (const relRoot of STRICT_TARGET_DIRS) {
+    const fullDir = resolve(rootDir, relRoot);
+    if (existsSync(fullDir)) scanDirForStrays(rootDir, relRoot, fullDir, expectedTargets, errors);
+  }
+}
+
 export function checkSync(rootDir = process.cwd()) {
   const mapPath = resolve(rootDir, PAYLOAD_MAP_REL);
   if (!existsSync(mapPath)) {
@@ -171,11 +266,13 @@ export function checkSync(rootDir = process.cwd()) {
     return { ok: false, errors: [`Invalid ${PAYLOAD_MAP_REL}: expected "pairs" array`], pairs: 0, generated: 0, manifests: 0 };
   }
   const errors = [];
-  for (const pair of data.pairs) verifyPair(rootDir, pair, errors);
+  const expectedTargets = new Set();
+  for (const pair of data.pairs) verifyPair(rootDir, pair, expectedTargets, errors);
   const generated = Array.isArray(data.generated) ? data.generated : [];
-  for (const item of generated) verifyGeneratedEntry(rootDir, item, errors);
+  for (const item of generated) verifyGeneratedEntry(rootDir, item, expectedTargets, errors);
   const manifests = Array.isArray(data.manifests) ? data.manifests : [];
-  for (const m of manifests) verifyManifestEntry(rootDir, m, errors);
+  for (const m of manifests) verifyManifestEntry(rootDir, m, expectedTargets, errors);
+  verifyNoStrayFiles(rootDir, expectedTargets, errors);
   return { ok: errors.length === 0, errors, pairs: data.pairs.length, generated: generated.length, manifests: manifests.length };
 }
 

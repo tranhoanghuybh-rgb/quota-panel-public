@@ -62,8 +62,29 @@ async function makeTempDir(t, prefix, base = tmpdir()) {
   return dir;
 }
 
+let cachedPython = null;
+async function findPython() {
+  if (cachedPython) return cachedPython;
+  const candidates = process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python'];
+  for (const candidate of candidates) {
+    try {
+      const { stdout } = await execFileAsync(candidate, ['-B', '-c', 'import sys; print(sys.version_info[0])']);
+      if (stdout.trim() === '3') {
+        cachedPython = candidate;
+        return candidate;
+      }
+    } catch {
+      // try next
+    }
+  }
+  throw new Error('Python 3 executable not found');
+}
+
 async function runPython(code, args = [], env = process.env) {
-  return execFileAsync('python3', ['-B', '-c', code, ...args], { env });
+  const py = await findPython();
+  return execFileAsync(py, ['-B', '-c', code, ...args], {
+    env: { ...env, PYTHONDONTWRITEBYTECODE: '1' },
+  });
 }
 
 async function createStubCli(dir, name, body) {

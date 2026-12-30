@@ -83,12 +83,30 @@ async function readReasoning(path) {
   return reasoning;
 }
 
+function lookupPrice(prices, provider, modelId) {
+  if (!prices || typeof prices !== 'object' || !modelId) return undefined;
+  const direct = provider ? prices[provider]?.[modelId] : undefined;
+  if (direct) return direct;
+  if (provider !== 'openai' && provider !== 'openai-compatible') return undefined;
+  for (const [key, models] of Object.entries(prices)) {
+    if (key === provider || !models || typeof models !== 'object') continue;
+    if (Object.hasOwn(models, modelId)) return models[modelId];
+  }
+  return undefined;
+}
+
 async function sessionFiles(sessions) {
   const files = [];
   // Unlike glob, readdir reports an inaccessible sessions tree.
   for (const directory of await readdir(sessions, { withFileTypes: true })) {
     if (!directory.isDirectory() || directory.name.startsWith('.')) continue;
-    const entries = await readdir(join(sessions, directory.name), { withFileTypes: true });
+    let entries;
+    try {
+      entries = await readdir(join(sessions, directory.name), { withFileTypes: true });
+    } catch (error) {
+      if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') continue;
+      throw error;
+    }
     for (const entry of entries) {
       if (entry.name.startsWith('.') || !entry.name.endsWith('.messages.json')) continue;
       if (entry.isFile() || (!isWindows && entry.isSymbolicLink())) files.push(join(directory.name, entry.name));
@@ -98,10 +116,15 @@ async function sessionFiles(sessions) {
 }
 
 async function fileVersion(path) {
-  const info = await (isWindows ? lstat : stat)(path, { bigint: true });
-  if (!info.isFile()) return null;
-  const { mtimeNs, ctimeNs, size, ino } = info;
-  return [mtimeNs, ctimeNs, size, ino].join(':');
+  try {
+    const info = await (isWindows ? lstat : stat)(path, { bigint: true });
+    if (!info.isFile()) return null;
+    const { mtimeNs, ctimeNs, size, ino } = info;
+    return [mtimeNs, ctimeNs, size, ino].join(':');
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR' || error?.code === 'ELOOP') return null;
+    throw error;
+  }
 }
 
 async function logFileVersion(path) {
@@ -137,7 +160,13 @@ export async function readUsage(prices, sessions = join(clineDataDir(), 'session
 
   for (const [index, file] of files.entries()) {
     if (versions[index] === null) continue;
-    const contents = await readFile(join(root, file), 'utf8');
+    let contents;
+    try {
+      contents = await readFile(join(root, file), 'utf8');
+    } catch (error) {
+      if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR' || error?.code === 'ELOOP') continue;
+      throw error;
+    }
     let session;
     try { session = JSON.parse(contents.replace(/^\uFEFF/, '')); } catch { continue; }
     const messages = Array.isArray(session) ? session : session?.messages;
@@ -155,7 +184,7 @@ export async function readUsage(prices, sessions = join(clineDataDir(), 'session
         tokens.outputTokens, tokens.cacheReadTokens, tokens.cacheWriteTokens);
       tokens.outputTokens += reasoning.get(usage) ?? 0;
       reasoning.delete(usage);
-      const price = prices?.[message.modelInfo?.provider]?.[message.modelInfo?.id];
+      const price = lookupPrice(prices, message.modelInfo?.provider, message.modelInfo?.id);
       const cost = estimate(tokens, price);
       addUsage(total, tokens, cost);
       if (Number.isFinite(message.ts) && message.ts >= start.getTime() && message.ts < end.getTime()) {

@@ -55,6 +55,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --plan) PLAN_MODE=1 ;;
+    --worktree) die "--worktree is not supported by claude-bridge." ;;
     --raw) RAW_PROMPT=1 ;;
     --json) JSON_MODE=1 ;;
     --status) ACTION="status" ;;
@@ -160,6 +161,12 @@ fi
 
 TMP_RUN="$(mktemp -d "${TMPDIR:-/tmp}/claude-bridge.XXXXXX")"
 trap 'rm -rf "${TMP_RUN}"' EXIT
+PROMPT_BYTES="$(printf '%s' "${PROMPT}" | wc -c | tr -d '[:space:]')"
+USE_STDIN=0
+if (( PROMPT_BYTES > 32768 )); then
+  USE_STDIN=1
+  printf '%s' "${PROMPT}" > "${TMP_RUN}/prompt"
+fi
 
 for ACC in ${CANDIDATES[@]+"${CANDIDATES[@]}"}; do
   PROFILE_HOME="$(np home claude "${ACC}" --home "${HOME}")"
@@ -168,16 +175,19 @@ for ACC in ${CANDIDATES[@]+"${CANDIDATES[@]}"}; do
     CD_LEFT="$(np cooldown claude "${ACC}" --cooldown-dir "${COOLDOWN_DIR}")"
     [[ "${CD_LEFT}" == "0" ]] || die "COOLDOWN: claude-${ACC} (${CD_LEFT}s left)." 75
   fi
-  CMD=("${CLI_BIN}" -p "${PROMPT}" --model "${MODEL}")
+  CMD=("${CLI_BIN}" -p --model "${MODEL}")
   [[ "${PLAN_MODE}" != 1 ]] || CMD+=(--permission-mode plan)
   [[ "${JSON_MODE}" != 1 ]] || CMD+=(--output-format json)
+  [[ "${USE_STDIN}" == 1 ]] || CMD+=(-- "${PROMPT}")
+  STDIN_SRC="/dev/null"
+  [[ "${USE_STDIN}" != 1 ]] || STDIN_SRC="${TMP_RUN}/prompt"
   set +e
   (
     cd "${RUN_CWD}"
     unset GEMINI_CLI_HOME CODEX_HOME CLINE_DIR
     export CLAUDE_CONFIG_DIR="${PROFILE_HOME}"
     exec python3 -B "${PLATFORM_HELPER}" run-timeout "${TIMEOUT}" -- ${CMD[@]+"${CMD[@]}"}
-  ) >"${TMP_RUN}/out" 2>"${TMP_RUN}/err"
+  ) <"${STDIN_SRC}" >"${TMP_RUN}/out" 2>"${TMP_RUN}/err"
   RC=$?
   set -e
   QUOTA_CLASS="$(np classify-quota claude "${RC}" "${TMP_RUN}/out" "${TMP_RUN}/err")"

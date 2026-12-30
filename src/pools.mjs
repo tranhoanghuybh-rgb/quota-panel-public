@@ -42,13 +42,13 @@ def trusted(entry):
                    and group.gr_gid in os.getgrouplist(user.pw_name, user.pw_gid)
                    for user in pwd.getpwall())):
         return False
+    if not hasattr(os, "getxattr"): return True
     try:
         acl = os.getxattr(entry, "system.posix_acl_access", follow_symlinks=False)
     except OSError as exc:
         return exc.errno in (errno.ENODATA, errno.ENOTSUP)
     return not any(tag in (0x02, 0x08) and perms & 0x02
                    for tag, perms, _ in struct.iter_unpack("<HHI", acl[4:]))
-
 
 if not all(trusted(entry) for entry in (path, path.parent, path.parent.parent, home)):
     sys.exit("Unsafe registry module")
@@ -404,7 +404,7 @@ function requestWindowsRegistry(request, workerClient) {
     if (field === 'pool') {
       if (!value || typeof value !== 'object' || Array.isArray(value) ||
           Object.entries(value).some(([key, entry]) => !publicPoolFields.has(key) ||
-            !['string', 'number', 'boolean'].includes(typeof entry))) {
+            (entry !== null && !['string', 'number', 'boolean'].includes(typeof entry)))) {
         throw new Error('Invalid pool schema');
       }
       args.pool = { ...value };

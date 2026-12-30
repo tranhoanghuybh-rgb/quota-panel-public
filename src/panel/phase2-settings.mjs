@@ -96,7 +96,7 @@ export function buildAlertsSection(t, thresholds, onSaveThresholds, statusEl, do
     balance.input.value = String(next.lowBalanceUsd);
     return afterAsync(
       onSaveThresholds?.(next),
-      res => setStatus(statusEl, res, t('settings.alertsSaved'), '', onStatusChange),
+      res => setStatus(statusEl, res, t('settings.alertsSaved'), t('error.unknown'), onStatusChange),
       () => setStatus(statusEl, { ok: false }, '', t('error.unknown'), onStatusChange),
     );
   });
@@ -204,7 +204,7 @@ export function buildBackupSection(t, handlers = {}, statusEl, doc = globalThis.
   const exportBtn = guardedBtn(doc, { text: t('settings.backupExportBtn'), className: 'qp-btn qp-btn-secondary qp-backup-export', action: 'export-backup' }, () => (
     afterAsync(
       (handlers?.onExportBackup ?? handlers?.onExport)?.(),
-      res => setStatus(statusEl, res, t('settings.backupExportDone'), '', handlers?.onStatusChange),
+      res => setStatus(statusEl, res, t('settings.backupExportDone'), t('error.unknown'), handlers?.onStatusChange),
       () => setStatus(statusEl, { ok: false }, '', t('error.unknown'), handlers?.onStatusChange),
     )
   ));

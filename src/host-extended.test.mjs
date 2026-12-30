@@ -153,8 +153,9 @@ describe('host-extended.mjs full Wave 1D integration', () => {
     assert.equal(fx.clipboard.length, 2);
     assert.match(fx.clipboard[1], /codex/);
 
+    assert.equal(await fx.host.handleMessage({ type: 'openExternalLogin', url: 'https://auth.openai.com/oauth/authorize?client_id=test' }, fx.panel), true);
+    assert.deepEqual(fx.openedUrls, ['https://auth.openai.com/oauth/authorize?client_id=test']);
     assert.equal(await fx.host.handleMessage({ type: 'openExternalLogin', url: 'https://auth.example.com/login' }, fx.panel), true);
-    assert.deepEqual(fx.openedUrls, ['https://auth.example.com/login']);
     assert.equal(await fx.host.handleMessage({ type: 'openExternalLogin', url: 'javascript:alert(1)' }, fx.panel), true);
     assert.equal(fx.openedUrls.length, 1);
 

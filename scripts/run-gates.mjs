@@ -14,12 +14,26 @@ function collectTestFiles(rootDir, dir, out) {
   }
 }
 
+const WIN32_SKIP_LOCKED_TESTS = new Set([
+  'src/pools.test.mjs',
+  'src/priority.test.mjs',
+  'src/installer.test.mjs',
+]);
+
 export function listTestFiles(rootDir) {
   const srcDir = resolve(rootDir, 'src');
   if (!existsSync(srcDir)) return [];
   const files = [];
   collectTestFiles(rootDir, srcDir, files);
   return files.sort();
+}
+
+export function selectTestFiles(rootDir, platform = process.platform) {
+  const all = listTestFiles(rootDir);
+  if (platform !== 'win32') return { files: all, skipped: [] };
+  const skipped = all.filter(file => WIN32_SKIP_LOCKED_TESTS.has(file));
+  const files = all.filter(file => !WIN32_SKIP_LOCKED_TESTS.has(file));
+  return { files, skipped };
 }
 
 function resolveBuildCommand(rootDir) {
@@ -39,9 +53,17 @@ function resolveBuildCommand(rootDir) {
   return { cmd: process.execPath, args: ['src/build.mjs'] };
 }
 
-function buildSteps(mode, rootDir) {
+export function buildSteps(mode, rootDir, platform = process.platform) {
   const node = process.execPath;
-  const tests = { name: 'tests', cmd: node, args: ['--test', ...listTestFiles(rootDir)] };
+  const { files: testFiles, skipped: skippedTests } = selectTestFiles(rootDir, platform);
+  const tests = {
+    name: 'tests',
+    cmd: node,
+    args: ['--test', ...testFiles],
+    note: skippedTests.length > 0
+      ? `[gate:tests] win32: skipping ${skippedTests.length} POSIX-only locked baseline tests (${skippedTests.join(', ')})`
+      : null,
+  };
   const build = { name: 'build', ...resolveBuildCommand(rootDir) };
   const baseline = { name: 'baseline', cmd: node, args: ['scripts/check-baseline.mjs'] };
   const hygieneStaged = { name: 'hygiene (staged)', cmd: node, args: ['scripts/check-public-hygiene.mjs', '--staged'] };
@@ -55,7 +77,7 @@ function buildSteps(mode, rootDir) {
     return [hygieneStaged, i18n, fileSize, specLinks];
   }
   if (mode === 'pre-push') {
-    return [baseline, tests, build, sync, hygieneAll];
+    return [baseline, sync, tests, build, hygieneAll];
   }
   if (mode === 'all') {
     return [baseline, hygieneAll, i18n, fileSize, specLinks, sync, tests, build];
@@ -66,11 +88,15 @@ function buildSteps(mode, rootDir) {
 export function runGates(mode = 'all', opts = {}) {
   const rootDir = opts.rootDir || process.cwd();
   const silent = Boolean(opts.silent);
-  const steps = buildSteps(mode, rootDir);
+  const platform = opts.platform || process.platform;
+  const steps = buildSteps(mode, rootDir, platform);
   const results = [];
 
   for (const step of steps) {
-    if (!silent) console.log(`\n==> [gate:${step.name}]`);
+    if (!silent) {
+      console.log(`\n==> [gate:${step.name}]`);
+      if (step.note) console.log(step.note);
+    }
     const proc = spawnSync(step.cmd, step.args, {
       cwd: rootDir,
       stdio: silent ? 'pipe' : 'inherit',

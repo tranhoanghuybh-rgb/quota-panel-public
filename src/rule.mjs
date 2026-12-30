@@ -1,8 +1,11 @@
 import { spawn } from 'node:child_process';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { withFileLock } from './file-lock.mjs';
 import { augmentPosixPath } from './platform-paths.mjs';
 
 const worker = String.raw`
-import ctypes, errno, fcntl, hashlib, json, os, secrets, stat, sys, time
+import ctypes, errno, fcntl, grp, hashlib, json, os, pwd, secrets, stat, struct, sys, time
 from contextlib import ExitStack, suppress
 
 uid, home = os.getuid(), os.path.expanduser("~")
@@ -10,8 +13,35 @@ group, rules = ".config/agent-bridge", ".gemini/config/rules"
 active, disabled = "worker-orchestrator.md", "rule.disabled.md"
 limit, directory = 1024 * 1024, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
+def trusted_dir(fd, info, leaf):
+    if info.st_uid != uid or info.st_mode & 0o002:
+        return False
+    if not leaf or not (info.st_mode & 0o020):
+        return True
+    if not hasattr(os, "getxattr"):
+        return False
+    try:
+        owner = pwd.getpwuid(info.st_uid)
+        gr = grp.getgrgid(info.st_gid)
+    except KeyError:
+        return False
+    if (owner.pw_gid != gr.gr_gid or set(gr.gr_mem) - {owner.pw_name}
+            or any(user.pw_uid != owner.pw_uid
+                   and gr.gr_gid in os.getgrouplist(user.pw_name, user.pw_gid)
+                   for user in pwd.getpwall())):
+        return False
+    try:
+        acl = os.getxattr(fd, "system.posix_acl_access")
+    except OSError as exc:
+        return exc.errno in (errno.ENODATA, errno.ENOTSUP)
+    if len(acl) < 4 or (len(acl) - 4) % 8:
+        return False
+    return not any(tag in (0x02, 0x08) and perms & 0x02
+                   for tag, perms, _ in struct.iter_unpack("<HHI", acl[4:]))
+
 def open_dir(stack, parent, path, create=False):
-    for name in path.split("/"):
+    parts = path.split("/")
+    for idx, name in enumerate(parts):
         if create:
             with suppress(FileExistsError):
                 os.mkdir(name, 0o700, dir_fd=parent)
@@ -22,7 +52,7 @@ def open_dir(stack, parent, path, create=False):
             return None
         stack.callback(os.close, child)
         info = os.fstat(child)
-        if info.st_uid != uid or info.st_mode & (0o022 if name == path.split("/")[-1] else 0o002):
+        if not trusted_dir(child, info, idx == len(parts) - 1):
             raise ValueError("Unsafe rule directory")
         parent = child
     return parent
@@ -174,10 +204,18 @@ except (UnicodeError, ValueError, OSError) as error:
     print(json.dumps({"error": msg}))
 `;
 
-function requestRule(request) {
+function spawnRuleWorker(request) {
   return new Promise((resolve, reject) => {
-    const env = { ...process.env, PATH: augmentPosixPath(process.env) };
-    const child = spawn('python3', ['-B', '-c', worker], { stdio: ['pipe', 'pipe', 'ignore'], env });
+    const cleaned = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !/^PYTHON/i.test(key)),
+    );
+    const env = { ...cleaned, PATH: augmentPosixPath(process.env) };
+    const child = spawn('python3', ['-IB', '-c', worker], {
+      stdio: ['pipe', 'pipe', 'ignore'],
+      env,
+      timeout: 10_000,
+      killSignal: 'SIGKILL',
+    });
     let output = '';
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', chunk => { output += chunk; });
@@ -195,6 +233,11 @@ function requestRule(request) {
     });
     child.stdin.end(JSON.stringify(request));
   });
+}
+
+function requestRule(request) {
+  const lockPath = join(homedir(), '.config', 'agent-bridge', '.rule.lock');
+  return withFileLock(lockPath, () => spawnRuleWorker(request), { timeoutMs: 10_000 });
 }
 
 const conflictCodes = new Set(['CONFLICT', 'REVISION_MISMATCH']);

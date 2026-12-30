@@ -320,7 +320,7 @@ test('extension.mjs chooseBrowser() discovers browsers on darwin and generalizes
         },
         showErrorMessage() {},
       },
-      env: { clipboard: { writeText: async () => {} } },
+      env: { language: 'vi', clipboard: { writeText: async () => {} } },
     };
     let discoverCalls = 0;
     let nextBrowsers = [{ id: 'chrome:native', name: 'Google Chrome', profiles: [] }];
