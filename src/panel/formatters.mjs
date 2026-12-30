@@ -8,6 +8,12 @@ const dollarsFmtVi = new Intl.NumberFormat('vi-VN', {
 const dollarsFmtEn = new Intl.NumberFormat('en-US', {
   style: 'currency', currency: 'USD', maximumFractionDigits: 8,
 });
+const currencyCompactFmtVi = new Intl.NumberFormat('vi-VN', {
+  minimumFractionDigits: 2, maximumFractionDigits: 2,
+});
+const currencyCompactFmtEn = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2, maximumFractionDigits: 2,
+});
 const resetDateFmtVi = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
 const resetDateFmtEn = new Intl.DateTimeFormat('en-US', { dateStyle: 'short', timeStyle: 'short' });
 
@@ -39,6 +45,16 @@ export const formatCompact = value => compactFmt.format(value);
 export const formatNumber = (value, locale = 'vi') => (isEnLocale(locale) ? numberFmtEn : numberFmtVi).format(value);
 export const formatDollars = (value, locale = 'vi') => (isEnLocale(locale) ? dollarsFmtEn : dollarsFmtVi).format(value);
 export const formatResetDate = (value, locale = 'vi') => (isEnLocale(locale) ? resetDateFmtEn : resetDateFmtVi).format(value);
+
+export function formatCurrencyCompact(value, locale = 'vi') {
+  if (!Number.isFinite(value)) return '—';
+  const isEn = isEnLocale(locale);
+  if (value > 0 && value < 0.01) return isEn ? '<$0.01' : '<0,01 USD';
+  const normalized = Object.is(value, -0) ? 0 : value;
+  const fmt = isEn ? currencyCompactFmtEn : currencyCompactFmtVi;
+  if (isEn) return normalized < 0 ? `-$${fmt.format(Math.abs(normalized))}` : `$${fmt.format(normalized)}`;
+  return `${fmt.format(normalized)} USD`;
+}
 
 export function balanceAmount(value, locale = 'vi') {
   const [whole, fraction] = String(value).split('.');

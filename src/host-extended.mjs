@@ -8,6 +8,7 @@ import { createFailoverTracker } from './failover.mjs';
 import { classifyWorkspaceState } from './first-run.mjs';
 import { createTranslator, detectIncognitoShortcut, detectSystemLocale, LOCALE_PREFERENCES, resolveLocale } from './i18n/index.mjs';
 import { resolveNativeCliLaunch } from './native-cli-launch.mjs';
+import { purgeNativeProfile, validatePurgeTarget } from './profile-purge.mjs';
 import { classifyApiError } from './providers/errors.mjs';
 import { probeApiConnection } from './providers/models.mjs';
 import { normalizeApiBaseUrl } from './providers/normalize.mjs';
@@ -15,14 +16,10 @@ import { createSecretStore, validateApiKey } from './secret-store.mjs';
 import { formatStatusBar } from './status-bar.mjs';
 import { pingEnabledWorkers } from './worker-ping.mjs';
 import { classifySaveError, readSecretForRow, removeSecretForRow, resolveCredentialStates, resolveRowOrigin } from './host-credentials.mjs';
-import {
-  buildPoolSchema, checkDuplicateCodexLifecycle, cleanupManagedRuleAndSkill, createOpenRouterTracker,
-  delegatePhase2Lifecycle, dismissReadyBannerLifecycle, evaluateAlertsLifecycle, HAD_ACCOUNTS_KEY,
-  initPhase2Lifecycle, listNativeCliProfilesLifecycle, pingNativeRow, readBundledRuleText,
-  reconcileOrchestratorLifecycle, recordManualToggleLifecycle, resolveHostPaths, runAutoInstallLifecycle,
-} from './host-lifecycle.mjs';
+import { buildPoolSchema, checkDuplicateCodexLifecycle, cleanupManagedRuleAndSkill, createOpenRouterTracker, delegatePhase2Lifecycle, dismissReadyBannerLifecycle, evaluateAlertsLifecycle, HAD_ACCOUNTS_KEY, initPhase2Lifecycle, listNativeCliProfilesLifecycle, pingNativeRow, readBundledRuleText, reconcileOrchestratorLifecycle, recordManualToggleLifecycle, resolveHostPaths, runAutoInstallLifecycle } from './host-lifecycle.mjs';
 
 const LOCALE_KEY = 'quota-panel.locale';
+export const DISMISSED_TOOLS_KEY = 'quota-panel.dismissedToolsSig';
 const NATIVE_CLI_ID_RE = /^(?:claude|gemini)[1-9]\d*$/;
 const postNotice = (panel, callId, action, ok, message) => void panel.postMessage({ type: 'hostNotice', callId, action, ok, message });
 
@@ -70,9 +67,7 @@ async function handleProbeApi(ctx, msg, panel) {
   const rawUrl = String(msg.baseUrl ?? '');
   const norm = normalizeApiBaseUrl(rawUrl, { providerId: msg.providerId });
   let apiKey = typeof msg.apiKey === 'string' && msg.apiKey.trim() ? msg.apiKey.trim() : '';
-  if (!apiKey && norm.ok && msg.poolId) {
-    apiKey = (await readSecretForRow({ id: msg.poolId, base_url: norm.baseUrl, provider: msg.providerId }, ctx)) ?? '';
-  }
+  if (!apiKey && norm.ok && msg.poolId) apiKey = (await readSecretForRow({ id: msg.poolId, base_url: norm.baseUrl, provider: msg.providerId }, ctx)) ?? '';
   const result = await probeApiConnection({ baseUrl: rawUrl, apiKey, providerId: msg.providerId });
   void panel.postMessage({ type: 'probeResult', callId: msg.callId, result });
 }
@@ -81,10 +76,7 @@ async function handleSaveApi(ctx, msg, panel) {
   const { snapshot } = ctx.getState();
   const create = Boolean(msg.create);
   const norm = normalizeApiBaseUrl(msg.pool?.baseUrl ?? msg.pool?.base_url ?? '', { providerId: msg.pool?.provider });
-  if (!norm.ok) {
-    void panel.postMessage({ type: 'saveApiResult', callId: msg.callId, ok: false, error: classifyApiError({ code: norm.errorCode }) });
-    return;
-  }
+  if (!norm.ok) return void panel.postMessage({ type: 'saveApiResult', callId: msg.callId, ok: false, error: classifyApiError({ code: norm.errorCode }) });
   const pool = buildPoolSchema(msg.pool, norm, create, (snapshot?.rows || []).map(r => r.id));
   const rawKey = typeof msg.apiKey === 'string' ? msg.apiKey.trim() : '';
   const prevRow = !create ? (snapshot?.rows || []).find(r => r.id === pool.id) : null;
@@ -118,27 +110,24 @@ async function handleRuleAction(ctx, msg, panel) {
     } catch { postNotice(panel, msg.callId, 'resetRule', false, t('error.unknown')); }
     return;
   }
-  try {
-    await cleanupManagedRuleAndSkill(ctx);
-    postNotice(panel, msg.callId, 'cleanupRule', true, t('settings.cleanupDone'));
-  } catch { postNotice(panel, msg.callId, 'cleanupRule', false, t('error.unknown')); }
+  try { await cleanupManagedRuleAndSkill(ctx); postNotice(panel, msg.callId, 'cleanupRule', true, t('settings.cleanupDone')); }
+  catch { postNotice(panel, msg.callId, 'cleanupRule', false, t('error.unknown')); }
 }
 
 async function handleClipboardAction(ctx, msg, panel) {
-  const { snapshot, bridgeStatus } = ctx.getState();
+  const { snapshot, quota, bridgeStatus } = ctx.getState();
   const { locale, t } = getLocaleInfo(ctx);
-  const buildDiag = () => buildSafeDiagnostics({
-    version: ctx.version, platform: ctx.platformName, locale, bridgeStatus, snapshot, aliases: ctx.aliases,
-  });
+  const buildDiag = () => buildSafeDiagnostics({ version: ctx.version, platform: ctx.platformName, locale, bridgeStatus, snapshot, aliases: ctx.aliases });
   if (msg.type === 'copyDiagnostics') {
     await ctx.vscode.env?.clipboard?.writeText(buildDiag());
-    postNotice(panel, msg.callId, 'copyDiagnostics', true, t('settings.diagnosticsCopied'));
-    return;
+    return postNotice(panel, msg.callId, 'copyDiagnostics', true, t('settings.diagnosticsCopied'));
   }
   const kind = PROMPT_KINDS.includes(msg.kind) ? msg.kind : 'customize_rule';
   const missingTools = Array.isArray(msg.missingTools) && msg.missingTools.length
     ? msg.missingTools : (kind === 'install_cli' ? detectMissingCliTools(ctx) : []);
-  const prompt = buildAgentPrompt(kind, { locale, platform: ctx.platformName, missingTools, diagnostics: kind === 'diagnose' ? buildDiag() : '' });
+  const installOpts = kind === 'install_cli'
+    ? { ideName: ctx.vscode.env?.appName || 'Antigravity IDE', appVersion: ctx.version, existingAccounts: snapshot ? classifyWorkspaceState({ snapshot, quota }).visibleRows.length : 0 } : {};
+  const prompt = buildAgentPrompt(kind, { locale, platform: ctx.platformName, missingTools, diagnostics: kind === 'diagnose' ? buildDiag() : '', ...installOpts });
   await ctx.vscode.env?.clipboard?.writeText(prompt);
   const customMsg = t('settings.customizeRuleCopied');
   const notice = kind === 'install_cli' ? t('settings.installCliCopied')
@@ -153,8 +142,7 @@ async function handleLocaleOrAlias(ctx, msg, panel) {
     const info = getLocaleInfo(ctx);
     ctx.failover = createFailoverTracker({ locale: info.locale });
     ctx.onLocaleChanged?.();
-    void panel.postMessage({ type: 'locale', preference: info.preference, locale: info.locale, shortcut: info.shortcut });
-    return;
+    return void panel.postMessage({ type: 'locale', preference: info.preference, locale: info.locale, shortcut: info.shortcut });
   }
   const { t } = getLocaleInfo(ctx);
   try {
@@ -172,22 +160,45 @@ async function handlePingAndLogin(ctx, msg, panel) {
     const rows = snapshot ? classifyWorkspaceState({ snapshot, quota }).visibleRows : [];
     const rowById = new Map(rows.map(r => [r.id, r]));
     const rawResults = await pingEnabledWorkers({
-      rows, locale: info.locale,
-      getApiKey: row => readSecretForRow(row, ctx),
-      pingNativeWorker: row => pingNativeRow(row, quota?.accounts, info.t),
+      rows, locale: info.locale, getApiKey: row => readSecretForRow(row, ctx), pingNativeWorker: row => pingNativeRow(row, quota?.accounts, info.t),
     });
     const results = rawResults.map(item => ({
-      ...item, name: resolveDisplayName(item.id, rowById.get(item.id)?.name ?? item.id, ctx.aliases),
-      reason: item.ok ? null : (item.reason || item.message || null),
+      ...item, name: resolveDisplayName(item.id, rowById.get(item.id)?.name ?? item.id, ctx.aliases), reason: item.ok ? null : (item.reason || item.message || null),
     }));
-    void panel.postMessage({ type: 'pingResults', callId: msg.callId, results });
-    return;
+    return void panel.postMessage({ type: 'pingResults', callId: msg.callId, results });
   }
   const url = typeof msg.url === 'string' ? msg.url.trim() : '';
   if (/^https:\/\//i.test(url) && ctx.vscode.env?.openExternal && ctx.vscode.Uri?.parse) {
     await ctx.vscode.env.openExternal(ctx.vscode.Uri.parse(url));
     void panel.postMessage({ type: 'loginActionResult', message: info.t('login.waiting') });
   }
+}
+
+async function handleToolsAndPurge(ctx, msg, panel) {
+  if (msg.type === 'dismissToolsBanner') {
+    const missingTools = detectMissingCliTools(ctx);
+    await ctx.context.globalState?.update?.(DISMISSED_TOOLS_KEY, missingTools.slice().sort().join(','));
+    return void panel.postMessage({ type: 'missingTools', missingTools, dismissed: true });
+  }
+  const { t } = getLocaleInfo(ctx);
+  const purgeOpts = { home: ctx.paths.home, configDir: ctx.paths.cfgDir, isWindows: ctx.isWindows };
+  const fail = reason => void panel.postMessage({ type: 'profilePurged', callId: msg.callId, ok: false, id: msg.id, reason, message: t('accounts.purgeFailed') });
+  const check = await validatePurgeTarget(msg.id, purgeOpts);
+  if (!check.ok) return fail(check.reason);
+  const snap = ctx.getState?.()?.snapshot;
+  const restored = snap?.revision && Array.isArray(snap.hidden) && snap.hidden.includes(msg.id) && typeof ctx.restoreCardAction === 'function'
+    ? await Promise.resolve().then(() => ctx.restoreCardAction(snap.revision, msg.id)).catch(() => null) : null;
+  const res = await purgeNativeProfile(msg.id, purgeOpts);
+  if (!res.ok) return fail(res.reason);
+  const row = (ctx.getState?.()?.snapshot?.rows || []).find(r => r.id === msg.id) ?? restored?.rows?.find(r => r.id === msg.id);
+  const displayName = resolveDisplayName(msg.id, row?.name ?? msg.id, ctx.aliases);
+  const nextAliases = await setAlias(ctx.paths.aliasesFile, ctx.paths.aliasesLock, msg.id, null, { platform: ctx.platformName }).catch(() => null);
+  if (nextAliases) ctx.aliases = nextAliases;
+  else if (Object.hasOwn(ctx.aliases, msg.id)) { const { [msg.id]: _drop, ...rest } = ctx.aliases; ctx.aliases = rest; }
+  ctx.onLocaleChanged?.();
+  void panel.postMessage({ type: 'aliases', aliases: ctx.aliases });
+  void panel.postMessage({ type: 'profilePurged', callId: msg.callId, ok: true, id: msg.id, mode: res.mode, message: t('accounts.purgeDone', { name: displayName }) });
+  await Promise.resolve(ctx.onNativeCliClosed?.({ hasAuth: true, panel })).catch(() => {});
 }
 
 const MESSAGE_DISPATCH = new Map([
@@ -197,20 +208,21 @@ const MESSAGE_DISPATCH = new Map([
   ['copyDiagnostics', handleClipboardAction], ['copyAgentPrompt', handleClipboardAction],
   ['cleanupRule', handleRuleAction], ['resetRule', handleRuleAction],
   ['dismissReadyBanner', ctx => dismissReadyBannerLifecycle(ctx)],
+  ['dismissToolsBanner', handleToolsAndPurge], ['purgeNativeProfile', handleToolsAndPurge],
 ]);
 
-async function refreshAliasesState(ctx) {
-  ctx.aliases = await readAliases(ctx.paths.aliasesFile, { platform: ctx.platformName }).catch(() => ({}));
-  return ctx.aliases;
-}
+const refreshAliasesState = async ctx => (ctx.aliases = await readAliases(ctx.paths.aliasesFile, { platform: ctx.platformName }).catch(() => ({})));
 
 async function pushReadyMetadata(ctx, panel) {
   const info = getLocaleInfo(ctx);
   await refreshAliasesState(ctx);
+  const missingTools = detectMissingCliTools(ctx);
+  const sig = missingTools.slice().sort().join(',');
+  const dismissed = Boolean(sig && ctx.context.globalState?.get(DISMISSED_TOOLS_KEY) === sig);
   void panel.postMessage({ type: 'locale', preference: info.preference, locale: info.locale, shortcut: info.shortcut });
   void panel.postMessage({ type: 'aliases', aliases: ctx.aliases });
   void panel.postMessage({ type: 'phase2State', ...ctx.phase2.getPhase2State() });
-  void panel.postMessage({ type: 'missingTools', missingTools: detectMissingCliTools(ctx) });
+  void panel.postMessage({ type: 'missingTools', missingTools, dismissed });
 }
 
 function observeFailoverState(ctx, opts) {
@@ -238,8 +250,7 @@ function formatHostStatus(ctx, opts = {}) {
 
 function dispatchExtendedMessage(ctx, msg, panel) {
   const handler = MESSAGE_DISPATCH.get(msg?.type);
-  if (!handler) return delegatePhase2Lifecycle(ctx, msg, panel);
-  return handler(ctx, msg, panel).then(() => true);
+  return handler ? handler(ctx, msg, panel).then(() => true) : delegatePhase2Lifecycle(ctx, msg, panel);
 }
 
 export function createExtendedHost(deps) {

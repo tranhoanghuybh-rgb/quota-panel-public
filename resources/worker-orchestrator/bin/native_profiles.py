@@ -65,7 +65,7 @@ def discover_cli_profiles(home: str | Path | None, kind: str) -> list[dict]:
     base = Path.home() if home is None else Path(home)
     return [] if (_kind(kind) and not _is_safe_dir(base)) else [
         {"id": f"{kind}{n}", "kind": kind, "number": n, "home": str(p),
-         "has_auth": any(_is_marker(d / m) for d in ((p, p / ".gemini") if kind == "gemini" else (p,)) if _is_safe_dir(d) for m in AUTH_MARKERS)}
+         "has_auth": any(_is_marker(d / m) for d in ((p, p / ".gemini") if kind == "gemini" else (p,)) if _is_safe_dir(d) for m in (AUTH_MARKERS if kind == "gemini" else (".credentials.json", "credentials.json", "oauth_creds.json")))}
         for n, p in _iter_profiles(base, kind)]
 def _ensure_dir_fd(folder: Path, private_tail: int = 1) -> int:
     if not bplat.check_no_symlinks(folder) or not (parts := Path(os.path.realpath(folder)).parts[1:]):

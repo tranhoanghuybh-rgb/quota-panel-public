@@ -28,13 +28,13 @@ Thư mục `docs/specs/` là nguồn chân lý duy nhất (Single Source of Trut
   - `ORCH-04`: Kiểm tra thông mạch 1 chạm (`Ping` chỉ-đọc) và thông báo tự chuyển tài khoản đúng 1 lần.
 - **`QUOTA` — Giao diện 3 Tab, Hạn mức & Trải nghiệm Lần đầu (Đợt 1)**
   - `QUOTA-01`: Giao diện lần đầu trắng sạch, khung 3 Tab gọn (0 cuộn ngang `280/360/600px`) và dải 3 nút hành động đầu trang (`☕ Mời cà phê / Buy a coffee` nổi bật + `Hướng dẫn nhanh / Quick Guide` + đổi nhanh `VI/EN`, `v1.2.1`).
-  - `QUOTA-02`: Thẻ hạn mức 2 tầng kèm thanh năng lượng mini, bấm mở rộng chi tiết token/hạn mức/số dư thực (`quota-details.mjs`), tóm tắt chi phí ngày từ bảng giá đóng gói và Skeleton / chống bấm đúp.
+  - `QUOTA-02`: Thẻ hạn mức gọn 2 dòng (badge chỉ số/slot + thanh năng lượng mini), bấm mở rộng chi tiết không trùng lặp thanh tóm tắt cho Codex/Cline/OpenRouter/DeepSeek (`quota-details.mjs`, tiền tệ làm tròn gọn 2 chữ số / `<$0.01`), tóm tắt chi phí ngày từ bảng giá đóng gói và Skeleton / chống bấm đúp.
   - `QUOTA-03`: Thanh trạng thái (Status Bar) 1 chạm và thông báo `Mở ngay` sau cài đặt.
 - **`ACCT` — Quản lý Tài khoản, Phân nhóm & Đăng nhập Đa tài khoản (Đợt 1)**
   - `ACCT-01`: Luồng `+ Thêm tài khoản` phân nhóm theo cách trả tiền (*Gói tháng* vs *API Key*).
-  - `ACCT-02`: Kéo/bấm `↑ ↓` ưu tiên, bật/tắt và menu popover (`Đổi tên / Sửa / Nhân bản / Xóa`).
+  - `ACCT-02`: Kéo/bấm `↑ ↓` ưu tiên, bật/tắt, menu popover (`Đổi tên / Sửa / Nhân bản / Xóa`), nhóm `Tài khoản đã ẩn` thu gọn được và banner gợi ý thiết lập công cụ có nút ẩn (`×`).
   - `ACCT-03`: Đăng nhập đa tài khoản xuyên nền tảng (gồm Remote Workspace), phím tắt HĐH và Duplicate Guard.
-  - `ACCT-04`: Hộp thoại xác nhận xóa an toàn giải tỏa lo mất tài khoản thật.
+  - `ACCT-04`: Hộp thoại xác nhận xóa an toàn (giữ lại / chỉ ẩn khỏi bảng / `Xóa hẳn khỏi máy` cho hồ sơ CLI native `codexN`/`claudeN`/`geminiN` qua `profile-purge.mjs` chống symlink, không chạm tài khoản gốc tại hãng).
 - **`API` — Cloud API, Trang trung gian, Cline Runner & Số dư (Đợt 1)**
   - `API-01`: Form API Key (`type="password"`, SecretStorage), tự chuẩn hóa URL riêng và nhân bản cấu hình.
   - `API-02`: Kiểm tra kết nối API và tải danh sách model `/models` bằng Node.js thuần.
@@ -48,7 +48,7 @@ Thư mục `docs/specs/` là nguồn chân lý duy nhất (Single Source of Trut
   - `I18N-01`: Song ngữ `Tự động / VI / EN` tự nhận diện múi giờ ngoại tuyến (`Asia/Ho_Chi_Minh`, `Asia/Saigon`), khớp `100%` key giữa `vi` và `en`, phủ trọn host + webview tĩnh (`v1.2.1`).
   - `I18N-02`: Luồng cài Download ZIP → Antigravity, `README.md` / `README.vi.md`, `install.ps1` (PS 5.1 & 7) và `Hướng dẫn nhanh`.
 - **`SET` — Cài đặt, Chẩn đoán Sạch, Cảnh báo & Sao lưu (Đợt 1 & Đợt 2)**
-  - `SET-01`: Tùy chỉnh/Khôi phục luật Nano, Nhờ Antigravity cài CLI/Python thiếu và Dọn sạch rule trước khi gỡ.
+  - `SET-01`: Tùy chỉnh/Khôi phục luật Nano, prompt trợ lý thiết lập A–Z với Antigravity (`agent-prompts.mjs`, tự kiểm tra môi trường & hỏi trắc nghiệm 1 lượt) và Dọn sạch rule trước khi gỡ.
   - `SET-02`: Sao chép thông tin chẩn đoán an toàn (che tuyệt đối key/token/HOME).
   - `SET-03`: Ngưỡng cảnh báo hạn mức và số dư tài khoản (Đợt 2).
   - `SET-04`: Sao lưu/Khôi phục cấu hình `0%` key (hỗ trợ chọn tệp `.json`), kiểm tra bản Release mới và chấm báo cập nhật trên tab Cài đặt (Đợt 2).

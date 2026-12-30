@@ -136,6 +136,17 @@ export const extraVi = Object.freeze({
   'settings.alertsRangeHint': 'Phạm vi: 1–90% · $0.1–$1000',
   'settings.supportIntlNote': 'Bấm nút trên để xem thông tin ủng hộ hoặc gắn sao dự án mã nguồn mở trên GitHub. Cảm ơn bạn!',
   'settings.lastChecked': 'Kiểm tra lần cuối: {time}',
+  'accounts.hiddenGroup': 'Tài khoản đã ẩn ({count})',
+  'accounts.purgeBtn': 'Xóa hẳn',
+  'accounts.purgeTitle': 'Xóa hẳn "{name}" trên máy?',
+  'accounts.purgeBody': 'Thao tác này xóa tệp đăng nhập cục bộ của "{name}" để thẻ biến mất hoàn toàn khỏi Quota Panel. Tài khoản gốc tại hãng AI của bạn KHÔNG bị ảnh hưởng — bạn vẫn đăng nhập lại bất cứ lúc nào.',
+  'accounts.purgePrimaryNote': 'Với hồ sơ mặc định, hệ thống chỉ xóa tệp đăng nhập (giữ nguyên các cài đặt cá nhân khác).',
+  'accounts.purgeDone': 'Đã xóa hẳn hồ sơ "{name}" khỏi máy.',
+  'accounts.purgeFailed': 'Không thể xóa hồ sơ này. Hãy thử lại.',
+  'deleteModal.hideBtn': 'Chỉ ẩn khỏi bảng',
+  'deleteModal.purgeBtn': 'Xóa hẳn khỏi máy',
+  'tools.dismissBanner': 'Ẩn gợi ý cài công cụ',
+  'tools.setupBtnFull': '✨ Nhờ Antigravity thiết lập A–Z',
 });
 
 export default extraVi;

@@ -8,7 +8,7 @@ export const CLAUDE_CAPABILITIES = Object.freeze({
   view_image: false, gen_image: false, chat_only: false,
 });
 
-const AUTH_MARKERS = Object.freeze(['.credentials.json', 'credentials.json', 'settings.json', 'oauth_creds.json']);
+const AUTH_MARKERS = Object.freeze(['.credentials.json', 'credentials.json', 'oauth_creds.json']);
 const CLAUDE_ID_RE = /^claude([1-9]\d*)$/;
 const CLAUDE_DIR_RE = /^\.claude-acc([2-9]|[1-9]\d+)$/;
 const VALID_STATUSES = new Set(['READY', 'COOLDOWN', 'UNAVAILABLE']);

@@ -683,11 +683,16 @@ describe('onboarding.mjs & quota-tab.mjs: first-run clean slate, skeleton, 2-tie
 
     const cards = root.querySelectorAll('.qp-quota-card');
     assert.equal(cards.length, 4); // disabled-1 excluded!
+    for (const card of cards) {
+      assert.equal(card.querySelector('.qp-card-tier2'), null, 'Collapsed 2-line card must not render separate tier2 text row');
+      assert.ok(card.querySelector('progress.qp-progress.qp-energy-bar'), 'Collapsed 2-line card must render energy bar on line 2');
+    }
     assert.match(cards[0].getAllText(), /Main Codex/);
-    assert.match(cards[0].getAllText(), /82% left/);
-    assert.match(cards[0].getAllText(), /1\/4 active/);
-    assert.match(cards[1].getAllText(), /Balance: 14\.50 USD/);
-    assert.match(cards[2].getAllText(), /Resting · resets in 1h 30m/);
+    assert.equal(cards[0].querySelector('.qp-pill').textContent, '82% left · 1/4');
+    assert.match(cards[0].querySelector('.qp-pill').title, /1\/4 active/);
+    assert.equal(cards[0].querySelector('progress.qp-progress.qp-energy-bar').value, 82);
+    assert.equal(cards[1].querySelector('.qp-pill').textContent, '$14.50 · 0/4');
+    assert.equal(cards[2].querySelector('.qp-pill').textContent, 'Resting · 1h 30m');
     assert.match(cards[3].getAllText(), /API key or sign-in expired/);
     assert.match(root.querySelector('.qp-daily-cost').textContent, /Today: ~\$0\.08 · 150k tokens/);
 
@@ -702,7 +707,7 @@ describe('onboarding.mjs & quota-tab.mjs: first-run clean slate, skeleton, 2-tie
     await Promise.resolve();
     assert.equal(fixBtn.disabled, false);
 
-    // Vietnamese locale preserves comma decimal formatting for balances.
+    // Vietnamese locale preserves comma decimal formatting for compact balance pills.
     const { t: tVi } = createTranslator({ preference: 'vi' });
     const viRoot = doc.createElement('div');
     renderQuotaTab({
@@ -717,10 +722,101 @@ describe('onboarding.mjs & quota-tab.mjs: first-run clean slate, skeleton, 2-tie
       },
       doc,
     });
-    assert.match(viRoot.querySelector('.qp-quota-card').getAllText(), /Số dư: 14,50 USD/);
+    assert.equal(viRoot.querySelector('.qp-quota-card').querySelector('.qp-pill').textContent, '14,50 USD · 0/4');
   });
 
-  it('renders mini energy bars, click-to-expand details (Cline/Codex/OpenRouter/DeepSeek/Antigravity), and expandedIds persistence', () => {
+  it('formats real OpenRouter 4-decimal, sub-cent, zero, non-USD, and fallback balance strings cleanly on collapsed cards', () => {
+    const accounts = [
+      {
+        id: 'or-regular',
+        displayName: 'OpenRouter Main',
+        status: 'READY',
+        maxSlots: 4,
+        balance: {
+          state: 'ok',
+          balances: [{ currency: 'USD', total: '7.0088', available: true }],
+          remaining: 7.0088,
+          currency: 'USD',
+        },
+      },
+      {
+        id: 'or-subcent',
+        displayName: 'OpenRouter Low',
+        status: 'READY',
+        maxSlots: 4,
+        balance: {
+          state: 'ok',
+          balances: [{ currency: 'USD', total: '0.0023', available: true }],
+          remaining: 0.0023,
+          currency: 'USD',
+        },
+      },
+      {
+        id: 'or-zero',
+        displayName: 'OpenRouter Empty',
+        status: 'READY',
+        maxSlots: 4,
+        balance: {
+          state: 'ok',
+          balances: [{ currency: 'USD', total: '0.0000', available: true }],
+          remaining: 0,
+          currency: 'USD',
+        },
+      },
+      {
+        id: 'cny-main',
+        displayName: 'DeepSeek CNY',
+        status: 'READY',
+        maxSlots: 4,
+        balance: { state: 'ok', balances: [{ currency: 'CNY', total: '12.3456' }] },
+      },
+      {
+        id: 'cny-subcent',
+        displayName: 'DeepSeek CNY Low',
+        status: 'READY',
+        maxSlots: 4,
+        balance: { state: 'ok', balances: [{ currency: 'CNY', total: '0.0023' }] },
+      },
+      {
+        id: 'rem-only',
+        displayName: 'Remaining Only',
+        status: 'READY',
+        maxSlots: 4,
+        balance: { state: 'ok', remaining: 0.0023, currency: 'USD' },
+      },
+      {
+        id: 'non-numeric',
+        displayName: 'Custom Label',
+        status: 'READY',
+        maxSlots: 4,
+        balance: { state: 'ok', balances: [{ currency: 'USD', total: 'Unlimited' }] },
+      },
+    ];
+
+    for (const [locale, expected] of [
+      ['vi', ['7,01 USD · 0/4', '<0,01 USD · 0/4', '0,00 USD · 0/4', '12,35 CNY · 0/4', '<0,01 CNY · 0/4', '<0,01 USD · 0/4', 'Unlimited USD · 0/4']],
+      ['en', ['$7.01 · 0/4', '<$0.01 · 0/4', '$0.00 · 0/4', '12.35 CNY · 0/4', '<0.01 CNY · 0/4', '<$0.01 · 0/4', 'Unlimited USD · 0/4']],
+    ]) {
+      const doc = createMockDoc();
+      const { t } = createTranslator({ preference: locale });
+      const root = doc.createElement('div');
+      renderQuotaTab({ container: root, t, state: { runMode: 'configured', locale, accounts }, doc });
+      const cards = root.querySelectorAll('.qp-quota-card');
+      assert.equal(cards.length, accounts.length);
+      const pills = cards.map(c => c.querySelector('.qp-pill').textContent);
+      assert.deepEqual(pills, expected);
+      assert.equal(pills[0].includes('7.0088'), false);
+      assert.equal(pills[1].includes('0.0023'), false);
+      assert.equal(pills[1].includes('0.00'), false);
+      assert.equal(pills[1].includes('0,00'), false);
+      for (const card of cards) {
+        assert.equal(card.querySelector('.qp-card-tier2'), null);
+        assert.ok(card.querySelector('progress.qp-progress.qp-energy-bar'));
+      }
+    }
+  });
+
+  it('renders mini energy bars, hides duplicate bar on rich expanded cards, formats clean 2-decimal USD, and persists expandedIds', () => {
     const doc = createMockDoc();
     const { t } = createTranslator({ preference: 'en' });
     const root = doc.createElement('div');
@@ -738,8 +834,8 @@ describe('onboarding.mjs & quota-tab.mjs: first-run clean slate, skeleton, 2-tie
         {
           id: 'cline', displayName: 'Cline', status: 'READY', maxSlots: 2,
           clineUsage: {
-            today: { inputTokens: 12000, outputTokens: 3400, cacheReadTokens: 5000, cacheWriteTokens: 1000, estimatedUsd: 0.12 },
-            total: { inputTokens: 120000, outputTokens: 45000, cacheReadTokens: 80000, cacheWriteTokens: 10000, estimatedUsd: 1.45 },
+            today: { inputTokens: 12000, outputTokens: 3400, cacheReadTokens: 5000, cacheWriteTokens: 1000, estimatedUsd: 0.00234567 },
+            total: { inputTokens: 120000, outputTokens: 45000, cacheReadTokens: 80000, cacheWriteTokens: 10000, estimatedUsd: 1.45432198 },
           },
         },
         {
@@ -751,11 +847,14 @@ describe('onboarding.mjs & quota-tab.mjs: first-run clean slate, skeleton, 2-tie
         },
         {
           id: 'or1', displayName: 'OpenRouter', status: 'READY', maxSlots: 2, model: 'anthropic/claude-3.7-sonnet',
-          balance: { state: 'ok', totalCredits: 25, totalUsage: 10.5, remaining: 14.5, asOf: '2026-12-30T10:00:00Z' },
+          balance: { state: 'ok', totalCredits: 25, totalUsage: 17.99123456, remaining: 7.00876544, asOf: '2026-12-30T10:00:00Z' },
         },
         {
           id: 'ds1', displayName: 'DeepSeek', status: 'READY', maxSlots: 2,
           balance: { state: 'ok', balances: [{ currency: 'USD', total: '12.50', toppedUp: '10.00', granted: '2.50' }], asOf: '2026-12-30T10:00:00Z' },
+        },
+        {
+          id: 'plain1', displayName: 'Plain API', provider: 'openai', status: 'READY', maxSlots: 2, model: 'gpt-4o',
         },
       ],
     };
@@ -772,16 +871,16 @@ describe('onboarding.mjs & quota-tab.mjs: first-run clean slate, skeleton, 2-tie
     });
     render();
 
-    // Mini energy bars rendered as <progress class="qp-progress qp-energy-bar"> on every card.
+    // Collapsed cards render mini energy bar; already-expanded Codex hides duplicate summary bar.
     const cards = root.querySelectorAll('.qp-quota-card');
-    assert.equal(cards.length, 4);
-    for (const card of cards) {
-      const bar = card.querySelector('progress.qp-progress.qp-energy-bar');
-      assert.ok(bar, 'Every quota card must render a mini energy bar');
+    assert.equal(cards.length, 5);
+    for (const idx of [0, 2, 3, 4]) {
+      const bar = cards[idx].querySelector('progress.qp-progress.qp-energy-bar');
+      assert.ok(bar, `Collapsed card #${idx} must render a mini energy bar`);
       assert.equal(bar.max, 100);
     }
-    assert.equal(cards[1].querySelector('progress.qp-progress.qp-energy-bar').value, 40);
-    assert.equal(cards[2].querySelector('progress.qp-progress.qp-energy-bar').value, 58);
+    assert.equal(cards[1].querySelector('progress.qp-progress.qp-energy-bar'), null, 'Expanded Codex hides duplicate summary bar');
+    assert.equal(cards[2].querySelector('progress.qp-progress.qp-energy-bar').value, 28);
 
     // Pre-expanded Antigravity & Codex details persist across render.
     const agCard = root.querySelector('[data-card="antigravity"]');
@@ -792,33 +891,70 @@ describe('onboarding.mjs & quota-tab.mjs: first-run clean slate, skeleton, 2-tie
     assert.equal(cards[1].querySelector('.qp-card-toggle').getAttribute('aria-expanded'), 'true');
     const codexDetails = cards[1].querySelector('.qp-card-details');
     assert.ok(codexDetails);
+    assert.equal(codexDetails.querySelectorAll('progress.qp-progress').length, 2);
     assert.match(codexDetails.getAllText(), /5h/);
     assert.match(codexDetails.getAllText(), /Weekly/);
     assert.match(codexDetails.getAllText(), /Resets:/);
 
-    // Click to expand Cline, OpenRouter, and DeepSeek details.
-    cards[0].querySelector('.qp-card-toggle').dispatchEvent({ type: 'click' });
+    // Collapsing Codex brings back the summary energy bar (value 40).
+    cards[1].querySelector('.qp-card-toggle').dispatchEvent({ type: 'click' });
+    assert.equal(root.querySelectorAll('.qp-quota-card')[1].querySelector('progress.qp-progress.qp-energy-bar').value, 40);
+    root.querySelectorAll('.qp-quota-card')[1].querySelector('.qp-card-toggle').dispatchEvent({ type: 'click' });
+    assert.equal(root.querySelectorAll('.qp-quota-card')[1].querySelector('progress.qp-progress.qp-energy-bar'), null);
+
+    // Click to expand Cline, OpenRouter, DeepSeek (hide duplicate energy bar) and Plain API (keeps energy bar).
+    root.querySelectorAll('.qp-quota-card')[0].querySelector('.qp-card-toggle').dispatchEvent({ type: 'click' });
     assert.equal(toggled.at(-1), 'cline');
-    const clineTable = root.querySelectorAll('.qp-quota-card')[0].querySelector('table.qp-detail-table');
+    const clineCard = root.querySelectorAll('.qp-quota-card')[0];
+    assert.equal(clineCard.querySelector('progress.qp-progress.qp-energy-bar'), null, 'Expanded Cline hides duplicate summary bar');
+    const clineTable = clineCard.querySelector('table.qp-detail-table');
     assert.ok(clineTable);
-    assert.match(clineTable.getAllText(), /Today/);
-    assert.match(clineTable.getAllText(), /Total/);
-    assert.match(clineTable.getAllText(), /12K/);
-    assert.match(clineTable.getAllText(), /\$1\.45/);
+    const clineText = clineTable.getAllText();
+    assert.match(clineText, /Today/);
+    assert.match(clineText, /Total/);
+    assert.match(clineText, /12K/);
+    assert.match(clineText, /<\$0\.01/);
+    assert.match(clineText, /\$1\.45/);
+    assert.doesNotMatch(clineText, /\d+\.\d{3,}/);
 
     root.querySelectorAll('.qp-quota-card')[2].querySelector('.qp-card-toggle').dispatchEvent({ type: 'click' });
-    const orDetails = root.querySelectorAll('.qp-quota-card')[2].querySelector('.qp-card-details');
-    assert.match(orDetails.getAllText(), /Total credits/);
-    assert.match(orDetails.getAllText(), /\$25\.00/);
-    assert.match(orDetails.getAllText(), /\$10\.50/);
-    assert.match(orDetails.getAllText(), /\$14\.50/);
+    const orCard = root.querySelectorAll('.qp-quota-card')[2];
+    assert.equal(orCard.querySelector('progress.qp-progress.qp-energy-bar'), null, 'Expanded OpenRouter hides duplicate summary bar');
+    const orText = orCard.querySelector('.qp-card-details').getAllText();
+    assert.match(orText, /Total credits/);
+    assert.match(orText, /\$25\.00/);
+    assert.match(orText, /\$17\.99/);
+    assert.match(orText, /\$7\.01/);
+    assert.doesNotMatch(orText, /\d+\.\d{3,}/);
 
     root.querySelectorAll('.qp-quota-card')[3].querySelector('.qp-card-toggle').dispatchEvent({ type: 'click' });
-    const dsDetails = root.querySelectorAll('.qp-quota-card')[3].querySelector('.qp-card-details');
+    const dsCard = root.querySelectorAll('.qp-quota-card')[3];
+    assert.equal(dsCard.querySelector('progress.qp-progress.qp-energy-bar'), null, 'Expanded DeepSeek hides duplicate summary bar');
+    const dsDetails = dsCard.querySelector('.qp-card-details');
     assert.match(dsDetails.getAllText(), /Topped up/);
     assert.match(dsDetails.getAllText(), /10\.00 USD/);
     assert.match(dsDetails.getAllText(), /Granted/);
     assert.match(dsDetails.getAllText(), /2\.50 USD/);
+
+    root.querySelectorAll('.qp-quota-card')[4].querySelector('.qp-card-toggle').dispatchEvent({ type: 'click' });
+    assert.ok(root.querySelectorAll('.qp-quota-card')[4].querySelector('progress.qp-progress.qp-energy-bar'), 'Expanded plain card without rich details keeps energy bar');
+
+    // Vietnamese locale formats clean 2-decimal USD (7,01 USD & <0,01 USD) with zero 8-decimal strings.
+    const viDoc = createMockDoc();
+    const { t: tVi } = createTranslator({ preference: 'vi' });
+    const viRoot = viDoc.createElement('div');
+    renderQuotaTab({
+      container: viRoot, t: tVi,
+      state: { ...state, locale: 'vi' },
+      expandedIds: new Set(['cline', 'or1']),
+      doc: viDoc,
+    });
+    const viClineText = viRoot.querySelectorAll('.qp-quota-card')[0].querySelector('.qp-card-details').getAllText();
+    const viOrText = viRoot.querySelectorAll('.qp-quota-card')[2].querySelector('.qp-card-details').getAllText();
+    assert.match(viClineText, /<0,01 USD/);
+    assert.match(viClineText, /1,45 USD/);
+    assert.match(viOrText, /7,01 USD/);
+    assert.doesNotMatch(`${viClineText} ${viOrText}`, /\d+[.,]\d{3,}/);
 
     // Re-rendering keeps expandedIds open until toggled closed.
     render();
@@ -856,12 +992,15 @@ describe('onboarding.mjs & quota-tab.mjs: first-run clean slate, skeleton, 2-tie
 
     const cards = root.querySelectorAll('.qp-quota-card');
     const restPill = cards[0].querySelector('.qp-pill');
-    assert.equal(restPill.textContent, 'Resting');
+    assert.equal(restPill.textContent, 'Resting · 10m');
     assert.equal(restPill.dataset.tone, 'resting');
     assert.doesNotMatch(cards[0].getAllText(), /Connected/);
 
-    assert.match(cards[1].getAllText(), /68% left/);
-    assert.match(cards[1].getAllText(), /2 running/);
+    const busyPill = cards[1].querySelector('.qp-pill');
+    assert.equal(busyPill.textContent, '68% left · 2/4');
+    assert.match(busyPill.title, /2 running/);
+    cards[1].querySelector('.qp-card-toggle').dispatchEvent({ type: 'click' });
+    assert.match(cards[1].querySelector('.qp-pill').textContent, /2 running/);
 
     // VI resting pill & Antigravity unavailable.
     const viRoot = doc.createElement('div');
@@ -1035,22 +1174,34 @@ describe('accounts-tab.mjs: reorder, anti-double-click toggle, card popover Esc/
     rows[1].querySelector('[data-action="duplicate"]').dispatchEvent({ type: 'click' });
     assert.deepEqual(actions, [['duplicate', 'ds1']]);
 
-    // Hidden rows use dedicated Restore label instead of generic Confirm.
+    // Hidden rows live inside collapsible details[data-section="hidden-accounts"] with Restore + Purge (native only).
     const restored = [];
+    const purged = [];
     renderAccountsTab({
       container: root,
       t,
-      state: { accounts: [], hidden: ['codex2'] },
+      state: { accounts: [], hidden: ['codex2', 'deepseek-1'], aliases: { codex2: 'Acc Phụ' } },
       onRestore: id => restored.push(id),
+      onPurge: (id, label) => purged.push([id, label]),
       doc,
     });
-    const restoreBtn = root.querySelector('[data-action="restore-account"]');
+    const hiddenDetails = root.querySelector('details[data-section="hidden-accounts"]');
+    assert.ok(hiddenDetails);
+    assert.equal(hiddenDetails.querySelector('summary').textContent, 'Tài khoản đã ẩn (2)');
+    const hiddenRows = hiddenDetails.querySelectorAll('.qp-hidden-row');
+    assert.equal(hiddenRows.length, 2);
+    const restoreBtn = hiddenRows[0].querySelector('[data-action="restore-account"]');
+    const purgeBtn = hiddenRows[0].querySelector('[data-action="purge-account"]');
     assert.equal(restoreBtn.textContent, 'Hiện lại');
+    assert.equal(purgeBtn.textContent, 'Xóa hẳn');
+    assert.equal(hiddenRows[1].querySelector('[data-action="purge-account"]'), null, 'Non-native hidden account must not show purge button');
     restoreBtn.dispatchEvent({ type: 'click' });
+    purgeBtn.dispatchEvent({ type: 'click' });
     assert.deepEqual(restored, ['codex2']);
+    assert.deepEqual(purged, [['codex2', 'Acc Phụ']]);
   });
 
-  it('supports popover keyboard nav (ArrowDown/ArrowUp/Home/End/Escape/Tab), zero listener leak, readOnly, resting status & missingTools banner', async () => {
+  it('supports popover keyboard nav (ArrowDown/ArrowUp/Home/End/Escape/Tab), zero listener leak, readOnly, resting status & dismissible missingTools banner', async () => {
     const doc = createMockDoc();
     const { t: tEn } = createTranslator({ preference: 'en' });
     const { t: tVi } = createTranslator({ preference: 'vi' });
@@ -1059,6 +1210,7 @@ describe('accounts-tab.mjs: reorder, anti-double-click toggle, card popover Esc/
 
     // Multiple re-renders via renderTabPanel must never leak document listeners.
     let installedTools = null;
+    let dismissedBanner = 0;
     for (let i = 0; i < 4; i += 1) {
       renderTabPanel({
         container: host,
@@ -1075,6 +1227,7 @@ describe('accounts-tab.mjs: reorder, anti-double-click toggle, card popover Esc/
               missingTools: ['codex', 'cline'],
             },
             onInstallTools: async tools => { installedTools = tools; return { ok: true }; },
+            onDismissToolsBanner: () => { dismissedBanner += 1; },
             doc,
           }),
         },
@@ -1088,16 +1241,35 @@ describe('accounts-tab.mjs: reorder, anti-double-click toggle, card popover Esc/
     const row0 = host.querySelector('.qp-account-row');
     assert.equal(row0.querySelector('.qp-account-status').textContent, 'Resting');
 
-    // Missing tools banner CTA fires onInstallTools and flashes copied label.
+    // Missing tools banner CTA fires onInstallTools, flashes copied label, and dismisses cleanly via × button.
     const banner = host.querySelector('.qp-tools-banner');
     assert.ok(banner);
     assert.match(banner.getAllText(), /codex, cline/);
     const installBtn = banner.querySelector('[data-action="install-tools"]');
-    assert.equal(installBtn.textContent, '✨ Ask Antigravity to install');
+    assert.equal(installBtn.textContent, '✨ Guided A–Z setup with Antigravity');
     installBtn.dispatchEvent({ type: 'click' });
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(installedTools, ['codex', 'cline']);
     assert.match(installBtn.textContent, /Copied! Paste \(Ctrl\+V\)/);
+
+    const dismissBtn = banner.querySelector('[data-action="dismiss-tools-banner"]');
+    assert.ok(dismissBtn);
+    assert.equal(dismissBtn.textContent, '×');
+    dismissBtn.dispatchEvent({ type: 'click' });
+    assert.equal(dismissedBanner, 1);
+    assert.equal(host.querySelector('.qp-tools-banner'), null);
+
+    // Banner stays hidden when toolsBannerDismissed: true even with missingTools populated.
+    const dismissedDoc = createMockDoc();
+    const dismissedRoot = dismissedDoc.createElement('div');
+    renderAccountsTab({
+      container: dismissedRoot,
+      t: tEn,
+      state: { accounts: [], missingTools: ['codex', 'cline'], toolsBannerDismissed: true },
+      onInstallTools: () => ({ ok: true }),
+      doc: dismissedDoc,
+    });
+    assert.equal(dismissedRoot.querySelector('.qp-tools-banner'), null);
 
     // Popover keyboard nav: open focuses first item, ArrowDown/Up/End/Home move focus, Escape restores, Tab closes.
     const menuBtn = row0.querySelector('[data-action="more-actions"]');
@@ -1152,9 +1324,10 @@ describe('accounts-tab.mjs: reorder, anti-double-click toggle, card popover Esc/
     assert.match(roRoot.querySelector('.qp-hidden-row').getAllText(), /Acc Phụ/);
   });
 
-  it('shows reassuring safe delete copy and last-account warning only when isLastEnabled', async () => {
+  it('shows reassuring safe delete copy, last-account warning, and 3-action native purge option when canPurge: true', async () => {
     const doc = createMockDoc();
     const { t } = createTranslator({ preference: 'vi' });
+    const { t: tEn } = createTranslator({ preference: 'en' });
     const dialog = doc.createElement('dialog');
     let confirmed = 0;
     let cancelled = 0;
@@ -1168,6 +1341,7 @@ describe('accounts-tab.mjs: reorder, anti-double-click toggle, card popover Esc/
     assert.equal(dialog.open, true);
     assert.match(dialog.getAllText(), /chỉ gỡ khỏi Quota Panel, không ảnh hưởng tài khoản thật/);
     assert.ok(dialog.querySelector('[data-last-warning="true"]'));
+    assert.equal(dialog.querySelector('[data-action="purge-delete"]'), null);
 
     dialog.querySelector('[data-action="cancel-delete"]').dispatchEvent({ type: 'click' });
     assert.equal(dialog.open, false);
@@ -1191,6 +1365,39 @@ describe('accounts-tab.mjs: reorder, anti-double-click toggle, card popover Esc/
     pending.resolve();
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(dialog.open, false);
+
+    // Native account with canPurge: true renders [Keep] [Hide from panel] [Delete from device] + primary note and runs onPurge cleanly.
+    const purgePending = deferred();
+    let purged = 0;
+    openSafeDeleteDialog({
+      dialog, t: tEn, accountId: 'codex1', accountName: 'Codex 1', isLastEnabled: false,
+      canPurge: true, isPrimaryNative: true,
+      onConfirm: () => { confirmed += 1; },
+      onPurge: () => {
+        purged += 1;
+        return purgePending.promise;
+      },
+      doc,
+    });
+    const actionBtns = dialog.querySelector('.qp-dialog-actions').children;
+    assert.deepEqual(actionBtns.map(b => b.textContent), ['Keep', 'Hide from panel', 'Delete from device']);
+    assert.ok(dialog.querySelector('[data-purge-primary-note="true"]'));
+    const purgeBtn = dialog.querySelector('[data-action="purge-delete"]');
+    purgeBtn.dispatchEvent({ type: 'click' });
+    purgeBtn.dispatchEvent({ type: 'click' });
+    assert.equal(purged, 1);
+    assert.equal(dialog.open, true);
+    purgePending.resolve({ ok: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(dialog.open, false);
+
+    // Secondary native account (codex2) omits primary note.
+    openSafeDeleteDialog({
+      dialog, t: tEn, accountId: 'codex2', accountName: 'Codex 2', canPurge: true, isPrimaryNative: false,
+      onConfirm: () => {}, onPurge: () => ({ ok: true }), doc,
+    });
+    assert.equal(dialog.querySelector('[data-purge-primary-note="true"]'), null);
+    dialog.querySelector('[data-action="cancel-delete"]').dispatchEvent({ type: 'click' });
   });
 });
 
@@ -2048,8 +2255,94 @@ describe('Security & CSS invariants across all Wave 1D-2 modules', () => {
     assert.match(vscodeSrc, /30_000/);
     assert.match(vscodeSrc, /pickBackupFile/);
     assert.match(vscodeSrc, /backupFilePicked/);
-    assert.match(vscodeSrc, /missingTools/);
+    assert.match(vscodeSrc, /purgeNativeProfile:\s*id\s*=>\s*callHost\('purgeNativeProfile',\s*\{\s*id\s*\}\)/);
+    assert.match(vscodeSrc, /dismissToolsBanner:\s*\(\)\s*=>\s*ipc\.post\(\{\s*type:\s*'dismissToolsBanner'\s*\}\)/);
+    assert.match(vscodeSrc, /if\s*\(data\.type === 'missingTools'\)\s*return management\.setMissingTools\(data\.missingTools,\s*Boolean\(data\.dismissed\)\);/);
+    assert.match(vscodeSrc, /if\s*\(data\.type === 'profilePurged'\)\s*\{[\s\S]*?resolveCall\(data\.callId,\s*data\);[\s\S]*?if\s*\(data\.ok\)\s*ipc\.post\(\{\s*type:\s*'ready'\s*\}\);/);
     assert.match(vscodeSrc, /if\s*\(data\.type === 'pingResults'\)\s*\{[\s\S]*?const wasCall = resolveCall\(data\.callId,\s*data\.results\);[\s\S]*?management\.setPingResults\(data\.results,\s*\{\s*silent:\s*wasCall\s*\}\);/);
+  });
+
+  it('wires panel.mjs toolsBannerDismissed, hidden native purge confirm dialog, and visible native 3-button delete purge', async () => {
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+    const doc = createMockDoc();
+    doc.documentElement = { lang: '' };
+    for (const [tag, id] of [
+      ['button', 'coffee-open'], ['dialog', 'coffee-dialog'], ['p', 'coffee-status'],
+      ['button', 'coffee-close'], ['button', 'coffee-copy'], ['ul', 'accounts'],
+      ['header', 'qp-header'], ['div', 'qp-tab-content'], ['dialog', 'qp-modal-dialog'],
+      ['dialog', 'qp-guide-dialog'], ['dialog', 'qp-confirm-dialog'], ['p', 'login-message'],
+      ['p', 'stale-message'], ['p', 'state'], ['button', 'add'],
+    ]) {
+      const el = doc.createElement(tag);
+      el.id = id;
+      doc.body.append(el);
+    }
+    globalThis.document = doc;
+    globalThis.window = new EventTarget();
+    try {
+      const { setupManagement } = await import('./panel.mjs?test=purge-and-banner');
+      const purgedIds = [];
+      let dismissedCalls = 0;
+      const management = setupManagement(
+        async () => ({ status: 'ok', result: { state: 'enabled', revision: 'a'.repeat(64) } }),
+        {
+          dismissToolsBanner: () => { dismissedCalls += 1; },
+          purgeNativeProfile: async id => {
+            purgedIds.push(id);
+            return { ok: true, id, message: `Removed ${id}` };
+          },
+        },
+      );
+      management.setLocaleState({ preference: 'en', locale: 'en' });
+      management.update({
+        version: 2, revision: 'a'.repeat(64), canWrite: true,
+        order: ['codex2'],
+        rows: [{ id: 'codex2', name: 'Codex 2', pool: 'codex', engine: 'codex', enabled: true }],
+        hidden: ['codex1'],
+      }, { accounts: [] }, 1);
+      doc.querySelector('#qp-tab-accounts').dispatchEvent({ type: 'click' });
+
+      // Missing tools banner appears when dismissed=false and dismisses cleanly.
+      management.setMissingTools(['claude'], false);
+      assert.ok(doc.querySelector('.qp-tools-banner'));
+      doc.querySelector('[data-action="dismiss-tools-banner"]').dispatchEvent({ type: 'click' });
+      assert.equal(dismissedCalls, 1);
+      assert.equal(doc.querySelector('.qp-tools-banner'), null);
+
+      // Host re-hydrating dismissed=true keeps banner hidden.
+      management.setMissingTools(['claude'], true);
+      assert.equal(doc.querySelector('.qp-tools-banner'), null);
+
+      // Hidden primary native account (codex1) opens confirmPurgeNative with primary note and updates #login-message.
+      doc.querySelector('[data-action="purge-account"]').dispatchEvent({ type: 'click' });
+      const confirmDialog = doc.querySelector('#qp-confirm-dialog');
+      assert.equal(confirmDialog.open, true);
+      assert.match(confirmDialog.getAllText(), /only the local sign-in file is removed/i);
+      confirmDialog.querySelector('[data-action="accept-confirm"]').dispatchEvent({ type: 'click' });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(purgedIds, ['codex1']);
+      assert.equal(doc.querySelector('#login-message').textContent, 'Removed codex1');
+
+      // Visible native account (codex2) delete opens 3-button dialog and invokes purgeNativeProfile.
+      const row = doc.querySelector('.qp-account-row');
+      row.querySelector('[data-action="more-actions"]').dispatchEvent({ type: 'click', stopPropagation() {} });
+      row.querySelector('[data-action="delete"]').dispatchEvent({ type: 'click', stopPropagation() {} });
+      assert.equal(confirmDialog.open, true);
+      assert.deepEqual(
+        confirmDialog.querySelector('.qp-dialog-actions').children.map(b => b.textContent),
+        ['Keep', 'Hide from panel', 'Delete from device'],
+      );
+      confirmDialog.querySelector('[data-action="purge-delete"]').dispatchEvent({ type: 'click' });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(purgedIds, ['codex1', 'codex2']);
+      assert.equal(doc.querySelector('#login-message').textContent, 'Removed codex2');
+    } finally {
+      if (prevDoc === undefined) delete globalThis.document;
+      else globalThis.document = prevDoc;
+      if (prevWin === undefined) delete globalThis.window;
+      else globalThis.window = prevWin;
+    }
   });
 
   it('preserves Settings tab DOM across silent pingResults, unchanged-threshold phase2State release updates, and MCP showQuota polls', async () => {

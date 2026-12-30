@@ -280,7 +280,7 @@ describe('extended UI/dialog dictionaries (extra-vi & extra-en parity)', () => {
 
     const extraViKeys = Object.keys(extraVi).sort();
     const extraEnKeys = Object.keys(extraEn).sort();
-    assert.equal(extraViKeys.length, 137);
+    assert.equal(extraViKeys.length, 148);
     assert.deepEqual(extraViKeys, extraEnKeys);
 
     for (const key of extraViKeys) {
@@ -329,6 +329,25 @@ describe('extended UI/dialog dictionaries (extra-vi & extra-en parity)', () => {
     assert.deepEqual(extractPlaceholders(vi['tools.copiedInline']), ['shortcut']);
     assert.deepEqual(extractPlaceholders(vi['apiForm.modelsFilterHint']), ['shown', 'total']);
     assert.deepEqual(extractPlaceholders(vi['settings.lastChecked']), ['time']);
+
+    const guidedAndPurgeKeys = [
+      'accounts.hiddenGroup', 'accounts.purgeBtn', 'accounts.purgeTitle',
+      'accounts.purgeBody', 'accounts.purgePrimaryNote', 'accounts.purgeDone',
+      'accounts.purgeFailed', 'deleteModal.hideBtn', 'deleteModal.purgeBtn',
+      'tools.dismissBanner', 'tools.setupBtnFull',
+    ];
+    for (const key of guidedAndPurgeKeys) {
+      assert.ok(Object.hasOwn(extraVi, key), `missing key "${key}" in extraVi`);
+      assert.ok(Object.hasOwn(extraEn, key), `missing key "${key}" in extraEn`);
+    }
+    assert.deepEqual(extractPlaceholders(vi['accounts.hiddenGroup']), ['count']);
+    assert.deepEqual(extractPlaceholders(vi['accounts.purgeTitle']), ['name']);
+    assert.deepEqual(extractPlaceholders(vi['accounts.purgeBody']), ['name']);
+    assert.deepEqual(extractPlaceholders(vi['accounts.purgeDone']), ['name']);
+    assert.match(vi['accounts.purgeBody'], /KHÔNG bị ảnh hưởng/);
+    assert.match(en['accounts.purgeBody'], /NOT affected/);
+    assert.equal(vi['tools.setupBtnFull'], '✨ Nhờ Antigravity thiết lập A–Z');
+    assert.equal(en['tools.setupBtnFull'], '✨ Guided A–Z setup with Antigravity');
 
     assert.equal(vi['quota.running'], 'Đang chạy {count} việc');
     assert.equal(vi['accounts.delete'], 'Gỡ');

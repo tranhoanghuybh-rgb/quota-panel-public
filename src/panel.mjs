@@ -124,25 +124,16 @@ const ui = {
   activeTab: 'quota', localePreference: 'auto',
   hostLocale: (typeof navigator !== 'undefined' && navigator.language) || 'en',
   shortcut: detectIncognitoShortcut(), loading: true, snapshot: null, quota: null, aliases: {},
-  expandedCards: new Set(), missingTools: [], rule: null, ruleCustomized: false, pingResults: null,
+  expandedCards: new Set(), missingTools: [], toolsBannerDismissed: false, rule: null, ruleCustomized: false, pingResults: null,
   phase2: { thresholds: null, release: null }, settingsStatus: '', showReadyBanner: false,
   lastReceived: null, latestSequence: 0, ackSequence: 0, ruleRequested: false,
   triggerAddAccount: null, request: null, extra: {},
 };
 
 const getTranslator = () => createTranslator({ preference: ui.localePreference, hostLocale: ui.hostLocale });
-const openCoffeeDialog = trigger => {
-  window.__qpCoffeeTrigger = trigger || null;
-  if (coffeeStatus) coffeeStatus.textContent = '';
-  coffeeDialog?.showModal?.();
-};
-const askInstallMissingTools = (tools = ui.missingTools) => ui.extra.copyAgentPrompt?.(
-  'install_cli', Array.isArray(tools) ? tools : ui.missingTools,
-);
-const sameThresholds = (a, b) => a === b || (
-  Boolean(a && b) && a.enabled === b.enabled
-  && a.lowQuotaPercent === b.lowQuotaPercent && a.lowBalanceUsd === b.lowBalanceUsd
-);
+const openCoffeeDialog = trigger => { window.__qpCoffeeTrigger = trigger || null; if (coffeeStatus) coffeeStatus.textContent = ''; coffeeDialog?.showModal?.(); };
+const askInstallMissingTools = (tools = ui.missingTools) => ui.extra.copyAgentPrompt?.('install_cli', Array.isArray(tools) ? tools : ui.missingTools);
+const sameThresholds = (a, b) => a === b || (Boolean(a && b) && a.enabled === b.enabled && a.lowQuotaPercent === b.lowQuotaPercent && a.lowBalanceUsd === b.lowBalanceUsd);
 
 function updateStale() {
   if (!els.staleMessage) return;
@@ -151,10 +142,7 @@ function updateStale() {
   if (els.staleMessage.textContent !== msg) els.staleMessage.textContent = msg;
 }
 
-function openQuickGuide() {
-  if (!els.guideDialog) return;
-  renderQuickGuideDialog({ dialog: els.guideDialog, t: getTranslator().t, shortcut: ui.shortcut });
-}
+const openQuickGuide = () => { if (els.guideDialog) renderQuickGuideDialog({ dialog: els.guideDialog, t: getTranslator().t, shortcut: ui.shortcut }); };
 
 function openApiModal(preset, initialPool = null, create = !initialPool) {
   if (!els.modalDialog) return;
@@ -251,12 +239,25 @@ function handleAccountFixOrEdit(acc) {
   if (acc.pool === 'codex' || acc.engine === 'codex') return ui.triggerAddAccount?.();
   if (acc.engine === 'claude' || acc.engine === 'gemini') {
     const req = ui.extra.addNativeCliAccount?.(acc.engine, acc.id);
-    return req ? Promise.resolve(req).then(res => {
-      if (els.loginMessage && res?.message) els.loginMessage.textContent = res.message;
-      return res;
-    }) : undefined;
+    return req ? Promise.resolve(req).then(res => { if (els.loginMessage && res?.message) els.loginMessage.textContent = res.message; return res; }) : undefined;
   }
   openApiModal(getProviderPreset(acc.provider), acc, false);
+}
+
+async function runPurgeNative(id) {
+  const res = await ui.extra.purgeNativeProfile?.(id);
+  if (res?.message && els.loginMessage) els.loginMessage.textContent = res.message;
+  return res;
+}
+
+function confirmPurgeNative(id, displayName, t) {
+  const base = t('accounts.purgeBody', { name: displayName });
+  const bodyText = (id === 'codex1' || id === 'claude1') ? `${base} ${t('accounts.purgePrimaryNote')}` : base;
+  return new Promise(resolve => openSimpleConfirmDialog({
+    dialog: els.confirmDialog, t, titleText: t('accounts.purgeTitle', { name: displayName }),
+    bodyText, confirmText: t('accounts.purgeBtn'), danger: true,
+    onConfirm: async () => resolve(await runPurgeNative(id)), onCancel: () => resolve({ ok: false }),
+  }));
 }
 
 function confirmDialogAction(t, titleKey, bodyKey, action, danger = false) {
@@ -288,15 +289,13 @@ function renderActiveTab(panel, vm, t, locale) {
   if (ui.activeTab === 'accounts') {
     return renderAccountsTab({
       container: panel, t, shortcut: ui.shortcut, onInstallTools: askInstallMissingTools,
+      onDismissToolsBanner: () => { ui.toolsBannerDismissed = true; ui.extra.dismissToolsBanner?.(); renderAll(); },
       state: {
         accounts: vm.accounts, hidden: vm.hidden, missingTools: ui.missingTools,
-        readOnly: ui.snapshot?.canWrite === false, aliases: ui.aliases,
+        toolsBannerDismissed: ui.toolsBannerDismissed, readOnly: ui.snapshot?.canWrite === false, aliases: ui.aliases,
       },
       onAddAccount: openAddModal, onReorder: reorderAccount, onToggleEnabled: toggleAccountEnabled,
-      onRename: acc => openRenameDialog({
-        dialog: els.modalDialog, t, currentName: acc.displayName,
-        onSave: alias => ui.extra.setAlias?.(acc.id, alias),
-      }),
+      onRename: acc => openRenameDialog({ dialog: els.modalDialog, t, currentName: acc.displayName, onSave: alias => ui.extra.setAlias?.(acc.id, alias) }),
       onEdit: handleAccountFixOrEdit,
       onDuplicate: acc => {
         if (isNativeManagedAccount(acc)) return;
@@ -304,18 +303,22 @@ function renderActiveTab(panel, vm, t, locale) {
         const tpl = duplicatePoolTemplate(acc, ids, { copySuffix: t('accounts.copySuffix') });
         openApiModal(getProviderPreset(tpl.provider), tpl, true);
       },
-      onDelete: acc => openSafeDeleteDialog({
-        dialog: els.confirmDialog, t, accountName: acc.displayName,
-        isLastEnabled: acc.enabled !== false && enabledCount <= 1,
-        onConfirm: async () => applyRegistryResult(await ui.request?.('deletePool', ui.snapshot?.revision, { id: acc.id })),
-      }),
+      onDelete: acc => {
+        const canPurge = /^(?:codex|claude|gemini)[1-9]\d*$/.test(String(acc.id || ''));
+        return openSafeDeleteDialog({
+          dialog: els.confirmDialog, t, accountId: acc.id, accountName: acc.displayName,
+          isLastEnabled: acc.enabled !== false && enabledCount <= 1,
+          canPurge, isPrimaryNative: acc.id === 'codex1' || acc.id === 'claude1',
+          onConfirm: async () => applyRegistryResult(await ui.request?.('deletePool', ui.snapshot?.revision, { id: acc.id })),
+          onPurge: canPurge ? () => runPurgeNative(acc.id) : null,
+        });
+      },
       onRestore: async id => applyRegistryResult(await ui.request?.('restoreCard', ui.snapshot?.revision, { id })),
+      onPurge: (id, name) => confirmPurgeNative(id, name, t),
     });
   }
   const settingsProps = buildSettingsTabProps({ ui, locale, t, renderAll, openQuickGuide, confirmDialogAction, rawRule, coffeeDialog });
-  settingsProps.handlers.onOpenSupport = ({ mode } = {}) => {
-    if (mode === 'vietqr') openCoffeeDialog(document.querySelector('[data-action="support"]'));
-  };
+  settingsProps.handlers.onOpenSupport = ({ mode } = {}) => { if (mode === 'vietqr') openCoffeeDialog(document.querySelector('[data-action="support"]')); };
   renderSettingsTab({ container: panel, t, ...settingsProps });
 }
 
@@ -331,7 +334,7 @@ const rawRule = createRawRuleController({
 function shouldPreserveTab(preserveTab) {
   if (!preserveTab || !els.tabContent?.children?.length) return false;
   if (ui.activeTab === 'settings') return true;
-  return ui.activeTab === 'accounts' && Boolean(document.querySelector('.qp-popover, .qp-drop-target'));
+  return ui.activeTab === 'accounts' && Boolean(document.querySelector('.qp-popover, .qp-drop-target, .qp-hidden-group[open]'));
 }
 
 function renderAll({ preserveTab = false } = {}) {
@@ -465,8 +468,9 @@ export function setupManagement(request, extra = {}) {
       ui.aliases = next && typeof next === 'object' ? next : {};
       renderAll({ preserveTab: true });
     },
-    setMissingTools(tools) {
+    setMissingTools(tools, dismissed = false) {
       ui.missingTools = Array.isArray(tools) ? tools : [];
+      ui.toolsBannerDismissed = Boolean(dismissed);
       if (ui.activeTab === 'accounts') renderAll({ preserveTab: true });
     },
     setPingResults(results, { silent = false } = {}) {

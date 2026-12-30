@@ -136,6 +136,17 @@ export const extraEn = Object.freeze({
   'settings.alertsRangeHint': 'Range: 1–90% · $0.1–$1000',
   'settings.supportIntlNote': 'Click above to view support details or star the open-source repository on GitHub. Thank you!',
   'settings.lastChecked': 'Last checked: {time}',
+  'accounts.hiddenGroup': 'Hidden accounts ({count})',
+  'accounts.purgeBtn': 'Delete permanently',
+  'accounts.purgeTitle': 'Permanently delete "{name}" on this device?',
+  'accounts.purgeBody': 'This removes the local sign-in profile for "{name}" so the card disappears completely from Quota Panel. Your real AI subscription is NOT affected — you can sign in again anytime.',
+  'accounts.purgePrimaryNote': 'For the default profile, only the local sign-in file is removed (other personal settings stay untouched).',
+  'accounts.purgeDone': 'Permanently removed "{name}" from this device.',
+  'accounts.purgeFailed': 'Could not remove this profile. Please try again.',
+  'deleteModal.hideBtn': 'Hide from panel',
+  'deleteModal.purgeBtn': 'Delete from device',
+  'tools.dismissBanner': 'Dismiss tool setup hint',
+  'tools.setupBtnFull': '✨ Guided A–Z setup with Antigravity',
 });
 
 export default extraEn;

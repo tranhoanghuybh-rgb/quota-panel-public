@@ -131,6 +131,7 @@ export function activate(context, {
     setRuleEnabledAction: (rev, enabled) => (isWindows ? executeWindowsAction('setRuleEnabled', rev, { enabled }) : setRuleEnabled(rev, enabled)),
     savePoolAction: (rev, pool, opts) => (isWindows ? executeWindowsAction('savePool', rev, { pool, create: opts.create }) : savePool(rev, pool, opts)),
     savePriorityAction: (rev, order) => (isWindows ? executeWindowsAction('savePriority', rev, { order }) : savePriority(rev, order)),
+    restoreCardAction: (rev, id) => (isWindows ? executeWindowsAction('restoreCard', rev, { id }) : restoreCard(rev, id)),
   });
   const tr = (key, params) => extended.getLocaleInfo().t(key, params);
   status.name = tr('app.title');

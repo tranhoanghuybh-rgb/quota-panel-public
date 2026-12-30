@@ -1,4 +1,4 @@
-import { balanceAmount, formatCompact, formatDollars, formatNumber, formatResetDate, node } from './formatters.mjs';
+import { balanceAmount, formatCompact, formatCurrencyCompact, formatNumber, formatResetDate, node } from './formatters.mjs';
 
 const ERROR_CODES = new Set(['ERROR', 'UNAVAILABLE', 'DISCONNECTED', 'LOGIN_REQUIRED', 'UNAUTHORIZED']);
 const isEnLocale = (t, locale) => (typeof locale === 'string' && locale.trim()
@@ -96,7 +96,7 @@ function appendClineTable(box, usage, { t, isEn, loc, doc }) {
   const today = usage?.today && typeof usage.today === 'object' ? usage.today : {};
   const total = usage?.total && typeof usage.total === 'object' ? usage.total : {};
   const tok = v => formatCompact(Number.isFinite(v) && v > 0 ? v : 0);
-  const usd = v => (Number.isFinite(v) ? formatDollars(v, loc) : '—');
+  const usd = v => formatCurrencyCompact(v, loc);
   const table = node('table', '', 'qp-detail-table', doc);
   const head = node('thead', '', '', doc);
   const hr = node('tr', '', '', doc);
@@ -142,7 +142,7 @@ function appendBalanceDetails(box, acc, { t, isEn, loc, doc }) {
   const bal = acc.balance;
   if (bal.totalCredits != null) {
     for (const [val, key, fb] of [[bal.totalCredits, 'quota.balTotal', isEn ? 'Total credits' : 'Tổng nạp'], [bal.totalUsage, 'quota.balUsed', isEn ? 'Used' : 'Đã dùng'], [bal.remaining, 'quota.balRemaining', isEn ? 'Remaining' : 'Còn lại']]) {
-      if (Number.isFinite(val)) addKv(box, tr(t, key, null, fb), formatDollars(val, loc), doc);
+      if (Number.isFinite(val)) addKv(box, tr(t, key, null, fb), formatCurrencyCompact(val, loc), doc);
     }
   } else {
     const entry = bal.balances[0];
@@ -161,6 +161,13 @@ function appendBalanceDetails(box, acc, { t, isEn, loc, doc }) {
   if (typeof acc.model === 'string' && acc.model.trim()) addKv(box, tr(t, 'quota.modelLabel', null, 'Model'), acc.model.trim(), doc);
   const updated = parseDate(bal.asOf);
   if (updated) addKv(box, tr(t, 'quota.updatedLabel', null, isEn ? 'Updated' : 'Cập nhật'), formatResetDate(updated, loc), doc);
+}
+
+export function hasRichDetailBar(acc) {
+  if (!acc || typeof acc !== 'object') return false;
+  if (acc.clineUsage && typeof acc.clineUsage === 'object') return true;
+  if (Array.isArray(acc.quota) && acc.quota.some(w => Number.isFinite(w?.usedPercent))) return true;
+  return Boolean(acc.balance && typeof acc.balance === 'object' && (acc.balance.totalCredits != null || acc.balance.balances?.[0]));
 }
 
 export function renderAccountDetails(acc, { t, locale, doc = globalThis.document } = {}) {

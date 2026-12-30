@@ -71,6 +71,8 @@ const management = setupManagement(requestHost, {
   cleanupRule: () => callHost('cleanupRule'),
   resetRule: () => callHost('resetRule'),
   dismissReadyBanner: () => ipc.post({ type: 'dismissReadyBanner' }),
+  dismissToolsBanner: () => ipc.post({ type: 'dismissToolsBanner' }),
+  purgeNativeProfile: id => callHost('purgeNativeProfile', { id }),
   addNativeCliAccount: (provider, account) => callHost('addNativeCliAccount', { payload: { provider, ...(account ? { account } : {}) } }),
   saveAlertThresholds: thresholds => callHost('saveAlertThresholds', { payload: { thresholds } }),
   exportConfigBackup: () => callHost('exportConfigBackup', { payload: {} }),
@@ -98,9 +100,14 @@ ipc.onMessage(data => {
   if (data.type === 'quota') return handleQuotaMessage(data);
   if (data.type === 'locale') return management.setLocaleState(data);
   if (data.type === 'aliases') return management.setAliases(data.aliases);
-  if (data.type === 'missingTools') return management.setMissingTools(data.missingTools);
+  if (data.type === 'missingTools') return management.setMissingTools(data.missingTools, Boolean(data.dismissed));
   if (data.type === 'readyBanner') return management.setReadyBanner(data.show);
   if (data.type === 'ruleUpdated') return management.setRuleUpdated(data);
+  if (data.type === 'profilePurged') {
+    resolveCall(data.callId, data);
+    if (data.ok) ipc.post({ type: 'ready' });
+    return;
+  }
   if (data.type === 'phase2State') {
     const wasCall = resolveCall(data.callId, data);
     management.setPhase2State(data, { silent: wasCall });

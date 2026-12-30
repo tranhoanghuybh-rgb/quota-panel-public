@@ -390,6 +390,8 @@
         "src/cline.mjs",
         "src/daily-cost.mjs",
         "src/panel/quota-tab.mjs",
+        "src/panel/quota-details.mjs",
+        "src/panel/formatters.mjs",
         "src/panel/view-model.mjs"
       ],
       "planned_code_paths": [],
@@ -489,6 +491,7 @@
         "src/pools.mjs",
         "src/priority.mjs",
         "src/panel.mjs",
+        "src/panel-vscode.mjs",
         "src/aliases.mjs",
         "src/providers/catalog.mjs",
         "src/panel/accounts-tab.mjs",
@@ -563,13 +566,18 @@
       ],
       "code_paths": [
         "src/panel.mjs",
+        "src/panel-vscode.mjs",
+        "src/extension.mjs",
         "src/pools.mjs",
-        "src/panel/accounts-tab.mjs",
-        "src/host-lifecycle.mjs"
+        "src/profile-purge.mjs",
+        "src/host-extended.mjs",
+        "src/host-lifecycle.mjs",
+        "src/panel/accounts-tab.mjs"
       ],
       "planned_code_paths": [],
       "test_paths": [
         "src/pools.test.mjs",
+        "src/profile-purge.test.mjs",
         "src/panel-ui.test.mjs",
         "src/host-extended.test.mjs"
       ],

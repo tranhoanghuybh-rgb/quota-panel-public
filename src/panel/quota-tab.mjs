@@ -1,9 +1,9 @@
 import { formatDailyCostSummary } from '../daily-cost.mjs';
 import { ACTION_I18N_KEYS, classifyApiError, formatFriendlyError } from '../providers/errors.mjs';
-import { balanceAmount, formatCompact, formatNumber, node } from './formatters.mjs';
+import { balanceAmount, formatCompact, formatCurrencyCompact, formatNumber, node } from './formatters.mjs';
 import { createButton, renderFirstRunCard, renderReadyBanner, runWithBusyLock } from './onboarding.mjs';
 import {
-  buildEnergyBar, computeRemainingPct, hasAntigravityResetTimes,
+  buildEnergyBar, computeRemainingPct, hasAntigravityResetTimes, hasRichDetailBar,
   renderAccountDetails, renderAntigravityResetDetails, resolveEnergyBar, tr,
 } from './quota-details.mjs';
 
@@ -63,8 +63,9 @@ function buildAgHeader(validPools, t, isEn, hasResets, expanded, doc) {
   const loc = isEn ? 'en' : 'vi';
   const allPct = validPools.flatMap(p => p.windows).map(w => w?.remaining).filter(Number.isFinite);
   const head = node('div', '', 'qp-card-tier1', doc);
+  let chev = null;
   if (hasResets) {
-    const chev = node('span', '▸', 'qp-chevron', doc);
+    chev = node('span', expanded ? '▾' : '▸', 'qp-chevron', doc);
     chev.setAttribute('aria-hidden', 'true');
     head.append(chev);
   }
@@ -77,13 +78,13 @@ function buildAgHeader(validPools, t, isEn, hasResets, expanded, doc) {
     badge.dataset.tone = quotaTone(pct);
     head.append(badge);
   }
-  if (!hasResets) return { headerNode: head, toggleBtn: null };
+  if (!hasResets) return { headerNode: head, toggleBtn: null, chev: null };
   const btn = node('button', '', 'qp-card-toggle qp-ag-toggle', doc);
   btn.type = 'button';
   btn.setAttribute('aria-expanded', String(expanded));
   btn.title = tr(t, expanded ? 'quota.hideDetails' : 'quota.showDetails', null, expanded ? (isEn ? 'Hide details' : 'Thu gọn') : (isEn ? 'Show details' : 'Xem chi tiết'));
   btn.append(head);
-  return { headerNode: btn, toggleBtn: btn };
+  return { headerNode: btn, toggleBtn: btn, chev };
 }
 
 function renderAntigravityCard(pools, t, isEn, { expandedIds, onToggleExpand, doc }) {
@@ -94,7 +95,7 @@ function renderAntigravityCard(pools, t, isEn, { expandedIds, onToggleExpand, do
   const validPools = Array.isArray(pools) ? pools.filter(p => Array.isArray(p?.windows)) : [];
   const hasResets = validPools.length > 0 && hasAntigravityResetTimes(validPools);
   let expanded = hasResets && Boolean(expandedIds?.has?.('antigravity'));
-  const { headerNode, toggleBtn } = buildAgHeader(validPools, t, isEn, hasResets, expanded, doc);
+  const { headerNode, toggleBtn, chev } = buildAgHeader(validPools, t, isEn, hasResets, expanded, doc);
   card.append(headerNode);
   if (validPools.length === 0) {
     card.append(node('p', tr(t, 'quota.antigravityUnavailable', null, isEn ? 'Antigravity quota is currently unavailable.' : 'Chưa đọc được hạn mức Antigravity.'), 'qp-muted qp-ag-empty', doc));
@@ -107,6 +108,8 @@ function renderAntigravityCard(pools, t, isEn, { expandedIds, onToggleExpand, do
     if (typeof onToggleExpand === 'function') return void onToggleExpand('antigravity');
     expanded = !expanded;
     toggleBtn.setAttribute('aria-expanded', String(expanded));
+    if (chev) chev.textContent = expanded ? '▾' : '▸';
+    toggleBtn.title = tr(t, expanded ? 'quota.hideDetails' : 'quota.showDetails', null, expanded ? (isEn ? 'Hide details' : 'Thu gọn') : (isEn ? 'Show details' : 'Xem chi tiết'));
     detailsEl?.remove();
     detailsEl = expanded ? renderAntigravityResetDetails(validPools, { t, locale: loc, doc }) : null;
     if (detailsEl) card.append(detailsEl);
@@ -118,24 +121,47 @@ const sumTokens = b => (b && typeof b === 'object'
   ? (Number(b.inputTokens) || 0) + (Number(b.outputTokens) || 0) + (Number(b.cacheReadTokens) || 0) + (Number(b.cacheWriteTokens) || 0)
   : 0);
 
-function resolveAccountMetric(acc, t, isEn) {
+function parseBalanceRaw(raw, currency) {
+  if (raw == null) return null;
+  const text = String(raw).trim();
+  if (!text) return null;
+  const num = Number(text);
+  if (Number.isFinite(num)) return { num, raw: text, currency };
+  return typeof raw === 'string' ? { num: null, raw: text, currency } : null;
+}
+
+function resolveBalanceEntry(acc) {
+  const bal = acc?.balance;
+  if (!bal || typeof bal !== 'object') return null;
+  const cur = c => (typeof c === 'string' ? c.trim() : '');
+  const first = Array.isArray(bal.balances) ? bal.balances[0] : null;
+  return parseBalanceRaw(first?.total, cur(first?.currency) || cur(bal.currency) || 'USD')
+    || parseBalanceRaw(bal.total, cur(bal.currency) || 'USD')
+    || parseBalanceRaw(bal.remaining, cur(bal.currency) || 'USD');
+}
+
+function formatBalanceBadge(entry, loc) {
+  if (entry.num === null) return `${balanceAmount(entry.raw, loc)} ${entry.currency}`;
+  if (entry.currency.toUpperCase() === 'USD') return formatCurrencyCompact(entry.num, loc);
+  if (entry.num > 0 && entry.num < 0.01) return `<${balanceAmount('0.01', loc)} ${entry.currency}`;
+  return `${balanceAmount(entry.num.toFixed(2), loc)} ${entry.currency}`;
+}
+
+function resolveCompactBadge(acc, statusInfo, used, max, { t, isEn }) {
   const loc = isEn ? 'en' : 'vi';
-  if (acc.balanceText) return t('quota.balance', { amount: acc.balanceText });
-  const bal = acc.balance;
-  if (bal && typeof bal === 'object') {
-    const entry = Array.isArray(bal.balances) ? bal.balances[0]
-      : (Number.isFinite(bal.total) ? bal : (Number.isFinite(bal.remaining) ? { total: bal.remaining, currency: bal.currency || 'USD' } : null));
-    if (entry) return t('quota.balance', { amount: `${balanceAmount(entry.total, loc)} ${entry.currency || 'USD'}`.trim() });
-    if (bal.state && bal.state !== 'ok') return t('quota.balanceUnknown');
+  if (statusInfo.isError) return statusInfo.text;
+  if (statusInfo.isResting) {
+    const secs = resolveCooldownSeconds(acc);
+    return secs > 0 ? `${statusInfo.text} · ${formatDuration(secs, isEn)}` : statusInfo.text;
   }
   const pct = computeRemainingPct(acc);
-  if (pct !== null) return t('quota.remaining', { pct: formatNumber(pct, loc) });
-  const todayTotal = sumTokens(acc.clineUsage?.today);
-  if (todayTotal > 0) {
-    const tokens = formatCompact(todayTotal);
-    return tr(t, 'quota.todayTokens', { tokens }, isEn ? `Today: ${tokens} tokens` : `Hôm nay: ${tokens} token`);
-  }
-  return '';
+  if (pct !== null) return `${t('quota.remaining', { pct: formatNumber(pct, loc) })} · ${used}/${max}`;
+  if (acc.balanceText) return `${acc.balanceText} · ${used}/${max}`;
+  const entry = resolveBalanceEntry(acc);
+  if (entry) return `${formatBalanceBadge(entry, loc)} · ${used}/${max}`;
+  const todayTok = sumTokens(acc.clineUsage?.today);
+  if (todayTok > 0) return `${formatCompact(todayTok)} · ${used}/${max}`;
+  return `${statusInfo.text} · ${used}/${max}`;
 }
 
 function resolveStatusInfo(acc, t, isEn) {
@@ -164,32 +190,27 @@ function buildErrorRow(acc, t, onFixAccount, doc) {
   return row;
 }
 
-function buildCardToggle(acc, statusInfo, { t, isEn, lowBalanceUsd, expanded, doc }) {
+function populateCardToggle(toggleBtn, acc, statusInfo, { t, isEn, lowBalanceUsd, expanded, doc }) {
   const displayName = acc.displayName || acc.alias || acc.name || acc.id || '';
-  const metricText = resolveAccountMetric(acc, t, isEn);
-  const toggleBtn = node('button', '', 'qp-card-toggle', doc);
-  toggleBtn.type = 'button';
+  const used = [acc.usedSlots, acc.load].find(Number.isFinite) ?? 0;
+  const max = [acc.maxSlots, acc.max_parallel, acc.capacity].find(Number.isFinite) ?? 1;
+  const fullStatus = `${statusInfo.text} · ${t('quota.slots', { used, max })}`;
   toggleBtn.setAttribute('aria-expanded', String(expanded));
   toggleBtn.title = tr(t, expanded ? 'quota.hideDetails' : 'quota.showDetails', null, expanded ? (isEn ? 'Hide details' : 'Thu gọn') : (isEn ? 'Show details' : 'Xem chi tiết'));
   const tier1 = node('div', '', 'qp-card-tier1', doc);
-  const chev = node('span', '▸', 'qp-chevron', doc);
+  const chev = node('span', expanded ? '▾' : '▸', 'qp-chevron', doc);
   chev.setAttribute('aria-hidden', 'true');
   const nameEl = node('span', displayName, 'qp-card-name', doc);
   nameEl.title = displayName;
-  const pill = node('span', statusInfo.text, 'qp-pill', doc);
+  const pill = node('span', expanded ? fullStatus : resolveCompactBadge(acc, statusInfo, used, max, { t, isEn }), 'qp-pill', doc);
   pill.dataset.tone = statusInfo.tone;
+  pill.title = fullStatus;
   tier1.append(chev, nameEl, pill);
-  const tier2 = node('div', '', 'qp-card-tier2', doc);
-  const used = [acc.usedSlots, acc.load].find(Number.isFinite) ?? 0;
-  const max = [acc.maxSlots, acc.max_parallel, acc.capacity].find(Number.isFinite) ?? 1;
-  if (statusInfo.isResting) {
-    const secs = resolveCooldownSeconds(acc);
-    const restText = secs > 0 ? t('quota.resting', { time: formatDuration(secs, isEn) }) : tr(t, 'quota.restingShort', null, isEn ? 'Resting' : 'Tạm nghỉ');
-    tier2.append(node('span', restText, 'qp-resting-note', doc));
-  } else if (metricText) tier2.append(node('span', metricText, 'qp-metric', doc));
-  tier2.append(node('span', t('quota.slots', { used, max }), 'qp-slots qp-muted', doc));
-  toggleBtn.append(tier1, tier2, buildEnergyBar(resolveEnergyBar(acc, { lowBalanceUsd }), doc));
-  return toggleBtn;
+  if (!expanded || !hasRichDetailBar(acc)) {
+    toggleBtn.replaceChildren(tier1, buildEnergyBar(resolveEnergyBar(acc, { lowBalanceUsd }), doc));
+  } else {
+    toggleBtn.replaceChildren(tier1);
+  }
 }
 
 function buildAccountCard(acc, ctx) {
@@ -199,7 +220,9 @@ function buildAccountCard(acc, ctx) {
   item.dataset.accountId = String(acc.id || '');
   const statusInfo = resolveStatusInfo(acc, t, isEn);
   let expanded = Boolean(expandedIds?.has?.(acc.id));
-  const toggleBtn = buildCardToggle(acc, statusInfo, { t, isEn, lowBalanceUsd, expanded, doc });
+  const toggleBtn = node('button', '', 'qp-card-toggle', doc);
+  toggleBtn.type = 'button';
+  populateCardToggle(toggleBtn, acc, statusInfo, { t, isEn, lowBalanceUsd, expanded, doc });
   let detailsEl = expanded ? renderAccountDetails(acc, { t, locale: loc, doc }) : null;
   const errorRow = statusInfo.isError ? buildErrorRow(acc, t, onFixAccount, doc) : null;
   item.append(toggleBtn);
@@ -208,7 +231,7 @@ function buildAccountCard(acc, ctx) {
   toggleBtn.addEventListener('click', () => {
     if (typeof onToggleExpand === 'function') return void onToggleExpand(acc.id);
     expanded = !expanded;
-    toggleBtn.setAttribute('aria-expanded', String(expanded));
+    populateCardToggle(toggleBtn, acc, statusInfo, { t, isEn, lowBalanceUsd, expanded, doc });
     detailsEl?.remove();
     detailsEl = expanded ? renderAccountDetails(acc, { t, locale: loc, doc }) : null;
     if (detailsEl) {

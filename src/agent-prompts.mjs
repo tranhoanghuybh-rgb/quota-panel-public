@@ -1,14 +1,11 @@
 import { scrubPathsAndSecrets } from './diagnostics.mjs';
 import { normalizeLocale } from './i18n/index.mjs';
 
-export const PROMPT_KINDS = Object.freeze([
-  'install_cli',
-  'customize_rule',
-  'merge_rule',
-  'diagnose',
-]);
+export const PROMPT_KINDS = Object.freeze(['install_cli', 'customize_rule', 'merge_rule', 'diagnose']);
 
 const DEFAULT_RULE_PATH = '~/.gemini/config/rules/worker-orchestrator.md';
+const DEFAULT_REPO_URL = 'https://github.com/tranhoanghuybh-rgb/quota-panel-public';
+const DEFAULT_IDE_NAME = 'Antigravity IDE';
 const MAX_DIAGNOSTICS_CHARS = 4000;
 const CTRL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
 
@@ -20,6 +17,12 @@ function formatPlatformLabel(platform) {
   if (platform === 'win32') return 'Windows';
   if (platform === 'darwin') return 'macOS';
   return 'Linux';
+}
+
+function sanitizeInline(value, fallback, maxLen, scrubOpts) {
+  if (typeof value !== 'string') return fallback;
+  const cleaned = scrubPathsAndSecrets(value.replace(CTRL_RE, '').replace(/[\r\n]+/g, ' ').trim(), scrubOpts);
+  return cleaned ? cleaned.slice(0, maxLen) : fallback;
 }
 
 function sanitizeTools(missingTools, scrubOpts) {
@@ -41,24 +44,68 @@ function sanitizeDiagnostics(diagnostics, scrubOpts) {
     : scrubbed;
 }
 
-function buildInstallCliPrompt(isVi, osLabel, tools) {
-  const toolList = tools.length > 0 ? tools.join(', ') : 'Codex CLI, Cline CLI, Python 3.11+';
-  if (isVi) {
-    return [
-      `Hãy kiểm tra và cài đặt các công cụ CLI còn thiếu cho Quota Panel trên ${osLabel}: ${toolList}.`,
-      'Yêu cầu thực hiện:',
-      '1. Kiểm tra công cụ nào chưa có trên PATH và cài đặt bản chính thức mới nhất.',
-      '2. Xác nhận lại bằng lệnh `--version` và đảm bảo các terminal mới tìm thấy trong PATH.',
-      '3. Không in, ghi log hay yêu cầu bất kỳ API key, token hoặc thông tin đăng nhập nào.',
-    ].join('\n');
-  }
+function formatVersionTag(appVersion) {
+  if (!appVersion) return '';
+  return /^v/i.test(appVersion) ? ` ${appVersion}` : ` v${appVersion}`;
+}
+
+function buildInstallCliVi({ osLabel, toolList, repoUrl, ideName, appVersion, existingAccounts }) {
+  const ver = formatVersionTag(appVersion);
+  const acctNote = existingAccounts > 0 ? ` · Tài khoản hiện có: ${existingAccounts}` : '';
   return [
-    `Please check and install the missing CLI tools for Quota Panel on ${osLabel}: ${toolList}.`,
-    'Steps:',
-    '1. Verify which tools are missing from PATH and install the official latest versions.',
-    '2. Confirm each tool with `--version` and ensure new shells resolve it on PATH.',
-    '3. Never print, log, or request any API keys, tokens, or credentials.',
+    `Hãy đóng vai trợ lý thiết lập A–Z thân thiện cho Quota Panel${ver} (dành cho người không chuyên kỹ thuật).`,
+    `Ngữ cảnh: OS ${osLabel} · IDE ${ideName}${acctNote} · Công cụ còn thiếu: ${toolList} · Repo chính thức: ${repoUrl} (xem \`docs/specs/install-agent.md\`).`,
+    '',
+    'Giai đoạn 1 — Tự kiểm tra môi trường (không hỏi câu kỹ thuật):',
+    `- Tự nhận diện OS/kiến trúc (Windows 10/11 + PS 5.1/7, Linux Snap/APT/WSL, macOS Apple Silicon/Intel), bản cài & phiên bản ${ideName}, Node.js 22+, Python 3.11+, trạng thái Quota Panel & Worker Bridge.`,
+    '- Quét các CLI AI (`codex`, `claude`, `gemini`, `cline`) và hồ sơ đăng nhập sẵn có (`~/.codex*`, `~/.claude*`, `~/.config/agent-bridge/gemini-profiles/acc*`, `~/.cline*`) — CHỈ kiểm tra thư mục/metadata, TUYỆT ĐỐI KHÔNG đọc, in hay ghi log token, cookie hoặc API key.',
+    '',
+    'Giai đoạn 2 — Hỏi nhanh 1 lượt dạng trắc nghiệm (dễ hiểu cho người mới):',
+    '- Báo ngắn gọn 2 dòng những gì đã sẵn sàng và còn thiếu, rồi dừng ĐÚNG 1 LẦN hỏi 3 câu đánh số:',
+    '  1) Bạn muốn dùng dịch vụ AI nào? (ChatGPT Plus/Pro, Claude Pro/Max, Gemini, hay nhà cung cấp API Key như DeepSeek / OpenRouter / deploy.com) — CHỈ cài đúng dịch vụ người dùng chọn, không cài thừa!',
+    '  2) Nếu máy đã có tài khoản đăng nhập sẵn: (A) Giữ nguyên & kết nối ngay vào Quota Panel [Khuyên dùng], (B) Thêm tài khoản song song (hướng dẫn đăng nhập ẩn danh), hoặc (C) Chỉ cài công cụ, để tôi tự đăng nhập sau.',
+    '  3) Chế độ chạy: (A) Tự động cài & kiểm chứng A–Z [Khuyên dùng], hoặc (B) Xem trước câu lệnh trước khi chạy.',
+    '',
+    'Giai đoạn 3 — Cài đặt tự động A–Z & kiểm chứng:',
+    '- Chỉ cài gói chính thức mới nhất cho các công cụ đã chọn, xác nhận `--version` và đảm bảo terminal mới nhận diện trên PATH (Windows `%LOCALAPPDATA%`/npm, macOS Homebrew/nvm, Linux `~/.local/bin`/Snap).',
+    `- Nếu Quota Panel / Worker Bridge cần cài hoặc sửa lỗi, sao lưu tệp cũ trước và làm theo \`docs/specs/install-agent.md\` từ ${repoUrl}.`,
+    '',
+    'Giai đoạn 4 — Bàn giao dễ hiểu & Bảo mật tuyệt đối:',
+    `- Tóm tắt 3 dòng: đã cài gì, bao nhiêu tài khoản sẵn sàng, và 1 bước cuối: chạy \`Reload Window\` trong ${ideName}.`,
+    '- TUYỆT ĐỐI KHÔNG in, ghi log, truyền ra ngoài hay hỏi người dùng dán API key, token, mật khẩu hoặc đường dẫn thư mục cá nhân tuyệt đối.',
   ].join('\n');
+}
+
+function buildInstallCliEn({ osLabel, toolList, repoUrl, ideName, appVersion, existingAccounts }) {
+  const ver = formatVersionTag(appVersion);
+  const acctNote = existingAccounts > 0 ? ` · Existing accounts: ${existingAccounts}` : '';
+  return [
+    `Act as a friendly, beginner-safe A–Z setup assistant for Quota Panel${ver}.`,
+    `Context: OS ${osLabel} · IDE ${ideName}${acctNote} · Missing CLI: ${toolList} · Official repo: ${repoUrl} (see \`docs/specs/install-agent.md\`).`,
+    '',
+    'Phase 1 — Auto-Detect Environment (zero technical questions to the user):',
+    `- Detect exact OS/arch (Windows 10/11 + PS 5.1/7, Linux Snap/APT/WSL, macOS Apple Silicon/Intel), ${ideName} binary & version, Node.js 22+, Python 3.11+, and Quota Panel / Worker Bridge status.`,
+    '- Scan installed AI CLIs (`codex`, `claude`, `gemini`, `cline`) and already signed-in local profiles (`~/.codex*`, `~/.claude*`, `~/.config/agent-bridge/gemini-profiles/acc*`, `~/.cline*`) — metadata/directory check ONLY; NEVER read, print, or log any token, cookie, or API key.',
+    '',
+    'Phase 2 — Quick 1-Turn Multiple-Choice Interview (fast & beginner-friendly):',
+    '- Report a concise 2-line plain-language summary of what is ready vs missing, then pause ONCE and ask 3 short numbered multiple-choice questions:',
+    '  1) Which AI services do you want to use? (ChatGPT Plus/Pro, Claude Pro/Max, Gemini, or API Key providers like DeepSeek / OpenRouter / deploy.com) — install ONLY what the user chooses, never install unwanted tools!',
+    '  2) If signed-in accounts already exist on this device: (A) Keep & connect them to Quota Panel right away [Recommended], (B) Add extra parallel accounts (guide incognito sign-in), or (C) Install tools only and let me sign in later.',
+    '  3) Execution mode: (A) Automatically install & verify everything A–Z [Recommended], or (B) Preview the commands first before running.',
+    '',
+    'Phase 3 — Automated A–Z Install & Verification:',
+    '- Install official latest packages for the chosen tools only, verify `--version`, and ensure new terminals resolve them on PATH (Windows `%LOCALAPPDATA%`/npm, macOS Homebrew/nvm, Linux `~/.local/bin`/Snap).',
+    `- If Quota Panel / Worker Bridge needs install or repair, back up existing files first and follow \`docs/specs/install-agent.md\` from ${repoUrl}.`,
+    '',
+    'Phase 4 — Plain-Language Handoff & Strict Security:',
+    `- Give a 3-line summary: what was installed, how many accounts are ready, and the 1 final step: run \`Reload Window\` in ${ideName}.`,
+    '- Strictly NEVER print, log, transmit, or ask the user to paste any API key, token, password, or private absolute home path.',
+  ].join('\n');
+}
+
+function buildInstallCliPrompt(isVi, opts) {
+  const toolList = opts.tools.length > 0 ? opts.tools.join(', ') : 'Codex CLI, Cline CLI, Python 3.11+';
+  return isVi ? buildInstallCliVi({ ...opts, toolList }) : buildInstallCliEn({ ...opts, toolList });
 }
 
 function buildCustomizeRulePrompt(isVi, safeRulePath) {
@@ -115,33 +162,36 @@ function buildDiagnosePrompt(isVi, osLabel, safeDiagnostics) {
   return [...header, '', '```markdown', safeDiagnostics, '```'].join('\n');
 }
 
-export function buildAgentPrompt(kind, {
-  locale = 'vi',
-  platform = process.platform,
-  missingTools = [],
-  diagnostics = '',
-  rulePath = DEFAULT_RULE_PATH,
-  homeDir,
-  extraSecrets = [],
-} = {}) {
+export function buildAgentPrompt(kind, opts = {}) {
   if (!PROMPT_KINDS.includes(kind)) {
     throw new RangeError(`Unsupported agent prompt kind: ${String(kind)}`);
   }
+  const {
+    locale = 'vi', platform = process.platform, missingTools = [], diagnostics = '',
+    rulePath = DEFAULT_RULE_PATH, repoUrl = DEFAULT_REPO_URL, ideName = DEFAULT_IDE_NAME,
+    appVersion = '', existingAccounts = 0, homeDir, extraSecrets = [],
+  } = opts;
   const scrubOpts = homeDir !== undefined ? { homeDir, extraSecrets } : { extraSecrets };
   const isVi = pickLocale(locale) === 'vi';
   const osLabel = formatPlatformLabel(platform);
   const safeRulePath = scrubPathsAndSecrets(
-    typeof rulePath === 'string' && rulePath.trim() ? rulePath.trim() : DEFAULT_RULE_PATH,
+    typeof rulePath === 'string' && rulePath.trim() ? rulePath.replace(CTRL_RE, '').trim() : DEFAULT_RULE_PATH,
     scrubOpts,
   );
-  const tools = sanitizeTools(missingTools, scrubOpts);
-  const safeDiagnostics = sanitizeDiagnostics(diagnostics, scrubOpts);
+  const parsedCount = Number(existingAccounts);
+  const installOpts = {
+    osLabel,
+    tools: sanitizeTools(missingTools, scrubOpts),
+    repoUrl: sanitizeInline(repoUrl, DEFAULT_REPO_URL, 200, scrubOpts),
+    ideName: sanitizeInline(ideName, DEFAULT_IDE_NAME, 64, scrubOpts),
+    appVersion: sanitizeInline(appVersion, '', 32, scrubOpts),
+    existingAccounts: Number.isFinite(parsedCount) && parsedCount > 0 ? Math.floor(parsedCount) : 0,
+  };
 
   let raw;
-  if (kind === 'install_cli') raw = buildInstallCliPrompt(isVi, osLabel, tools);
+  if (kind === 'install_cli') raw = buildInstallCliPrompt(isVi, installOpts);
   else if (kind === 'customize_rule') raw = buildCustomizeRulePrompt(isVi, safeRulePath);
   else if (kind === 'merge_rule') raw = buildMergeRulePrompt(isVi, safeRulePath);
-  else raw = buildDiagnosePrompt(isVi, osLabel, safeDiagnostics);
-
+  else raw = buildDiagnosePrompt(isVi, osLabel, sanitizeDiagnostics(diagnostics, scrubOpts));
   return scrubPathsAndSecrets(raw, scrubOpts);
 }

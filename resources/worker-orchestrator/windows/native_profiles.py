@@ -106,7 +106,7 @@ def discover_cli_profiles(home: str | Path | None, kind: str) -> list[dict]:
     if not is_safe_dir(base):
         return []
     return [{"id": f"{kind}{n}", "kind": kind, "number": n, "home": str(p),
-             "has_auth": any(_is_marker_file(d / m) for d in ((p, p / ".gemini") if kind == "gemini" else (p,)) if is_safe_dir(d) for m in AUTH_MARKERS)}
+             "has_auth": any(_is_marker_file(d / m) for d in ((p, p / ".gemini") if kind == "gemini" else (p,)) if is_safe_dir(d) for m in (AUTH_MARKERS if kind == "gemini" else (".credentials.json", "credentials.json", "oauth_creds.json")))}
             for n, p in _iter_profiles(base, kind)]
 
 def reserve_next_profile(home: str | Path | None, kind: str) -> dict:

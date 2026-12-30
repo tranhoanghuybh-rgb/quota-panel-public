@@ -16,6 +16,7 @@ import {
   parseClaudeProfileId,
 } from './claude-cli.mjs';
 import { listAccounts } from './bridge.mjs';
+import { purgeNativeProfile } from './profile-purge.mjs';
 import { buildReadOnlySnapshot } from './quota-view.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -172,7 +173,7 @@ test('discoverClaudeProfiles finds claude1..N sorted, checks auth markers, and r
   await symlink(outside, join(home, '.claude-acc3'));
 
   await writeFile(join(home, '.claude', '.credentials.json'), '{"token":"test-cred-001"}\n');
-  await writeFile(join(home, '.claude-acc10', 'settings.json'), '{"theme":"dark"}\n');
+  await writeFile(join(home, '.claude-acc10', 'credentials.json'), '{"token":"test-cred-010"}\n');
   await writeFile(join(home, '.claude-acc2', 'credentials.json'), '');
 
   const found = discoverClaudeProfiles({ home, platform: 'linux' });
@@ -233,7 +234,7 @@ test('POSIX native_profiles.py reserves private 0o700 profiles and reports capab
     'r1 = np.reserve_next_profile(home, "claude")',
     'r2 = np.reserve_next_profile(home, "claude")',
     'open(os.path.join(r1["home"], ".credentials.json"), "w").write("{\\"k\\":\\"test-cred-001\\"}")',
-    'open(os.path.join(r2["home"], "settings.json"), "w").write("{}")',
+    'open(os.path.join(r2["home"], "credentials.json"), "w").write("{\\"k\\":\\"test-cred-002\\"}")',
     'entries = np.capability_entries(home, "claude", cooldown_fn=lambda cid: 90 if cid == "claude2" else 0, env={"CLAUDE_BIN_OVERRIDE": sys.argv[3]})',
     'print(json.dumps({"r1": r1, "r2": r2, "entries": entries}))',
   ].join('\n');
@@ -806,5 +807,65 @@ test('BLOCKER-2 end-to-end: authenticated claude1..N surface in POSIX & Windows 
   });
   assert.deepEqual(winAccounts.map(a => a.id), ['claude1']);
   assert.equal(winAccounts[0].pool, 'claude');
+});
+
+test('P1 regression: settings.json alone is NOT a Claude auth marker (Node, POSIX & Windows), while Gemini keeps settings.json', { skip: process.platform === 'win32' }, async t => {
+  const home = await makeTempDir(t, 'claude-settings-only-');
+  const binDir = await makeTempDir(t, 'claude-settings-bin-');
+  const stub = await createStubCli(binDir, 'claude', 'echo ok');
+  const claudeDir = join(home, '.claude');
+  const geminiAcc1 = join(home, '.config', 'agent-bridge', 'gemini-profiles', 'acc1');
+  await mkdir(claudeDir, { recursive: true });
+  await mkdir(geminiAcc1, { recursive: true });
+
+  // 1. ~/.claude with ONLY settings.json reports hasAuth: false
+  await writeFile(join(claudeDir, 'settings.json'), '{"theme":"dark"}\n');
+  await writeFile(join(geminiAcc1, 'settings.json'), '{"mode":"oauth"}\n');
+  const onlySettings = discoverClaudeProfiles({ home, platform: 'linux' });
+  assert.equal(onlySettings.length, 1);
+  assert.equal(onlySettings[0].id, 'claude1');
+  assert.equal(onlySettings[0].hasAuth, false);
+
+  // 2. Adding credentials makes hasAuth: true; purging claude1 preserves settings.json and restores hasAuth: false
+  await writeFile(join(claudeDir, '.credentials.json'), '{"token":"test-cred-001"}\n');
+  await writeFile(join(claudeDir, 'credentials.json'), '{"token":"test-cred-002"}\n');
+  await writeFile(join(claudeDir, 'oauth_creds.json'), '{"token":"test-cred-003"}\n');
+  assert.equal(discoverClaudeProfiles({ home, platform: 'linux' })[0].hasAuth, true);
+
+  const purged = await purgeNativeProfile('claude1', { home, isWindows: false });
+  assert.deepEqual(purged, { ok: true, id: 'claude1', mode: 'cleared_auth' });
+  assert.equal(await readFile(join(claudeDir, 'settings.json'), 'utf8'), '{"theme":"dark"}\n');
+  assert.equal(discoverClaudeProfiles({ home, platform: 'linux' })[0].hasAuth, false);
+
+  // 3. Both POSIX and Windows native_profiles.py reject settings.json for Claude, keep it for Gemini, and preserve AUTH_MARKERS
+  const pyCheck = [
+    'import importlib.util, json, sys',
+    'def load(mod_dir, name):',
+    '    sys.path.insert(0, mod_dir)',
+    '    spec = importlib.util.spec_from_file_location(name, f"{mod_dir}/native_profiles.py")',
+    '    mod = importlib.util.module_from_spec(spec)',
+    '    spec.loader.exec_module(mod)',
+    '    sys.path.pop(0)',
+    '    return mod',
+    'bin_dir, win_dir, home, stub = sys.argv[1:5]',
+    'out = {}',
+    'for label, d in (("posix", bin_dir), ("win", win_dir)):',
+    '    mod = load(d, f"np_{label}")',
+    '    assert "settings.json" in mod.AUTH_MARKERS',
+    '    c_prof = mod.discover_cli_profiles(home, "claude")',
+    '    g_prof = mod.discover_cli_profiles(home, "gemini")',
+    '    c_caps = mod.capability_entries(home, "claude", env={"CLAUDE_BIN_OVERRIDE": stub})',
+    '    out[label] = {"claude": c_prof, "gemini": g_prof, "claude_status": c_caps[0]["status"]}',
+    'print(json.dumps(out))',
+  ].join('\n');
+  const { stdout } = await runPython(pyCheck, [BIN_DIR, WIN_DIR, home, stub]);
+  const res = JSON.parse(stdout);
+  for (const label of ['posix', 'win']) {
+    assert.equal(res[label].claude.length, 1);
+    assert.equal(res[label].claude[0].has_auth, false, `${label}: claude1 with only settings.json must have has_auth=False`);
+    assert.equal(res[label].claude_status, 'UNAVAILABLE', `${label}: claude1 with only settings.json must be UNAVAILABLE`);
+    assert.equal(res[label].gemini.length, 1);
+    assert.equal(res[label].gemini[0].has_auth, true, `${label}: gemini1 with settings.json must keep has_auth=True`);
+  }
 });
 
