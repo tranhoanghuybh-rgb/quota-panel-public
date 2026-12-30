@@ -1,14 +1,52 @@
 # Antigravity Agent Install Playbook — Quota Panel
 
-Follow these steps in order from the root of this repository folder (downloaded ZIP or cloned repo) to build and install **Quota Panel** safely for the user.
+Follow these steps in order to build and install **Quota Panel** safely for the user. This playbook works both when run from an already downloaded/cloned repository **and** when the user pastes the 1-click install prompt from any other workspace or empty window.
 
 ## Safety Rules (Mandatory)
 
 - **NEVER ask the user to paste API keys, tokens, or browser cookies in chat.** All credentials must only be entered inside Quota Panel's password input (stored exclusively in IDE `SecretStorage` / OS Keyring).
+- **NEVER pollute or modify the user's currently open project workspace.** When running outside the Quota Panel repo, fetch and build inside an isolated temporary folder (`~/.cache/quota-panel-install` on Linux/macOS or `%TEMP%\quota-panel-install` on Windows).
 - **NEVER delete or overwrite existing user accounts or credentials** (`~/.codex*`, `~/.cline*`, `~/.config/agent-bridge/pools.d/`, `~/.local/state/agent-bridge/priority.json`, or their Windows `%APPDATA%` / `%LOCALAPPDATA%` equivalents).
+- **NEVER fetch from untrusted mirrors** — only use the official repository `https://github.com/tranhoanghuybh-rgb/quota-panel-public` and its official GitHub Releases.
 - **NEVER push commits or touch unrelated repositories.**
 
 ## Step-by-Step Installation
+
+### Step 0 — Zero-Download Auto-Fetch (When Run From Any Workspace)
+
+1. **Detect whether the current workspace is already the Quota Panel repository:**
+   - Check if `./package.json` exists in the current working directory and declares `"name": "quota-panel"`.
+   - If **yes**, continue directly to **Step 1**.
+
+2. **Detect OS, architecture, and Antigravity IDE CLI:**
+   - Identify Linux, macOS, or Windows (10/11) and check whether `antigravity`, `antigravity-ide`, or `code` is available on `PATH`.
+
+3. **Prepare an isolated temporary directory (never touch the user's open project):**
+   - **Linux / macOS:** `~/.cache/quota-panel-install`
+   - **Windows:** `%TEMP%\quota-panel-install`
+
+4. **Fast path — Official GitHub Release `.vsix` + `.sha256` (no Node.js build required):**
+   - Check the latest official release at `https://github.com/tranhoanghuybh-rgb/quota-panel-public/releases/latest`.
+   - If the release includes **both** `quota-panel.vsix` and a matching `.sha256` checksum (along with `install.sh` / `install.ps1` from the official repo):
+     - Perform **Step 2** first to back up any existing `quota-panel` extension.
+     - Download `quota-panel.vsix`, its `.sha256` checksum, and the official `install.sh` (Linux/macOS) or `install.ps1` (Windows) into `<temp>`, verify the SHA-256 hash strictly (fail closed if the digest does not match), and run `sh <temp>/install.sh --vsix <temp>/quota-panel.vsix` or `powershell -ExecutionPolicy Bypass -File <temp>\install.ps1 -VsixPath <temp>\quota-panel.vsix`, then jump straight to **Step 5**.
+
+5. **Source fallback — Shallow clone or official ZIP into the isolated temp directory:**
+   - If no prebuilt release `.vsix` + `.sha256` is available (or the user requested the latest `main` branch), fetch the official source into the isolated temp folder:
+     - **With `git` (preferred):**
+       - Linux / macOS:
+         ```sh
+         rm -rf ~/.cache/quota-panel-install/repo
+         git clone --depth 1 https://github.com/tranhoanghuybh-rgb/quota-panel-public.git ~/.cache/quota-panel-install/repo
+         ```
+       - Windows (PowerShell):
+         ```powershell
+         $tmp = Join-Path $env:TEMP 'quota-panel-install\repo'
+         if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+         git clone --depth 1 https://github.com/tranhoanghuybh-rgb/quota-panel-public.git $tmp
+         ```
+     - **Without `git`:** Download `https://github.com/tranhoanghuybh-rgb/quota-panel-public/archive/refs/heads/main.zip` into the isolated temp folder (`curl -fsSL` + `unzip` on Linux/macOS; TLS 1.2 `Invoke-WebRequest -UseBasicParsing` + `Expand-Archive` on Windows) and extract it there.
+   - Change into the fetched repository root and continue with **Step 1 → Step 5**.
 
 ### Step 1 — Check Node.js (`>= 22`)
 
