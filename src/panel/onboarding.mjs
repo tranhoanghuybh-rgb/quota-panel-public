@@ -25,11 +25,12 @@ export function resolvePasteShortcut(shortcut) {
   return /darwin|mac/i.test(plat) ? 'Cmd+V' : 'Ctrl+V';
 }
 
-export function createButton(doc, { text = '', className = '', action, label, role, type = 'button', disabled = false, onClick }) {
+export function createButton(doc, { text = '', className = '', action, label, title, role, type = 'button', disabled = false, onClick }) {
   const btn = node('button', text, className, doc);
   btn.type = type;
   if (action) btn.dataset.action = action;
   if (label) btn.setAttribute('aria-label', label);
+  if (title) { btn.title = title; btn.setAttribute('title', title); }
   if (role) btn.setAttribute('role', role);
   btn.disabled = Boolean(disabled);
   if (onClick) btn.addEventListener('click', onClick);
@@ -168,8 +169,8 @@ function buildGuideHead(t, dismiss, doc) {
   const title = node('h2', t('guide.title'), 'qp-dialog-title', doc);
   title.id = 'qp-guide-title';
   const closeBtn = createButton(doc, {
-    text: '×', className: 'qp-icon-btn qp-dialog-close',
-    action: 'close-guide', label: t('common.close'), onClick: () => dismiss(true),
+    text: '×', className: 'qp-icon-btn qp-btn-ghost qp-dialog-close',
+    action: 'close-guide', label: t('common.close'), title: t('common.close'), onClick: () => dismiss(true),
   });
   head.append(title, closeBtn);
   return head;

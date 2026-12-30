@@ -1,5 +1,5 @@
 import { classifyWorkspaceState } from '../first-run.mjs';
-export { createRawRuleController, openRenameDialog, openSimpleConfirmDialog } from './dialogs.mjs';
+export { createRawRuleController, openDisclaimerDialog, openRenameDialog, openSimpleConfirmDialog } from './dialogs.mjs';
 
 const PLAN_POOLS = new Set(['codex', 'claude', 'gemini', 'gemini-cli']);
 const API_ENGINES = new Set(['openai-compatible', 'anthropic']);
@@ -196,7 +196,7 @@ function openCoffeeModal(coffeeDialog) {
   coffeeDialog?.showModal?.();
 }
 
-export function buildSettingsTabProps({ ui, locale, t, renderAll, openQuickGuide, confirmDialogAction, rawRule, coffeeDialog }) {
+export function buildSettingsTabProps({ ui, locale, t, renderAll, openQuickGuide, openDisclaimer, confirmDialogAction, rawRule, coffeeDialog }) {
   const { extra } = ui;
   return {
     state: {
@@ -226,6 +226,7 @@ export function buildSettingsTabProps({ ui, locale, t, renderAll, openQuickGuide
       onInstallMissingTools: () => extra.copyAgentPrompt?.('install_cli'),
       onCopyDiagnostics: () => extra.copyDiagnostics?.(),
       onOpenSupport: ({ mode } = {}) => { if (mode === 'vietqr') openCoffeeModal(coffeeDialog); },
+      onOpenDisclaimer: openDisclaimer,
       onCleanupRule: () => confirmDialogAction(t, 'settings.cleanupBtn', 'settings.cleanupConfirm', () => extra.cleanupRule?.(), true),
       onEditRawRule: () => void rawRule.open(),
     },

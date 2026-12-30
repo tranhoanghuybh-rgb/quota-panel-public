@@ -134,6 +134,14 @@ Requires an Antigravity / VS Code compatible IDE (`>= 1.104.0`). Building from s
 
 Quota Panel is **Source-Available** software, free for personal, educational, and noncommercial use under the [PolyForm Noncommercial 1.0.0](LICENSE) license (this is not an OSI "Open Source" license). For commercial use or redistribution, please contact the author via the GitHub repository. The software is provided as-is; users are responsible for complying with each AI provider's Terms of Service.
 
+## Disclaimer
+
+- **Independent tool:** Not affiliated with, endorsed by, or representing Antigravity/Google, OpenAI, Anthropic, DeepSeek, OpenRouter, or any third party.
+- **As-is & Noncommercial:** Licensed under [PolyForm Noncommercial 1.0.0](LICENSE) (free for personal/noncommercial use, provided as-is without warranty).
+- **Account & ToS responsibility:** You are responsible for complying with each AI provider's Terms of Service and safeguarding your local API keys.
+- **Reference estimates only:** Displayed quotas and USD costs are estimates only and do not replace official provider billing or usage statements.
+- **Community self-service:** Free personal project with no 1-on-1 support or SLA. Use **Quick Guide** or the Antigravity assistant button to troubleshoot.
+
 ## Support
 
 Quota Panel is free for personal and noncommercial use. If it saves you time, you can star the repository on GitHub, share feedback in Issues, or support development via the link in the **Settings** tab — completely optional, with zero nags.

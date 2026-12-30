@@ -112,7 +112,7 @@ function buildRowTop({ row, acc, index, total, readOnly, t, inFlight, popoverCtr
   });
   sw.setAttribute('aria-checked', String(enabled));
   const menuBtn = createButton(doc, {
-    text: '⋯', className: 'qp-icon-btn qp-menu-btn', action: 'more-actions', label: t('accounts.moreActions'), disabled: readOnly,
+    text: '⋯', className: 'qp-icon-btn qp-btn-ghost qp-menu-btn', action: 'more-actions', label: t('accounts.moreActions'), title: t('accounts.moreActions'), disabled: readOnly,
     onClick: e => {
       if (readOnly) return;
       e.stopPropagation?.();
@@ -137,10 +137,10 @@ function buildAccountRow(ctx) {
   meta.append(node('span', isNativePlanAccount(acc) ? t('accounts.badgePlan') : t('accounts.badgeApi'), 'qp-tag', doc), node('span', accountStatusText(acc, t), 'qp-muted qp-account-status', doc));
   const moves = node('div', '', 'qp-account-controls', doc);
   moves.append(
-    createButton(doc, { text: '↑', className: 'qp-icon-btn qp-move-btn', action: 'move-up', label: t('accounts.moveUp'), disabled: readOnly || index === 0, onClick: () => runReorder(acc.id, index - 1) }),
-    createButton(doc, { text: '↓', className: 'qp-icon-btn qp-move-btn', action: 'move-down', label: t('accounts.moveDown'), disabled: readOnly || index === total - 1, onClick: () => runReorder(acc.id, index + 1) }),
+    createButton(doc, { text: '↑', className: 'qp-icon-btn qp-btn-ghost qp-move-btn', action: 'move-up', label: t('accounts.moveUp'), title: t('accounts.moveUp'), disabled: readOnly || index === 0, onClick: () => runReorder(acc.id, index - 1) }),
+    createButton(doc, { text: '↓', className: 'qp-icon-btn qp-btn-ghost qp-move-btn', action: 'move-down', label: t('accounts.moveDown'), title: t('accounts.moveDown'), disabled: readOnly || index === total - 1, onClick: () => runReorder(acc.id, index + 1) }),
   );
-  bottom.append(meta, moves);
+  bottom.append(moves, meta);
   row.append(top, bottom);
   if (!readOnly) bindDragEvents(row, handle, acc, index, dragState, runReorder);
   return row;
@@ -160,11 +160,12 @@ function buildAccountsBar({ state, readOnly, t, isEn, shortcut, onAddAccount, on
       onInstall: () => onInstallTools(missing),
     });
     cancelTools = cancel;
+    const dismissLabel = tr(t, 'tools.dismissBanner', null, isEn ? 'Dismiss tool setup hint' : 'Ẩn gợi ý cài công cụ');
     head.append(
       node('p', t('tools.missingBanner', { tools: missing.join(', ') }), 'qp-muted', doc),
       createButton(doc, {
         text: '×', className: 'qp-icon-btn qp-btn-ghost qp-tools-dismiss', action: 'dismiss-tools-banner',
-        label: tr(t, 'tools.dismissBanner', null, isEn ? 'Dismiss tool setup hint' : 'Ẩn gợi ý cài công cụ'),
+        label: dismissLabel, title: dismissLabel,
         onClick: () => { cancelTools?.(); banner.remove(); onDismissToolsBanner?.(); },
       }),
     );

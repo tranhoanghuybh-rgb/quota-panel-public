@@ -13,7 +13,10 @@ export function openRenameDialog({ dialog, t, currentName = '', onSave, onCancel
   const title = node('h2', t('accounts.rename'), 'qp-dialog-title', doc);
   title.id = 'qp-rename-title';
   const form = node('form', '', 'qp-api-form', doc);
+  const label = node('label', t('accounts.renamePrompt'), 'qp-label', doc);
+  label.setAttribute('for', 'qp-rename-input');
   const input = node('input', '', 'qp-input', doc);
+  input.id = 'qp-rename-input';
   input.type = 'text';
   input.maxLength = 48;
   input.value = currentName;
@@ -30,7 +33,7 @@ export function openRenameDialog({ dialog, t, currentName = '', onSave, onCancel
     if (saveBtn.disabled) return;
     Promise.resolve(runWithBusyLock(saveBtn, () => onSave?.(input.value.trim()))).finally(() => dismiss(false));
   });
-  form.append(title, input, hint, actions);
+  form.append(title, label, input, hint, actions);
   dialog.append(form);
   openDialogElement(dialog);
   input.focus?.();
@@ -61,6 +64,39 @@ export function openSimpleConfirmDialog({
   dialog.append(title, body, actions);
   openDialogElement(dialog);
   cancelBtn.focus?.();
+  return dialog;
+}
+
+const DISCLAIMER_ITEMS = ['disclaimer.item1', 'disclaimer.item2', 'disclaimer.item3', 'disclaimer.item4', 'disclaimer.item5'];
+
+export function openDisclaimerDialog({ dialog, t, onClose, doc = globalThis.document }) {
+  dialog.replaceChildren();
+  resetDialogAttrs(dialog);
+  dialog.className = 'qp-dialog qp-disclaimer-dialog';
+  dialog.setAttribute('aria-labelledby', 'qp-disclaimer-title');
+  const dismiss = bindDialogDismiss(dialog, onClose);
+  const head = node('div', '', 'qp-dialog-head', doc);
+  const title = node('h2', t('disclaimer.title'), 'qp-dialog-title', doc);
+  title.id = 'qp-disclaimer-title';
+  const closeText = t('common.close');
+  const closeBtn = createButton(doc, {
+    text: '×', className: 'qp-icon-btn qp-btn-ghost qp-dialog-close',
+    action: 'close-disclaimer', label: closeText, onClick: () => dismiss(true),
+  });
+  closeBtn.title = closeText;
+  closeBtn.setAttribute('title', closeText);
+  head.append(title, closeBtn);
+  const list = node('ul', '', 'qp-disclaimer-list', doc);
+  for (const key of DISCLAIMER_ITEMS) list.append(node('li', t(key), 'qp-disclaimer-item', doc));
+  const doneBtn = createButton(doc, {
+    text: t('disclaimer.close'), className: 'qp-btn qp-btn-primary',
+    action: 'done-disclaimer', onClick: () => dismiss(true),
+  });
+  const actions = node('div', '', 'qp-dialog-actions', doc);
+  actions.append(doneBtn);
+  dialog.append(head, list, actions);
+  openDialogElement(dialog);
+  doneBtn.focus?.();
   return dialog;
 }
 

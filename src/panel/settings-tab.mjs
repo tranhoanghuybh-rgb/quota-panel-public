@@ -47,7 +47,12 @@ function createActionButton({
     if (!result || typeof result.then !== 'function') return report(result);
     busy = true;
     btn.disabled = true;
-    Promise.resolve(result).then(report, reportErr).finally(() => { busy = false; btn.disabled = Boolean(disabled); });
+    btn.setAttribute('aria-busy', 'true');
+    Promise.resolve(result).then(report, reportErr).finally(() => {
+      busy = false;
+      btn.disabled = Boolean(disabled);
+      btn.removeAttribute('aria-busy');
+    });
   });
   return btn;
 }
@@ -97,6 +102,7 @@ function buildPingSection(t, initialResults, onPing, doc) {
     if (busy || pingBtn.disabled) return;
     busy = true;
     pingBtn.disabled = true;
+    pingBtn.setAttribute('aria-busy', 'true');
     pingBtn.textContent = t('settings.pingRunning');
     try {
       const results = await onPing?.();
@@ -104,6 +110,7 @@ function buildPingSection(t, initialResults, onPing, doc) {
     } finally {
       busy = false;
       pingBtn.disabled = false;
+      pingBtn.removeAttribute('aria-busy');
       pingBtn.textContent = `⚡ ${t('settings.pingBtn')}`;
     }
   });
@@ -143,7 +150,7 @@ function buildAssistantSection(t, state, handlers, doc) {
   return section;
 }
 
-function buildSupportSection(t, isVi, onOpenSupport, doc) {
+function buildSupportSection(t, isVi, onOpenSupport, onOpenDisclaimer, doc) {
   const section = node('section', '', 'qp-card qp-settings-card qp-support-card', doc);
   section.dataset.section = 'support';
   const intlBox = Object.assign(node('p', t('settings.supportIntlNote'), 'qp-callout qp-support-intl', doc), { hidden: true });
@@ -156,7 +163,12 @@ function buildSupportSection(t, isVi, onOpenSupport, doc) {
     if (typeof onOpenSupport === 'function') onOpenSupport({ mode, locale: isVi ? 'vi' : 'en' });
     else if (isVi) doc.querySelector?.('#coffee-dialog')?.showModal?.();
   });
-  section.append(node('p', t('settings.supportNote'), 'qp-muted', doc), btn, intlBox);
+  const disclaimerBtn = Object.assign(node('button', t('settings.disclaimerBtn'), 'qp-btn qp-btn-ghost qp-disclaimer-btn', doc), { type: 'button' });
+  disclaimerBtn.dataset.action = 'disclaimer';
+  disclaimerBtn.addEventListener('click', () => onOpenDisclaimer?.());
+  const actions = node('div', '', 'qp-support-actions', doc);
+  actions.append(btn, disclaimerBtn);
+  section.append(node('p', t('settings.supportNote'), 'qp-muted', doc), actions, intlBox);
   return section;
 }
 
@@ -203,7 +215,7 @@ export function renderSettingsTab({ container, t, state = {}, handlers = {}, doc
     statusEl,
     buildUpdateSection(t, updateState, handlers, statusEl, doc),
     buildLanguageSection(t, state?.localePreference, handlers.onChangeLocale, doc),
-    buildSupportSection(t, isVi, handlers.onOpenSupport, doc),
+    buildSupportSection(t, isVi, handlers.onOpenSupport, handlers.onOpenDisclaimer, doc),
     buildAdvancedSection(t, state, handlers, statusEl, doc),
   );
   return container;

@@ -15,7 +15,7 @@ import { buildAlertsSection, buildBackupSection, buildUpdateSection } from './pa
 import { renderSettingsTab } from './panel/settings-tab.mjs';
 import { TABS, renderHeader, renderTabPanel } from './panel/tabs.mjs';
 import { syncStaticDomLocale } from './panel/static-i18n.mjs';
-import { buildPanelViewModel, createRawRuleController } from './panel/view-model.mjs';
+import { buildPanelViewModel, createRawRuleController, openDisclaimerDialog } from './panel/view-model.mjs';
 
 const TEST_CRED = 'test-cred-001';
 
@@ -2539,5 +2539,210 @@ describe('Security & CSS invariants across all Wave 1D-2 modules', () => {
     const fallbackCodex = { id: 'codex1', engine: 'codex1', pool: 'codex' };
     assert.equal(vmMod.isNativePlanAccount(fallbackCodex), true);
     assert.equal(vmMod.isNativeManagedAccount(fallbackCodex), true);
+  });
+});
+
+describe('UI polish & Disclaimer regressions', () => {
+  it('renders .qp-daily-cost inside .qp-section-head before .qp-quota-list with VI and EN currency formats', () => {
+    const doc = createMockDoc();
+    const accounts = [
+      { id: 'codex1', displayName: 'Main Codex', remainingPct: 80, status: 'READY', maxSlots: 4 },
+      { id: 'ds1', displayName: 'DeepSeek', balance: { state: 'ok', balances: [{ currency: 'USD', total: '10.00' }] }, status: 'READY', maxSlots: 4 },
+    ];
+    const cases = [
+      {
+        locale: 'vi',
+        normal: { hasUsage: true, totalUsd: 0.03, totalTokens: 1_800_000, pricedEntries: 2 },
+        expectedNormal: 'Hôm nay: ~0,03 USD · 1.8M token',
+        subCent: { hasUsage: true, totalUsd: 0.004, totalTokens: 12_000, pricedEntries: 1 },
+        expectedSubCent: 'Hôm nay: <0,01 USD · 12k token',
+      },
+      {
+        locale: 'en',
+        normal: { hasUsage: true, totalUsd: 0.03, totalTokens: 1_800_000, pricedEntries: 2 },
+        expectedNormal: 'Today: ~$0.03 · 1.8M tokens',
+        subCent: { hasUsage: true, totalUsd: 0.004, totalTokens: 12_000, pricedEntries: 1 },
+        expectedSubCent: 'Today: <$0.01 · 12k tokens',
+      },
+    ];
+
+    for (const c of cases) {
+      const { t } = createTranslator({ preference: c.locale });
+      for (const [dailyCost, expected] of [[c.normal, c.expectedNormal], [c.subCent, c.expectedSubCent]]) {
+        const root = doc.createElement('div');
+        renderQuotaTab({
+          container: root,
+          t,
+          state: { runMode: 'configured', locale: c.locale, accounts, dailyCost },
+          doc,
+        });
+        const sectionHead = root.querySelector('.qp-section-head');
+        const costEl = root.querySelector('.qp-daily-cost');
+        const listEl = root.querySelector('.qp-quota-list');
+        assert.ok(sectionHead && costEl && listEl);
+        assert.equal(root.querySelectorAll('.qp-daily-cost').length, 1);
+        assert.equal(costEl.parentNode, sectionHead);
+        assert.equal(listEl.contains(costEl), false);
+        assert.ok(root.children.indexOf(sectionHead) < root.children.indexOf(listEl));
+        assert.equal(root.children.at(-1), listEl);
+        assert.equal(costEl.textContent, expected);
+      }
+    }
+  });
+
+  it('renders Accounts Kiểu 2 ghost controls (↑, ↓, ⋯ with title) and places .qp-account-controls before .qp-account-meta', () => {
+    const doc = createMockDoc();
+    const { t } = createTranslator({ preference: 'en' });
+    const root = doc.createElement('div');
+    renderAccountsTab({
+      container: root,
+      t,
+      state: {
+        accounts: [
+          { id: 'codex1', displayName: 'Codex 1', engine: 'codex', pool: 'codex', enabled: true, status: 'READY' },
+          { id: 'ds1', displayName: 'DeepSeek', engine: 'openai-compatible', pool: 'deepseek', enabled: true, status: 'READY' },
+        ],
+        hidden: [],
+      },
+      doc,
+    });
+
+    const rows = root.querySelectorAll('.qp-account-row');
+    assert.equal(rows.length, 2);
+    for (const row of rows) {
+      const upBtn = row.querySelector('[data-action="move-up"]');
+      const downBtn = row.querySelector('[data-action="move-down"]');
+      const menuBtn = row.querySelector('[data-action="more-actions"]');
+
+      assert.equal(upBtn.textContent, '↑');
+      assert.equal(downBtn.textContent, '↓');
+      assert.equal(menuBtn.textContent, '⋯');
+      for (const [btn, key] of [[upBtn, 'accounts.moveUp'], [downBtn, 'accounts.moveDown'], [menuBtn, 'accounts.moreActions']]) {
+        assert.ok(btn.classList.contains('qp-btn-ghost'));
+        assert.equal(btn.title, t(key));
+        assert.equal(btn.getAttribute('title'), t(key));
+      }
+
+      const bottom = row.querySelector('.qp-account-bottom');
+      const controls = bottom.querySelector('.qp-account-controls');
+      const meta = bottom.querySelector('.qp-account-meta');
+      assert.ok(bottom && controls && meta);
+      assert.equal(controls.parentNode, bottom);
+      assert.equal(meta.parentNode, bottom);
+      assert.ok(bottom.children.indexOf(controls) < bottom.children.indexOf(meta));
+    }
+  });
+
+  it('wires Settings disclaimer button inside support section and renders/closes openDisclaimerDialog in VI & EN', () => {
+    for (const locale of ['vi', 'en']) {
+      const doc = createMockDoc();
+      const { t } = createTranslator({ preference: locale });
+      const root = doc.createElement('div');
+      let openedCount = 0;
+      renderSettingsTab({
+        container: root,
+        t,
+        state: { locale, localePreference: locale },
+        handlers: { onOpenDisclaimer: () => { openedCount += 1; } },
+        doc,
+      });
+
+      const supportSection = root.querySelector('section[data-section="support"]');
+      assert.ok(supportSection);
+      const disclaimerBtn = supportSection.querySelector('[data-action="disclaimer"]');
+      assert.ok(disclaimerBtn);
+      assert.equal(disclaimerBtn.textContent, t('settings.disclaimerBtn'));
+      disclaimerBtn.dispatchEvent({ type: 'click' });
+      assert.equal(openedCount, 1);
+
+      const dialog = doc.createElement('dialog');
+      let closedCount = 0;
+      openDisclaimerDialog({ dialog, t, onClose: () => { closedCount += 1; }, doc });
+      assert.equal(dialog.open, true);
+      assert.equal(dialog.querySelector('#qp-disclaimer-title').textContent, t('disclaimer.title'));
+
+      const closeBtn = dialog.querySelector('[data-action="close-disclaimer"]');
+      assert.equal(closeBtn.textContent, '×');
+      assert.ok(closeBtn.classList.contains('qp-btn-ghost'));
+      assert.equal(closeBtn.title, t('common.close'));
+      assert.equal(closeBtn.getAttribute('title'), t('common.close'));
+
+      const list = dialog.querySelector('.qp-disclaimer-list');
+      const items = list.querySelectorAll('li');
+      assert.equal(items.length, 5);
+      assert.deepEqual(
+        items.map(li => li.textContent),
+        [1, 2, 3, 4, 5].map(n => t(`disclaimer.item${n}`)),
+      );
+
+      closeBtn.dispatchEvent({ type: 'click' });
+      assert.equal(dialog.open, false);
+      assert.equal(closedCount, 1);
+
+      // Re-open and close via primary acknowledgement button.
+      openDisclaimerDialog({ dialog, t, onClose: () => { closedCount += 1; }, doc });
+      assert.equal(dialog.open, true);
+      dialog.querySelector('[data-action="done-disclaimer"]').dispatchEvent({ type: 'click' });
+      assert.equal(dialog.open, false);
+      assert.equal(closedCount, 2);
+    }
+  });
+
+  it('uses ghost × close buttons with title across modals and sets data-tone="error" on phase2-settings statusEl errors', () => {
+    const doc = createMockDoc();
+    const { t } = createTranslator({ preference: 'en' });
+
+    // Add Account picker × close button
+    const pickerRoot = doc.createElement('div');
+    renderAddAccountPicker({ container: pickerRoot, t, doc });
+    const pickerClose = pickerRoot.querySelector('.qp-dialog-close');
+    assert.equal(pickerClose.textContent, '×');
+    assert.ok(pickerClose.classList.contains('qp-btn-ghost'));
+    assert.equal(pickerClose.title, t('common.close'));
+    assert.equal(pickerClose.getAttribute('title'), t('common.close'));
+
+    // API Form × close button
+    const apiRoot = doc.createElement('div');
+    renderApiForm({ container: apiRoot, t, preset: getProviderPreset('deepseek'), doc });
+    const apiClose = apiRoot.querySelector('.qp-dialog-close');
+    assert.equal(apiClose.textContent, '×');
+    assert.ok(apiClose.classList.contains('qp-btn-ghost'));
+    assert.equal(apiClose.title, t('common.close'));
+    assert.equal(apiClose.getAttribute('title'), t('common.close'));
+
+    // Quick Guide × close button
+    const guideDialog = doc.createElement('dialog');
+    renderQuickGuideDialog({ dialog: guideDialog, t, shortcut: 'Ctrl+Shift+N', doc });
+    const guideClose = guideDialog.querySelector('.qp-dialog-close');
+    assert.equal(guideClose.textContent, '×');
+    assert.ok(guideClose.classList.contains('qp-btn-ghost'));
+    assert.equal(guideClose.title, t('common.close'));
+    assert.equal(guideClose.getAttribute('title'), t('common.close'));
+
+    // phase2-settings sets data-tone="error" on statusEl on error and clears it on success
+    const alertStatus = doc.createElement('p');
+    let nextAlertResp = { ok: false, message: 'Write failed' };
+    const alertSec = buildAlertsSection(t, null, () => nextAlertResp, alertStatus, doc);
+    alertSec.querySelector('[data-action="save-alerts"]').dispatchEvent({ type: 'click' });
+    assert.equal(alertStatus.textContent, 'Write failed');
+    assert.equal(alertStatus.dataset.tone, 'error');
+    assert.equal(alertStatus.getAttribute('data-tone'), 'error');
+
+    nextAlertResp = { ok: true };
+    alertSec.querySelector('[data-action="save-alerts"]').dispatchEvent({ type: 'click' });
+    assert.equal(alertStatus.textContent, t('settings.alertsSaved'));
+    assert.equal(alertStatus.getAttribute('data-tone'), null);
+
+    const backupStatus = doc.createElement('p');
+    const backupSec = buildBackupSection(t, { onExportBackup: () => ({ ok: false, message: 'Export failed' }) }, backupStatus, doc);
+    backupSec.querySelector('[data-action="export-backup"]').dispatchEvent({ type: 'click' });
+    assert.equal(backupStatus.textContent, 'Export failed');
+    assert.equal(backupStatus.dataset.tone, 'error');
+
+    const updateStatus = doc.createElement('p');
+    const updateSec = buildUpdateSection(t, { currentVersion: '1.2.0' }, { onCheckUpdate: () => ({ ok: false, message: 'Check failed' }) }, updateStatus, doc);
+    updateSec.querySelector('[data-action="check-update"]').dispatchEvent({ type: 'click' });
+    assert.equal(updateStatus.textContent, 'Check failed');
+    assert.equal(updateStatus.dataset.tone, 'error');
   });
 });

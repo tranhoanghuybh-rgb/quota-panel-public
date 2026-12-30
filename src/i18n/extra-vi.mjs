@@ -134,7 +134,7 @@ export const extraVi = Object.freeze({
   'settings.backupPickFileBtn': '📂 Chọn tệp sao lưu (.json)…',
   'settings.backupEmpty': 'Hãy chọn tệp .json hoặc dán nội dung sao lưu trước.',
   'settings.alertsRangeHint': 'Phạm vi: 1–90% · $0.1–$1000',
-  'settings.supportIntlNote': 'Bấm nút trên để xem thông tin ủng hộ hoặc gắn sao dự án mã nguồn mở trên GitHub. Cảm ơn bạn!',
+  'settings.supportIntlNote': 'Bấm nút trên để xem thông tin ủng hộ hoặc gắn sao dự án mã nguồn công khai (Source-Available) trên GitHub. Cảm ơn bạn!',
   'settings.lastChecked': 'Kiểm tra lần cuối: {time}',
   'accounts.hiddenGroup': 'Tài khoản đã ẩn ({count})',
   'accounts.purgeBtn': 'Xóa hẳn',
@@ -147,6 +147,14 @@ export const extraVi = Object.freeze({
   'deleteModal.purgeBtn': 'Xóa hẳn khỏi máy',
   'tools.dismissBanner': 'Ẩn gợi ý cài công cụ',
   'tools.setupBtnFull': '✨ Nhờ Antigravity thiết lập A–Z',
+  'settings.disclaimerBtn': 'Miễn trừ trách nhiệm',
+  'disclaimer.title': 'Miễn trừ trách nhiệm & Giấy phép',
+  'disclaimer.item1': 'Công cụ độc lập: Không liên kết, không đại diện hay được xác nhận bởi Antigravity/Google, OpenAI, Anthropic, DeepSeek, OpenRouter hoặc bên thứ ba.',
+  'disclaimer.item2': 'Nguyên trạng & Phi thương mại: Phát hành theo giấy phép PolyForm Noncommercial 1.0.0 (miễn phí cho cá nhân/phi thương mại, cung cấp nguyên trạng không bảo hành).',
+  'disclaimer.item3': 'Tự quản lý tài khoản: Bạn tự chịu trách nhiệm tuân thủ điều khoản sử dụng của từng hãng AI và tự bảo quản khóa API lưu cục bộ trên máy.',
+  'disclaimer.item4': 'Số liệu tham khảo: Hạn mức và chi phí USD hiển thị chỉ mang tính ước tính, không thay thế hóa đơn hay thống kê chính thức từ hãng.',
+  'disclaimer.item5': 'Tự vận hành: Dự án cá nhân miễn phí, không kèm hỗ trợ kỹ thuật 1-1. Khi gặp sự cố, hãy xem Hướng dẫn nhanh hoặc dùng nút nhờ Antigravity xử lý.',
+  'disclaimer.close': 'Đã hiểu',
 });
 
 export default extraVi;

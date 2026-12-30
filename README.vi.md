@@ -103,8 +103,8 @@ Yêu cầu IDE tương thích Antigravity / VS Code `>= 1.104.0`. Nếu tự bui
 ### 3 Tab gọn gàng
 
 1. **Hạn mức** (`Quota`) — Hạn mức Antigravity, các thẻ tài khoản đang bật (số luồng đang chạy, phần trăm còn lại hoặc số dư trực tiếp DeepSeek/OpenRouter, đồng hồ tạm nghỉ/hồi hạn mức, thông báo lỗi dễ hiểu kèm nút sửa 1 chạm) và dòng ước tính chi phí trong ngày theo bảng giá đóng gói sẵn (`quota.config.json`).
-2. **Tài khoản** (`Accounts`) — Thêm tài khoản theo đúng cách trả tiền (**Gói tháng** — ChatGPT Plus/Pro qua Codex, Claude Pro/Max qua Claude Code CLI `claude1..N`, Gemini qua Gemini CLI `gemini1..N` — hoặc **API Key**), kéo thả hoặc bấm `↑ / ↓` để sắp thứ tự ưu tiên, bật/tắt từng tài khoản và thao tác nhanh qua menu (**Đổi tên**, **Sửa**, **Nhân bản**, **Xóa** — xóa chỉ gỡ khỏi Quota Panel, không ảnh hưởng tài khoản trả phí thật).
-3. **Cài đặt** (`Settings`) — Chọn ngôn ngữ (**Tự động / Tiếng Việt / English**), kiểm tra kết nối 1 chạm (**Kiểm tra thông mạch**), cấu hình **cảnh báo hạn mức & số dư**, xuất/khôi phục **bản sao lưu 0% key**, **kiểm tra bản cập nhật không telemetry**, tùy chỉnh hoặc khôi phục luật điều phối Nano (tự động sao lưu), nhờ Antigravity cài giúp CLI/Python còn thiếu, sao chép thông tin chẩn đoán đã che bí mật, mở **Hướng dẫn nhanh** và dọn sạch luật trước khi gỡ tiện ích.
+2. **Tài khoản** (`Accounts`) — Thêm tài khoản theo đúng cách trả tiền (**Gói tháng** — ChatGPT Plus/Pro qua Codex, Claude Pro/Max qua Claude Code CLI `claude1..N`, Gemini qua Gemini CLI `gemini1..N` — hoặc **API Key**), kéo thả hoặc bấm `↑ / ↓` để sắp thứ tự ưu tiên, bật/tắt từng tài khoản và thao tác nhanh qua menu (**Đổi tên**, **Sửa**, **Nhân bản**, **Gỡ** — chỉ gỡ khỏi Quota Panel, không ảnh hưởng tài khoản trả phí thật).
+3. **Cài đặt** (`Settings`) — Chọn ngôn ngữ (**Tự động / Tiếng Việt / English**), kiểm tra kết nối 1 chạm (**Kiểm tra kết nối**), cấu hình **cảnh báo hạn mức & số dư**, xuất/khôi phục **bản sao lưu 0% key**, **kiểm tra bản cập nhật không telemetry**, tùy chỉnh hoặc khôi phục luật điều phối Nano (tự động sao lưu), nhờ Antigravity cài giúp CLI/Python còn thiếu, sao chép thông tin chẩn đoán đã che bí mật, mở **Hướng dẫn nhanh** và dọn sạch luật trước khi gỡ tiện ích.
 
 ### Mẹo đăng nhập nhiều tài khoản
 
@@ -133,6 +133,14 @@ Yêu cầu IDE tương thích Antigravity / VS Code `>= 1.104.0`. Nếu tự bui
 ## Giấy phép
 
 Quota Panel là phần mềm **Source-Available**, miễn phí cho cá nhân, học tập và mục đích phi thương mại theo giấy phép [PolyForm Noncommercial 1.0.0](LICENSE) (đây không phải giấy phép "Open Source" theo chuẩn OSI). Nếu có nhu cầu sử dụng thương mại hoặc phân phối lại thương mại, vui lòng liên hệ tác giả qua GitHub repository. Phần mềm được cung cấp nguyên trạng (as-is); người dùng tự chịu trách nhiệm tuân thủ điều khoản dịch vụ (ToS) của từng nhà cung cấp AI.
+
+## Miễn trừ trách nhiệm
+
+- **Công cụ độc lập:** Không liên kết, không đại diện hay được xác nhận bởi Antigravity/Google, OpenAI, Anthropic, DeepSeek, OpenRouter hoặc bên thứ ba.
+- **Nguyên trạng & Phi thương mại:** Phát hành theo giấy phép [PolyForm Noncommercial 1.0.0](LICENSE) (miễn phí cho cá nhân/phi thương mại, cung cấp nguyên trạng không bảo hành).
+- **Tự quản lý tài khoản:** Bạn tự chịu trách nhiệm tuân thủ điều khoản sử dụng của từng hãng AI và tự bảo quản khóa API lưu cục bộ trên máy.
+- **Số liệu tham khảo:** Hạn mức và chi phí USD hiển thị chỉ mang tính ước tính, không thay thế hóa đơn hay thống kê chính thức từ hãng.
+- **Tự vận hành:** Dự án cá nhân miễn phí, không kèm hỗ trợ kỹ thuật 1-1. Khi gặp sự cố, hãy xem **Hướng dẫn nhanh** hoặc dùng nút nhờ Antigravity xử lý.
 
 ## Ủng hộ dự án
 

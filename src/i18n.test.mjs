@@ -280,7 +280,7 @@ describe('extended UI/dialog dictionaries (extra-vi & extra-en parity)', () => {
 
     const extraViKeys = Object.keys(extraVi).sort();
     const extraEnKeys = Object.keys(extraEn).sort();
-    assert.equal(extraViKeys.length, 148);
+    assert.equal(extraViKeys.length, 156);
     assert.deepEqual(extraViKeys, extraEnKeys);
 
     for (const key of extraViKeys) {
@@ -348,6 +348,25 @@ describe('extended UI/dialog dictionaries (extra-vi & extra-en parity)', () => {
     assert.match(en['accounts.purgeBody'], /NOT affected/);
     assert.equal(vi['tools.setupBtnFull'], '✨ Nhờ Antigravity thiết lập A–Z');
     assert.equal(en['tools.setupBtnFull'], '✨ Guided A–Z setup with Antigravity');
+
+    const disclaimerKeys = [
+      'settings.disclaimerBtn',
+      'disclaimer.title',
+      'disclaimer.item1',
+      'disclaimer.item2',
+      'disclaimer.item3',
+      'disclaimer.item4',
+      'disclaimer.item5',
+      'disclaimer.close',
+    ];
+    for (const key of disclaimerKeys) {
+      assert.ok(Object.hasOwn(vi, key), `missing disclaimer key "${key}" in vi`);
+      assert.ok(Object.hasOwn(en, key), `missing disclaimer key "${key}" in en`);
+    }
+    assert.match(en['settings.supportIntlNote'], /source-available/i);
+    assert.doesNotMatch(en['settings.supportIntlNote'], /open-source/i);
+    assert.match(vi['settings.supportIntlNote'], /mã nguồn công khai/i);
+    assert.doesNotMatch(vi['settings.supportIntlNote'], /mã nguồn mở/i);
 
     assert.equal(vi['quota.running'], 'Đang chạy {count} việc');
     assert.equal(vi['accounts.delete'], 'Gỡ');

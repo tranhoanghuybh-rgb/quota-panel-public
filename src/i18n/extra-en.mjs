@@ -134,7 +134,7 @@ export const extraEn = Object.freeze({
   'settings.backupPickFileBtn': '📂 Choose backup file (.json)...',
   'settings.backupEmpty': 'Choose a .json file or paste backup text first.',
   'settings.alertsRangeHint': 'Range: 1–90% · $0.1–$1000',
-  'settings.supportIntlNote': 'Click above to view support details or star the open-source repository on GitHub. Thank you!',
+  'settings.supportIntlNote': 'Click above to view support details or star the source-available repository on GitHub. Thank you!',
   'settings.lastChecked': 'Last checked: {time}',
   'accounts.hiddenGroup': 'Hidden accounts ({count})',
   'accounts.purgeBtn': 'Delete permanently',
@@ -147,6 +147,14 @@ export const extraEn = Object.freeze({
   'deleteModal.purgeBtn': 'Delete from device',
   'tools.dismissBanner': 'Dismiss tool setup hint',
   'tools.setupBtnFull': '✨ Guided A–Z setup with Antigravity',
+  'settings.disclaimerBtn': 'Disclaimer',
+  'disclaimer.title': 'Disclaimer & License',
+  'disclaimer.item1': 'Independent tool: Not affiliated with, endorsed by, or representing Antigravity/Google, OpenAI, Anthropic, DeepSeek, OpenRouter, or any third party.',
+  'disclaimer.item2': 'As-is & Noncommercial: Licensed under PolyForm Noncommercial 1.0.0 (free for personal/noncommercial use, provided as-is without warranty).',
+  'disclaimer.item3': 'Account & ToS responsibility: You are responsible for complying with each AI provider\'s Terms of Service and safeguarding your local API keys.',
+  'disclaimer.item4': 'Reference estimates only: Displayed quotas and USD costs are estimates only and do not replace official provider billing or usage statements.',
+  'disclaimer.item5': 'Community self-service: Free personal project with no 1-on-1 support or SLA. Use Quick Guide or the Antigravity assistant button to troubleshoot.',
+  'disclaimer.close': 'Got it',
 });
 
 export default extraEn;

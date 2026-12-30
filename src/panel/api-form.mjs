@@ -174,7 +174,10 @@ function buildDialogHead(t, titleText, hasBack, doc) {
     ? createButton(doc, { text: `← ${t('addModal.back')}`, className: 'qp-btn qp-btn-ghost qp-dialog-back', action: 'back' })
     : null;
   const title = Object.assign(node('h2', titleText, 'qp-dialog-title', doc), { id: 'qp-api-title' });
-  const closeBtn = createButton(doc, { text: '×', className: 'qp-icon-btn qp-dialog-close', action: 'close', label: t('common.close') });
+  const closeBtn = createButton(doc, {
+    text: '×', className: 'qp-icon-btn qp-btn-ghost qp-dialog-close', action: 'close',
+    label: t('common.close'), title: t('common.close'),
+  });
   if (backBtn) head.append(backBtn);
   head.append(title, closeBtn);
   return { head, backBtn, closeBtn };
@@ -192,6 +195,8 @@ function buildFormDom({ t, preset, initialPool, hasSavedKey, create, hasBack, do
   urlInput.setAttribute('inputmode', 'url');
   const modelInput = makeInput(doc, { name: 'model', placeholder: t('apiForm.modelPlaceholder'), value: initialPool?.model || '' });
   const parallelInput = makeInput(doc, { name: 'maxParallel', type: 'number', min: '1', max: '64', value: String(clampParallel(initialPool?.max_parallel ?? 4)) });
+  parallelInput.inputMode = 'numeric';
+  parallelInput.setAttribute('inputmode', 'numeric');
   const { wrap: keyWrap, keyInput, toggleBtn } = buildKeyField(t, hasSavedKey, doc);
   const urlPreview = Object.assign(node('p', '', 'qp-field-hint qp-url-preview', doc), { id: 'qp-api-url-preview', hidden: true });
   urlPreview.setAttribute('aria-live', 'polite');

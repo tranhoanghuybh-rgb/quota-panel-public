@@ -56,6 +56,43 @@ export function formatCurrencyCompact(value, locale = 'vi') {
   return `${fmt.format(normalized)} USD`;
 }
 
+const COMPACT_TOKEN_UNITS = [
+  [1_000, 'k', '1M'],
+  [1_000_000, 'M', '1B'],
+  [1_000_000_000, 'B', null],
+];
+
+function formatCompactTokens(tokens) {
+  const n = Number.isFinite(tokens) && tokens > 0 ? Math.round(tokens) : 0;
+  if (n < 1_000) return String(n);
+  for (const [div, suffix, next] of COMPACT_TOKEN_UNITS) {
+    const val = n / div;
+    if (next && val >= 1_000) continue;
+    const scaled = val < 100 ? Math.round(val * 10) / 10 : Math.round(val);
+    return next && scaled >= 1_000 ? next : `${scaled}${suffix}`;
+  }
+  return `${Math.round(n / 1_000_000_000)}B`;
+}
+
+export function formatDailyCostUi(summary, locale = 'vi') {
+  if (!summary || typeof summary !== 'object' || Array.isArray(summary) || !summary.hasUsage) return '';
+  const isEn = isEnLocale(locale);
+  const prefix = isEn ? 'Today:' : 'Hôm nay:';
+  const totalTokens = Number.isFinite(summary.totalTokens) && summary.totalTokens > 0 ? summary.totalTokens : 0;
+  const tokenWord = isEn ? (Math.round(totalTokens) === 1 ? 'token' : 'tokens') : 'token';
+  const tokensPart = `${formatCompactTokens(totalTokens)} ${tokenWord}`;
+  let usdPart = null;
+  if (
+    Number.isFinite(summary.totalUsd) && summary.totalUsd >= 0
+    && (summary.pricedEntries === undefined || (Number.isFinite(summary.pricedEntries) && summary.pricedEntries > 0))
+  ) {
+    usdPart = summary.totalUsd > 0 && summary.totalUsd < 0.01
+      ? (isEn ? '<$0.01' : '<0,01 USD')
+      : `~${formatCurrencyCompact(summary.totalUsd, locale)}`;
+  }
+  return usdPart ? `${prefix} ${usdPart} · ${tokensPart}` : `${prefix} ${tokensPart}`;
+}
+
 export function balanceAmount(value, locale = 'vi') {
   const [whole, fraction] = String(value).split('.');
   const isEn = isEnLocale(locale);

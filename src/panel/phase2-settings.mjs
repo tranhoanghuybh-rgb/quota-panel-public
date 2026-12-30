@@ -36,16 +36,20 @@ function clampThresholds(raw) {
   };
 }
 
-function writeStatus(statusEl, onStatusChange, text) {
-  if (statusEl) statusEl.textContent = text;
+function writeStatus(statusEl, onStatusChange, text, isError = false) {
+  if (statusEl) {
+    statusEl.textContent = text;
+    if (isError) statusEl.dataset.tone = 'error';
+    else statusEl.removeAttribute('data-tone');
+  }
   onStatusChange?.(text);
 }
 
 function setStatus(statusEl, res, okText, errText = '', onStatusChange = null) {
   if (res && res.ok === false) {
-    if (res.message || errText) writeStatus(statusEl, onStatusChange, res.message || errText);
+    if (res.message || errText) writeStatus(statusEl, onStatusChange, res.message || errText, true);
   } else {
-    writeStatus(statusEl, onStatusChange, okText);
+    writeStatus(statusEl, onStatusChange, okText, false);
   }
 }
 

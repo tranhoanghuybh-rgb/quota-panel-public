@@ -1,6 +1,6 @@
 import { SUBSCRIPTION_PROVIDERS, listApiProviderGroups } from '../providers/catalog.mjs';
 import { node } from './formatters.mjs';
-import { resolvePasteShortcut } from './onboarding.mjs';
+import { createButton, resolvePasteShortcut } from './onboarding.mjs';
 
 const PLAN_FALLBACK_HINTS = Object.freeze({ codex: 'addModal.planChatgptHint' });
 const PLAN_TOOL_MAP = Object.freeze({ codex: 'codex', claude: 'claude', gemini: 'gemini' });
@@ -139,10 +139,10 @@ function buildApiSection({ t, onChooseApi, doc }) {
 function buildPickerHeader(t, onCancel, doc) {
   const head = node('div', '', 'qp-dialog-head', doc);
   const title = Object.assign(node('h2', t('addModal.title'), 'qp-dialog-title', doc), { id: 'qp-picker-title' });
-  const closeBtn = Object.assign(node('button', '×', 'qp-icon-btn qp-dialog-close', doc), { type: 'button' });
-  closeBtn.dataset.action = 'cancel';
-  closeBtn.setAttribute('aria-label', t('addModal.cancel'));
-  closeBtn.addEventListener('click', () => onCancel?.());
+  const closeBtn = createButton(doc, {
+    text: '×', className: 'qp-icon-btn qp-btn-ghost qp-dialog-close', action: 'cancel',
+    label: t('common.close'), title: t('common.close'), onClick: () => onCancel?.(),
+  });
   head.append(title, closeBtn);
   return head;
 }
@@ -156,7 +156,6 @@ export function renderAddAccountPicker({
   container.removeAttribute?.('role');
   container.setAttribute?.('aria-labelledby', 'qp-picker-title');
   const wrap = node('section', '', 'qp-picker', doc);
-  wrap.setAttribute('aria-labelledby', 'qp-picker-title');
   const actions = node('div', '', 'qp-dialog-actions', doc);
   const cancelBtn = Object.assign(node('button', t('addModal.cancel'), 'qp-btn qp-btn-secondary', doc), { type: 'button' });
   cancelBtn.dataset.action = 'cancel-picker';

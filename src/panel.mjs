@@ -108,8 +108,8 @@ import { renderAddAccountPicker } from './panel/add-account-modal.mjs';
 import { renderApiForm } from './panel/api-form.mjs';
 import { renderSettingsTab } from './panel/settings-tab.mjs';
 import {
-  buildPanelViewModel, buildSettingsTabProps, createRawRuleController,
-  isApiEngineAccount, isNativeManagedAccount, openRenameDialog, openSimpleConfirmDialog,
+  buildPanelViewModel, buildSettingsTabProps, createRawRuleController, isApiEngineAccount,
+  isNativeManagedAccount, openDisclaimerDialog, openRenameDialog, openSimpleConfirmDialog,
 } from './panel/view-model.mjs';
 
 const els = {
@@ -143,6 +143,7 @@ function updateStale() {
 }
 
 const openQuickGuide = () => { if (els.guideDialog) renderQuickGuideDialog({ dialog: els.guideDialog, t: getTranslator().t, shortcut: ui.shortcut }); };
+const openDisclaimer = () => { if (els.guideDialog) openDisclaimerDialog({ dialog: els.guideDialog, t: getTranslator().t }); };
 
 function openApiModal(preset, initialPool = null, create = !initialPool) {
   if (!els.modalDialog) return;
@@ -317,7 +318,7 @@ function renderActiveTab(panel, vm, t, locale) {
       onPurge: (id, name) => confirmPurgeNative(id, name, t),
     });
   }
-  const settingsProps = buildSettingsTabProps({ ui, locale, t, renderAll, openQuickGuide, confirmDialogAction, rawRule, coffeeDialog });
+  const settingsProps = buildSettingsTabProps({ ui, locale, t, renderAll, openQuickGuide, openDisclaimer, confirmDialogAction, rawRule, coffeeDialog });
   settingsProps.handlers.onOpenSupport = ({ mode } = {}) => { if (mode === 'vietqr') openCoffeeDialog(document.querySelector('[data-action="support"]')); };
   renderSettingsTab({ container: panel, t, ...settingsProps });
 }

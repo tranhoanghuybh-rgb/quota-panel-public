@@ -1,6 +1,5 @@
-import { formatDailyCostSummary } from '../daily-cost.mjs';
 import { ACTION_I18N_KEYS, classifyApiError, formatFriendlyError } from '../providers/errors.mjs';
-import { balanceAmount, formatCompact, formatCurrencyCompact, formatNumber, node } from './formatters.mjs';
+import { balanceAmount, formatCompact, formatCurrencyCompact, formatDailyCostUi, formatNumber, node } from './formatters.mjs';
 import { createButton, renderFirstRunCard, renderReadyBanner, runWithBusyLock } from './onboarding.mjs';
 import {
   buildEnergyBar, computeRemainingPct, hasAntigravityResetTimes, hasRichDetailBar,
@@ -246,21 +245,23 @@ function appendActiveAccounts(container, state, ctx) {
   const { t, isEn, doc } = ctx;
   const source = Array.isArray(state?.accounts) ? state.accounts : (Array.isArray(state?.rows) ? state.rows : []);
   const enabled = source.filter(acc => acc && acc.enabled !== false);
-  container.append(node('h2', t('quota.accountsTitle'), 'qp-section-title', doc));
+  const sectionHead = node('div', '', 'qp-section-head', doc);
+  sectionHead.append(node('h2', t('quota.accountsTitle'), 'qp-section-title', doc));
+  const costText = state?.dailyCost?.hasUsage
+    ? formatDailyCostUi(state.dailyCost, isEn ? 'en' : 'vi')
+    : (typeof state?.dailyCostText === 'string' ? state.dailyCostText.trim() : '');
+  if (costText) {
+    const cost = node('span', costText, 'qp-daily-cost qp-muted', doc);
+    cost.title = t('quota.dailyCostNote');
+    sectionHead.append(cost);
+  }
+  container.append(sectionHead);
   if (enabled.length === 0) {
     container.append(node('p', t('quota.noneEnabled'), 'qp-muted qp-empty-inline', doc));
   } else {
     const list = node('ul', '', 'qp-quota-list', doc);
     for (const acc of enabled) list.append(buildAccountCard(acc, ctx));
     container.append(list);
-  }
-  const costText = state?.dailyCost?.hasUsage
-    ? formatDailyCostSummary(state.dailyCost, isEn ? 'en' : 'vi')
-    : (typeof state?.dailyCostText === 'string' ? state.dailyCostText.trim() : '');
-  if (costText) {
-    const cost = node('p', costText, 'qp-daily-cost qp-muted', doc);
-    cost.title = t('quota.dailyCostNote');
-    container.append(cost);
   }
 }
 
