@@ -425,7 +425,7 @@ describe('tabs.mjs: compact 2-row header, keyboard nav, anti-double-click & lazy
     assert.equal(byId.get('coffee-title').textContent, 'Buy a coffee');
     assert.equal(byId.get('coffee-copy').textContent, 'Copy account no.');
     assert.equal(byId.get('coffee-close').getAttribute('aria-label'), 'Close');
-    assert.equal(byId.get('coffee-qr-img').getAttribute('alt'), 'ACB VietQR code');
+    assert.equal(byId.get('coffee-qr-img').getAttribute('alt'), 'MBBank VietQR code');
     assert.equal(byId.get('login-url-label').textContent, 'Sign-in link');
     assert.equal(byId.get('open-login').textContent, 'Open in selected browser');
     assert.equal(byId.get('copy-login').textContent, 'Copy link');

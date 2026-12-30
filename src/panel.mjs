@@ -25,11 +25,11 @@ coffeeDialog.addEventListener('close', () => {
 document.querySelector('#coffee-copy').addEventListener('click', async () => {
   let copied = false;
   try {
-    await navigator.clipboard.writeText('236934399');
+    await navigator.clipboard.writeText('VQRQAOVKZ1464');
     copied = true;
   } catch {
     const input = document.createElement('textarea');
-    input.value = '236934399';
+    input.value = 'VQRQAOVKZ1464';
     input.setAttribute('readonly', '');
     coffeeDialog.append(input);
     input.select();

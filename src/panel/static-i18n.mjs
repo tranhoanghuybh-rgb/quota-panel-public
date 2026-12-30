@@ -48,7 +48,7 @@ function syncSpecialNodes(doc, t, labels, vi) {
   closeBtn?.setAttribute?.('aria-label', tr(t, 'common.close', vi ? 'Đóng' : 'Close'));
   const qrImg = doc.querySelector?.('#coffee-qr-img');
   if (qrImg) {
-    const alt = tr(t, 'coffee.qrAlt', vi ? 'Mã VietQR tài khoản ACB' : 'ACB VietQR code');
+    const alt = tr(t, 'coffee.qrAlt', vi ? 'Mã VietQR tài khoản MBBank' : 'MBBank VietQR code');
     qrImg.alt = alt;
     qrImg.setAttribute?.('alt', alt);
   }

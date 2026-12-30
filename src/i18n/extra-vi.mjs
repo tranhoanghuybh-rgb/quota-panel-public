@@ -19,7 +19,7 @@ export const extraVi = Object.freeze({
   'coffee.copyBtn': 'Sao chép STK',
   'coffee.copied': 'Đã sao chép ✓',
   'coffee.copyFailed': 'Không thể sao chép. Vui lòng sao chép STK thủ công.',
-  'coffee.qrAlt': 'Mã VietQR tài khoản ACB',
+  'coffee.qrAlt': 'Mã VietQR tài khoản MBBank',
   'panel.loginLinkLabel': 'Liên kết đăng nhập',
   'panel.openSelectedBrowser': 'Mở bằng trình duyệt đã chọn',
   'panel.copyLink': 'Sao chép liên kết',

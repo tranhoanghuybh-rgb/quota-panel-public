@@ -19,7 +19,7 @@ export const extraEn = Object.freeze({
   'coffee.copyBtn': 'Copy account no.',
   'coffee.copied': 'Copied ✓',
   'coffee.copyFailed': 'Could not copy. Please copy the account number manually.',
-  'coffee.qrAlt': 'ACB VietQR code',
+  'coffee.qrAlt': 'MBBank VietQR code',
   'panel.loginLinkLabel': 'Sign-in link',
   'panel.openSelectedBrowser': 'Open in selected browser',
   'panel.copyLink': 'Copy link',
