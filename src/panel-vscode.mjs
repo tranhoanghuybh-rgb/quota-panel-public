@@ -118,5 +118,5 @@ ipc.onMessage(data => {
 setupPanel(() => new Promise(resolve => {
   finishLogin = resolve;
   ipc.post({ type: 'addAccount' });
-}), 'Đang chọn trình duyệt…');
+}), t => t('panel.choosingBrowser'));
 ipc.post({ type: 'ready' });

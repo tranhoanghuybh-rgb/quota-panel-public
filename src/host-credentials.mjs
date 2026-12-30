@@ -140,7 +140,7 @@ export function classifySaveError(error, isWindows) {
   if (/API key/i.test(msg)) {
     return { code: 'AUTH', severity: 'error', i18nKey: 'error.401', action: 'editKey' };
   }
-  if (isWindows && /chế độ xem quota|read-only|unsupported|unavailable/i.test(msg)) {
+  if (isWindows && /chế độ (?:xem quota|chỉ xem)|read-only|unsupported|unavailable/i.test(msg)) {
     return { code: 'READ_ONLY', severity: 'error', i18nKey: 'error.unknown', action: null };
   }
   return { code: 'SAVE_FAILED', severity: 'error', i18nKey: 'error.unknown', action: null };

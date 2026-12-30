@@ -1,3 +1,5 @@
+import { extraEn } from './extra-en.mjs';
+
 export const en = Object.freeze({
   'app.title': 'Quota Panel',
   'common.save': 'Save',
@@ -213,6 +215,7 @@ export const en = Object.freeze({
   'guide.step2': '2. Set account priority in the Accounts tab and turn on AI Orchestration.',
   'guide.step3': '3. Chat normally — tasks are routed and switched to backup accounts automatically.',
   'guide.close': 'Got it',
+  ...extraEn,
 });
 
 export default en;

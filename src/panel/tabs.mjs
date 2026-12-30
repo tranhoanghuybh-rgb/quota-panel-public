@@ -12,6 +12,18 @@ function resolveActiveTab(tab) {
   return TABS.includes(tab) ? tab : TABS[0];
 }
 
+function safeText(t, key, fallback) {
+  const value = typeof t === 'function' ? t(key) : '';
+  return value && value !== key ? value : fallback;
+}
+
+function isVietnamese(opts) {
+  if (typeof opts?.locale === 'string' && opts.locale.trim()) {
+    return /^vi(?:$|[-_])/i.test(opts.locale.trim());
+  }
+  return typeof opts?.t === 'function' && opts.t('common.cancel') === 'Hủy';
+}
+
 function resolveHeaderRoot(container, doc) {
   const isHeader = container.id === 'qp-header'
     || String(container.tagName || '').toLowerCase() === 'header';
@@ -50,7 +62,7 @@ function buildOrchSwitch({ t, orchestratorOn, busy, onToggleOrch, doc }) {
 }
 
 function buildTopRow(opts) {
-  const { t, orchestratorOn, enabledCount, onOpenGuide, doc } = opts;
+  const { t, orchestratorOn, enabledCount, doc } = opts;
   const row = node('div', '', 'qp-header-top', doc);
   const orchWrap = node('div', '', 'qp-orch-wrap', doc);
   const count = Number.isFinite(enabledCount) && enabledCount > 0 ? Math.trunc(enabledCount) : 0;
@@ -62,13 +74,47 @@ function buildTopRow(opts) {
   status.title = statusText;
   status.dataset.state = orchestratorOn ? 'on' : 'off';
   orchWrap.append(buildOrchSwitch(opts), status);
+  row.append(orchWrap);
+  return row;
+}
+
+function buildActionsRow(opts) {
+  const { t, onOpenCoffee, onOpenGuide, onToggleLocale, doc } = opts;
+  const isVi = isVietnamese(opts);
+  const row = node('div', '', 'qp-header-actions', doc);
+
+  const coffeeLabel = safeText(t, 'header.coffee', isVi ? 'Mời cà phê' : 'Buy a coffee');
+  const coffeeBtn = node('button', `☕ ${coffeeLabel}`, 'qp-btn qp-coffee-btn', doc);
+  coffeeBtn.id = 'qp-coffee-btn';
+  coffeeBtn.type = 'button';
+  coffeeBtn.addEventListener('click', () => onOpenCoffee?.());
 
   const guideBtn = node('button', t('header.quickGuide'), 'qp-btn qp-btn-ghost qp-guide-btn', doc);
   guideBtn.id = 'qp-quick-guide-btn';
   guideBtn.type = 'button';
   guideBtn.addEventListener('click', () => onOpenGuide?.());
 
-  row.append(orchWrap, guideBtn);
+  const langBtn = node('button', '', 'qp-btn qp-btn-ghost qp-lang-btn', doc);
+  langBtn.id = 'qp-lang-toggle-btn';
+  langBtn.type = 'button';
+  const langLabel = safeText(
+    t,
+    isVi ? 'header.switchToEn' : 'header.switchToVi',
+    isVi ? 'Switch to English' : 'Chuyển sang tiếng Việt',
+  );
+  langBtn.setAttribute('aria-label', langLabel);
+  langBtn.title = langLabel;
+  langBtn.dataset.locale = isVi ? 'vi' : 'en';
+
+  const viSpan = node('span', 'VI', 'qp-lang-code', doc);
+  viSpan.dataset.active = String(isVi);
+  const sepSpan = node('span', '/', 'qp-lang-sep', doc);
+  const enSpan = node('span', 'EN', 'qp-lang-code', doc);
+  enSpan.dataset.active = String(!isVi);
+  langBtn.append(viSpan, sepSpan, enSpan);
+  langBtn.addEventListener('click', () => onToggleLocale?.(isVi ? 'en' : 'vi'));
+
+  row.append(coffeeBtn, guideBtn, langBtn);
   return row;
 }
 
@@ -119,6 +165,7 @@ export function renderHeader(options = {}) {
   const header = resolveHeaderRoot(container, doc);
   header.append(
     buildTopRow({ ...options, doc }),
+    buildActionsRow({ ...options, doc }),
     buildTabBar({ t, activeTab: current, onSelectTab, doc }),
   );
   return header;

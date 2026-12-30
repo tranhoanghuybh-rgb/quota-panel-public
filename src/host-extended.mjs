@@ -3,7 +3,7 @@ import { buildAgentPrompt, PROMPT_KINDS } from './agent-prompts.mjs';
 import { buildSafeDiagnostics } from './diagnostics.mjs';
 import { createFailoverTracker } from './failover.mjs';
 import { classifyWorkspaceState } from './first-run.mjs';
-import { createTranslator, detectIncognitoShortcut, LOCALE_PREFERENCES, resolveLocale } from './i18n/index.mjs';
+import { createTranslator, detectIncognitoShortcut, detectSystemLocale, LOCALE_PREFERENCES, resolveLocale } from './i18n/index.mjs';
 import { classifyApiError } from './providers/errors.mjs';
 import { probeApiConnection } from './providers/models.mjs';
 import { normalizeApiBaseUrl } from './providers/normalize.mjs';
@@ -29,7 +29,7 @@ const postNotice = (panel, callId, action, ok, message) => {
 function getLocaleInfo(ctx) {
   const raw = ctx.context.globalState?.get(LOCALE_KEY);
   const preference = LOCALE_PREFERENCES.includes(raw) ? raw : 'auto';
-  const hostLocale = ctx.vscode.env?.language ?? 'en';
+  const hostLocale = detectSystemLocale(ctx.vscode.env?.language ?? '');
   const locale = resolveLocale(preference, hostLocale);
   const { t } = createTranslator({ preference, hostLocale });
   return { preference, locale, shortcut: detectIncognitoShortcut(ctx.platformName), t };

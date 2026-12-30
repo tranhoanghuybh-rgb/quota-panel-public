@@ -31,7 +31,7 @@ async function buildPanel(entry, output, nonce = '') {
     border-color: var(--vscode-button-border, var(--vscode-contrastBorder, transparent)); }
   #copy-login:hover { background: var(--vscode-button-secondaryHoverBackground); }`)
     .replace('<!-- vscode-login-controls -->', `<section id="login-link" hidden>
-      <label for="login-url">Liên kết đăng nhập</label>
+      <label id="login-url-label" for="login-url">Liên kết đăng nhập</label>
       <input id="login-url" type="text" readonly spellcheck="false">
       <div id="login-actions">
         <button id="open-login" type="button">Mở bằng trình duyệt đã chọn</button>

@@ -3,12 +3,17 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import enDefault, { en } from './i18n/en.mjs';
+import extraEnDefault, { extraEn } from './i18n/extra-en.mjs';
+import extraViDefault, { extraVi } from './i18n/extra-vi.mjs';
 import viDefault, { vi } from './i18n/vi.mjs';
 import {
   LOCALE_PREFERENCES,
   SUPPORTED_LOCALES,
+  VIETNAM_TIMEZONES,
   createTranslator,
   detectIncognitoShortcut,
+  detectLocalLocale,
+  detectSystemLocale,
   formatMessage,
   getDictionary,
   normalizeLocale,
@@ -188,6 +193,114 @@ describe('formatMessage, detectIncognitoShortcut, and createTranslator', () => {
     const trDefault = createTranslator(null);
     assert.equal(trDefault.locale, 'en');
     assert.equal(trDefault.preference, 'auto');
+  });
+});
+
+describe('smart local auto-locale detection (detectLocalLocale & detectSystemLocale)', () => {
+  it('exposes frozen VIETNAM_TIMEZONES constant', () => {
+    assert.deepEqual(VIETNAM_TIMEZONES, ['Asia/Ho_Chi_Minh', 'Asia/Saigon']);
+    assert.ok(Object.isFrozen(VIETNAM_TIMEZONES));
+  });
+
+  it('detects Vietnamese from Vietnam timezones when IDE language is English or empty', () => {
+    assert.equal(detectLocalLocale({ vscodeLanguage: 'en', timeZone: 'Asia/Saigon' }), 'vi');
+    assert.equal(detectLocalLocale({ vscodeLanguage: 'en', timeZone: 'Asia/Ho_Chi_Minh' }), 'vi');
+    assert.equal(detectLocalLocale({ vscodeLanguage: 'en-US', timeZone: 'Asia/Ho_Chi_Minh' }), 'vi');
+    assert.equal(detectLocalLocale({ vscodeLanguage: 'en_GB', timeZone: 'Asia/Saigon' }), 'vi');
+    assert.equal(detectLocalLocale({ vscodeLanguage: '', timeZone: 'Asia/Ho_Chi_Minh' }), 'vi');
+    assert.equal(detectLocalLocale({ timeZone: 'Asia/Saigon' }), 'vi');
+  });
+
+  it('returns en for English IDE in non-Vietnam timezone with non-Vietnamese OS locale', () => {
+    assert.equal(detectLocalLocale({ vscodeLanguage: 'en', timeZone: 'America/New_York' }), 'en');
+    assert.equal(
+      detectLocalLocale({
+        vscodeLanguage: 'en-US',
+        env: { LANG: 'en_US.UTF-8', LC_ALL: 'C.UTF-8' },
+        intlLocale: 'en-US',
+        timeZone: 'Europe/London',
+      }),
+      'en',
+    );
+  });
+
+  it('never forces Vietnamese on non-English foreign IDE languages even in Vietnam timezone', () => {
+    for (const lang of ['ja', 'ja-JP', 'zh-cn', 'zh-TW', 'ko', 'fr', 'de', 'es', 'vivaldi']) {
+      assert.equal(
+        detectLocalLocale({
+          vscodeLanguage: lang,
+          env: { LANG: 'vi_VN.UTF-8', LC_ALL: 'vi_VN.UTF-8' },
+          intlLocale: 'vi-VN',
+          timeZone: 'Asia/Saigon',
+        }),
+        'en',
+        `expected en for foreign IDE language "${lang}"`,
+      );
+    }
+  });
+
+  it('detects Vietnamese from OS env variables, Intl locale, or explicit vi IDE language', () => {
+    assert.equal(detectLocalLocale({ vscodeLanguage: 'en', env: { LANG: 'vi_VN.UTF-8' }, timeZone: 'UTC' }), 'vi');
+    assert.equal(detectLocalLocale({ vscodeLanguage: 'en', env: { LC_ALL: 'vi_VN.UTF-8' }, timeZone: 'UTC' }), 'vi');
+    assert.equal(detectLocalLocale({ vscodeLanguage: 'en', env: { LC_MESSAGES: 'vi' }, timeZone: 'UTC' }), 'vi');
+    assert.equal(detectLocalLocale({ vscodeLanguage: 'en', intlLocale: 'vi-VN', timeZone: 'UTC' }), 'vi');
+    assert.equal(detectLocalLocale({ vscodeLanguage: 'vi', timeZone: 'UTC' }), 'vi');
+    assert.equal(detectLocalLocale({ vscodeLanguage: 'vi-VN', timeZone: 'America/New_York' }), 'vi');
+    assert.equal(detectLocalLocale({ vscodeLanguage: 'vi_VN', timeZone: 'Europe/Paris' }), 'vi');
+  });
+
+  it('handles case-insensitivity, whitespace, and malformed/empty inputs safely', () => {
+    assert.equal(detectLocalLocale({ vscodeLanguage: '  VI-vn  ', timeZone: 'UTC' }), 'vi');
+    assert.equal(detectLocalLocale({ vscodeLanguage: '  EN-us  ', timeZone: '  ASIA/HO_CHI_MINH  ' }), 'vi');
+    assert.equal(detectLocalLocale({ vscodeLanguage: 'EN', timeZone: 'asia/saigon' }), 'vi');
+    assert.equal(detectLocalLocale({ vscodeLanguage: 'en', env: { LANG: '  VI_vn.UTF-8 ' } }), 'vi');
+    assert.equal(detectLocalLocale({ vscodeLanguage: 'en', env: { LANG: 'vivaldi' }, timeZone: 'UTC' }), 'en');
+    assert.equal(detectLocalLocale(), 'en');
+    assert.equal(detectLocalLocale(null), 'en');
+    assert.equal(detectLocalLocale({ vscodeLanguage: 123, env: null, intlLocale: null, timeZone: null }), 'en');
+  });
+
+  it('detectSystemLocale respects explicit IDE language overrides and returns a supported locale', () => {
+    assert.equal(detectSystemLocale('vi'), 'vi');
+    assert.equal(detectSystemLocale('vi-VN'), 'vi');
+    assert.equal(detectSystemLocale('ja'), 'en');
+    assert.equal(detectSystemLocale('zh-cn'), 'en');
+    assert.ok(SUPPORTED_LOCALES.includes(detectSystemLocale('en')));
+    assert.ok(SUPPORTED_LOCALES.includes(detectSystemLocale()));
+  });
+});
+
+describe('extended UI/dialog dictionaries (extra-vi & extra-en parity)', () => {
+  it('exports frozen extra dictionaries merged into vi and en with 100% key and placeholder parity', () => {
+    assert.strictEqual(extraViDefault, extraVi);
+    assert.strictEqual(extraEnDefault, extraEn);
+    assert.ok(Object.isFrozen(extraVi));
+    assert.ok(Object.isFrozen(extraEn));
+
+    const extraViKeys = Object.keys(extraVi).sort();
+    const extraEnKeys = Object.keys(extraEn).sort();
+    assert.equal(extraViKeys.length, 89);
+    assert.deepEqual(extraViKeys, extraEnKeys);
+
+    for (const key of extraViKeys) {
+      assert.equal(typeof extraVi[key], 'string', `extraVi["${key}"] must be a string`);
+      assert.equal(typeof extraEn[key], 'string', `extraEn["${key}"] must be a string`);
+      assert.ok(extraVi[key].trim().length > 0, `extraVi["${key}"] must be non-empty`);
+      assert.ok(extraEn[key].trim().length > 0, `extraEn["${key}"] must be non-empty`);
+      assert.equal(vi[key], extraVi[key], `vi["${key}"] must match extraVi`);
+      assert.equal(en[key], extraEn[key], `en["${key}"] must match extraEn`);
+      assert.deepEqual(
+        extractPlaceholders(extraVi[key]),
+        extractPlaceholders(extraEn[key]),
+        `placeholder mismatch for extra key "${key}"`,
+      );
+    }
+
+    assert.deepEqual(extractPlaceholders(vi['bridge.installedCounts']), ['backedUp', 'installed']);
+    assert.deepEqual(extractPlaceholders(vi['dialog.saveApiOrigin']), ['id', 'origin']);
+    assert.deepEqual(extractPlaceholders(vi['dialog.clineTitle']), ['field']);
+    assert.deepEqual(extractPlaceholders(vi['dialog.profileTitle']), ['browser']);
+    assert.deepEqual(extractPlaceholders(vi['dialog.codexRestore']), ['id']);
   });
 });
 

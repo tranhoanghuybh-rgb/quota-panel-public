@@ -1,3 +1,4 @@
+const lbl = () => window.__qpStaticLabels || {};
 const coffeeOpen = document.querySelector('#coffee-open');
 const coffeeDialog = document.querySelector('#coffee-dialog');
 const coffeeStatus = document.querySelector('#coffee-status');
@@ -15,7 +16,7 @@ coffeeDialog.addEventListener('click', event => {
 });
 coffeeDialog.addEventListener('close', () => {
   coffeeOpen.setAttribute('aria-expanded', 'false');
-  coffeeOpen.focus();
+  (document.querySelector('#qp-coffee-btn') || coffeeOpen).focus?.();
 });
 document.querySelector('#coffee-copy').addEventListener('click', async () => {
   let copied = false;
@@ -32,7 +33,7 @@ document.querySelector('#coffee-copy').addEventListener('click', async () => {
     input.remove();
     document.querySelector('#coffee-copy').focus();
   }
-  coffeeStatus.textContent = copied ? 'Đã sao chép ✓' : 'Không thể sao chép. Vui lòng sao chép STK thủ công.';
+  coffeeStatus.textContent = copied ? (lbl().copied || 'Đã sao chép ✓') : (lbl().copyFailed || 'Không thể sao chép. Vui lòng sao chép STK thủ công.');
 });
 
 // Capture the single VS Code API instance when the adapter acquires it.
@@ -49,8 +50,8 @@ if (typeof window.acquireVsCodeApi === 'function') {
       if (!canInstall || installing) return;
       installing = true;
       button.disabled = true;
-      button.textContent = 'Đang cài…';
-      status.textContent = 'Đang cài…';
+      button.textContent = lbl().installing || 'Đang cài…';
+      status.textContent = lbl().installing || 'Đang cài…';
       steps.hidden = true;
       host.postMessage({ type: 'installBridge' });
     });
@@ -70,14 +71,20 @@ if (typeof window.acquireVsCodeApi === 'function') {
       button.disabled = false;
       if (data.exitCode === 0 && !data.reason) {
         const counts = data.summary;
-        status.textContent = counts ? `Đã cài ${counts.installed} file, sao lưu ${counts.backedUp} file` : 'Đã cài bộ điều phối worker.';
+        status.textContent = counts && counts.installed > 0
+          ? (lbl().installedCounts || 'Đã cài {installed} tệp, sao lưu {backedUp} tệp.').replace('{installed}', counts.installed).replace('{backedUp}', counts.backedUp)
+          : (lbl().ready || 'Bộ điều phối worker đã sẵn sàng.');
         steps.hidden = false;
-        button.textContent = 'Cài đặt';
+        if (button.dataset) button.dataset.state = 'install';
+        button.textContent = lbl().installBtn || 'Cài đặt';
         host.postMessage({ type: 'bridgeStatus' });
         host.postMessage({ type: 'ready' });
       } else {
-        status.textContent = data.reason === 'cancelled' ? 'Đã hủy cài đặt.' : 'Cài đặt không thành công. Vui lòng thử lại.';
-        button.textContent = 'Thử lại';
+        status.textContent = data.reason === 'cancelled'
+          ? (lbl().cancelled || 'Đã hủy cài đặt.')
+          : (lbl().failed || 'Cài đặt không thành công. Vui lòng thử lại.');
+        if (button.dataset) button.dataset.state = 'retry';
+        button.textContent = lbl().retryBtn || 'Thử lại';
       }
     });
     host.postMessage({ type: 'bridgeStatus' });
@@ -89,6 +96,7 @@ const accounts = document.querySelector('#accounts');
 import { createTranslator, detectIncognitoShortcut } from './i18n/index.mjs';
 import { duplicatePoolTemplate, getProviderPreset } from './providers/catalog.mjs';
 import { renderHeader, renderTabPanel } from './panel/tabs.mjs';
+import { syncStaticDomLocale } from './panel/static-i18n.mjs';
 import { bindDialogDismiss, openDialogElement, renderQuickGuideDialog } from './panel/onboarding.mjs';
 import { renderQuotaTab } from './panel/quota-tab.mjs';
 import { openSafeDeleteDialog, renderAccountsTab } from './panel/accounts-tab.mjs';
@@ -143,7 +151,7 @@ function getTranslator() {
 function updateStale() {
   if (!els.staleMessage) return;
   const stale = ui.lastReceived != null && Date.now() - ui.lastReceived > 150_000;
-  const msg = stale ? (getTranslator().locale === 'en' ? 'No update received for 2 minutes.' : 'Chưa nhận cập nhật trong 2 phút.') : '';
+  const msg = stale ? getTranslator().t('panel.stale') : '';
   if (els.staleMessage.textContent !== msg) els.staleMessage.textContent = msg;
 }
 
@@ -162,19 +170,12 @@ function openApiModal(preset, initialPool = null, create = !initialPool) {
     els.modalDialog.replaceChildren();
   });
   const form = renderApiForm({
-    container: els.modalDialog,
-    t,
+    container: els.modalDialog, t,
     preset: preset || getProviderPreset(initialPool?.provider) || getProviderPreset('custom'),
-    initialPool,
-    hasSavedKey: Boolean(initialPool?.hasSavedKey),
+    initialPool, hasSavedKey: Boolean(initialPool?.hasSavedKey),
     onTestConnection: payload => ui.extra.probeApiModels?.(payload) ?? { ok: false },
     onSave: async data => {
-      const res = await ui.extra.saveApiWithSecret?.({
-        revision: ui.snapshot?.revision ?? null,
-        pool: data,
-        apiKey: data.apiKey,
-        create,
-      });
+      const res = await ui.extra.saveApiWithSecret?.({ revision: ui.snapshot?.revision ?? null, pool: data, apiKey: data.apiKey, create });
       if (res?.ok !== false) dismiss(true);
       return res;
     },
@@ -302,16 +303,10 @@ function renderActiveTab(panel, vm, t, locale) {
   }
   if (ui.activeTab === 'accounts') {
     renderAccountsTab({
-      container: panel,
-      t,
-      state: { accounts: vm.accounts, hidden: vm.hidden },
-      onAddAccount: openAddModal,
-      onReorder: reorderAccount,
-      onToggleEnabled: toggleAccountEnabled,
+      container: panel, t, state: { accounts: vm.accounts, hidden: vm.hidden },
+      onAddAccount: openAddModal, onReorder: reorderAccount, onToggleEnabled: toggleAccountEnabled,
       onRename: acc => openRenameDialog({
-        dialog: els.modalDialog,
-        t,
-        currentName: acc.displayName,
+        dialog: els.modalDialog, t, currentName: acc.displayName,
         onSave: alias => ui.extra.setAlias?.(acc.id, alias),
       }),
       onEdit: handleAccountFixOrEdit,
@@ -322,9 +317,7 @@ function renderActiveTab(panel, vm, t, locale) {
         openApiModal(getProviderPreset(tpl.provider), tpl, true);
       },
       onDelete: acc => openSafeDeleteDialog({
-        dialog: els.confirmDialog,
-        t,
-        accountName: acc.displayName,
+        dialog: els.confirmDialog, t, accountName: acc.displayName,
         isLastEnabled: acc.enabled !== false && enabledCount <= 1,
         onConfirm: async () => applyRegistryResult(await ui.request?.('deletePool', ui.snapshot?.revision, { id: acc.id })),
       }),
@@ -333,20 +326,15 @@ function renderActiveTab(panel, vm, t, locale) {
     return;
   }
   renderSettingsTab({
-    container: panel,
-    t,
+    container: panel, t,
     ...buildSettingsTabProps({ ui, locale, t, renderAll, openQuickGuide, confirmDialogAction, rawRule, coffeeDialog }),
   });
 }
 
 const rawRule = createRawRuleController({
   getRule: () => ui.rule,
-  setRule: next => {
-    ui.rule = next;
-    ui.ruleCustomized = true;
-  },
-  getTranslator,
-  loadRuleState,
+  setRule: next => { ui.rule = next; ui.ruleCustomized = true; },
+  getTranslator, loadRuleState,
   requestRuleSave: (rev, text) => ui.request?.('saveRule', rev, { text }),
   onFailure: res => reportActionFailure(res, false),
   onSaved: () => renderAll(),
@@ -356,12 +344,11 @@ function renderAll() {
   if (!els.header || !els.tabContent) return;
   const { t, locale } = getTranslator();
   document.documentElement.lang = locale;
+  syncStaticDomLocale(document, t, window);
   const vm = buildPanelViewModel(ui);
   const canToggle = Boolean(ui.rule && ['enabled', 'disabled'].includes(ui.rule.state));
   renderHeader({
-    container: els.header,
-    t,
-    activeTab: ui.activeTab,
+    container: els.header, t, locale, activeTab: ui.activeTab,
     orchestratorOn: ui.rule?.state === 'enabled',
     enabledCount: vm.enabledCount,
     busy: !canToggle && ui.rule !== null,
@@ -376,7 +363,9 @@ function renderAll() {
       }
       reportActionFailure(res, true);
     },
+    onOpenCoffee: () => { if (coffeeStatus) coffeeStatus.textContent = ''; coffeeDialog?.showModal?.(); },
     onOpenGuide: openQuickGuide,
+    onToggleLocale: next => { ui.localePreference = next; ui.extra.setLocale?.(next); renderAll(); },
     onSelectTab: tab => {
       if (tab !== 'settings') ui.settingsStatus = '';
       ui.activeTab = tab;
@@ -416,19 +405,20 @@ export function showQuota(data) {
   renderAll();
 }
 
-export function setupPanel(addAccount, pendingMessage = 'Đang mở terminal…', errorMessage = 'Không mở được terminal đăng nhập.') {
+export function setupPanel(addAccount, pendingMessage, errorMessage) {
   let disposed = false;
   let loginBusy = false;
+  const resolveMsg = (msg, key) => (typeof msg === 'function' ? msg(getTranslator().t) : (msg || getTranslator().t(key)));
   const onAdd = async () => {
     if (loginBusy) return;
     loginBusy = true;
     if (els.add) els.add.disabled = true;
-    if (els.loginMessage) els.loginMessage.textContent = pendingMessage;
+    if (els.loginMessage) els.loginMessage.textContent = resolveMsg(pendingMessage, 'panel.openingTerminal');
     try {
       const msg = await addAccount();
       if (!disposed && els.loginMessage) els.loginMessage.textContent = msg || '';
     } catch {
-      if (!disposed && els.loginMessage) els.loginMessage.textContent = errorMessage;
+      if (!disposed && els.loginMessage) els.loginMessage.textContent = resolveMsg(errorMessage, 'panel.terminalOpenFailed');
     } finally {
       loginBusy = false;
       if (!disposed && els.add) els.add.disabled = els.add.hidden;

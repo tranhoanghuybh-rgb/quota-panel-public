@@ -76,13 +76,10 @@ else
 fi
 
 for extra in \
-    "$HOME/.local/bin" \
-    /opt/homebrew/bin \
-    /usr/local/bin \
-    /usr/share/antigravity-ide/bin \
-    /usr/share/antigravity/bin \
-    /opt/antigravity-ide/bin \
-    /opt/antigravity/bin \
+    "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin \
+    /usr/share/antigravity-ide/bin /usr/share/antigravity/bin \
+    /opt/antigravity-ide/bin /opt/antigravity/bin \
+    /snap/antigravity-ide-snap/current/usr/share/antigravity-ide/bin /snap/bin \
     "/Applications/Antigravity IDE.app/Contents/Resources/app/bin" \
     "/Applications/Antigravity.app/Contents/Resources/app/bin" \
     "/Applications/Visual Studio Code.app/Contents/Resources/app/bin"; do

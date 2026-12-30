@@ -64,9 +64,9 @@ function writeStubCurl(binDir, payloadPath) {
   return stubPath;
 }
 
-function writeStubCli(binDir, logPath) {
+function writeStubCli(binDir, logPath, name = 'antigravity') {
   mkdirSync(binDir, { recursive: true });
-  const stubPath = join(binDir, 'antigravity');
+  const stubPath = join(binDir, name);
   const script = [
     '#!/bin/sh',
     'set -eu',
@@ -88,6 +88,8 @@ test('install.sh stays within 115 LOC, uses POSIX /bin/sh + set -eu, and augment
   assert.match(content, /^#!\/bin\/sh\r?\nset -eu/m);
   assert.match(content, /\/opt\/homebrew\/bin/);
   assert.match(content, /\/usr\/local\/bin/);
+  assert.match(content, /\/snap\/antigravity-ide-snap\/current\/usr\/share\/antigravity-ide\/bin/);
+  assert.match(content, /\/snap\/bin/);
   assert.match(content, /\$HOME\/\.local\/bin/);
   assert.match(content, /--vsix/);
   assert.match(content, /--version/);
@@ -188,6 +190,57 @@ test('install.sh remote mode verifies SHA-256 (passes on match, aborts on mismat
     assert.match(recorded[1], /quota-panel\.vsix$/);
     assert.equal(recorded[2], '--force');
     assert.deepEqual(readdirSync(scratchTmp), [], 'temp dir must be cleaned up on success');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('install.sh discovers Snap Antigravity IDE binary via Snap PATH entries', { skip: process.platform === 'win32' }, () => {
+  const content = readFileSync(INSTALL_SH, 'utf8');
+  const loopMatch = content.match(/for extra in [\s\S]*?; do/);
+  assert.ok(loopMatch, 'install.sh must contain a `for extra in ...; do` PATH loop');
+  assert.match(loopMatch[0], /\/snap\/antigravity-ide-snap\/current\/usr\/share\/antigravity-ide\/bin/);
+  assert.match(loopMatch[0], /\/snap\/bin\b/);
+
+  const root = mkdtempSync(join(tmpdir(), 'quota-install-snap-'));
+  try {
+    const fakeHome = join(root, 'home');
+    const fakeVsix = join(root, 'quota-panel.vsix');
+    const snapIdeBin = join(root, 'snap', 'antigravity-ide-snap', 'current', 'usr', 'share', 'antigravity-ide', 'bin');
+    const snapBin = join(root, 'snap', 'bin');
+    const ideLog = join(root, 'snap-ide.log');
+    const snapBinLog = join(root, 'snap-bin.log');
+    mkdirSync(fakeHome, { recursive: true });
+    writeFileSync(fakeVsix, 'snap-vsix-payload', 'utf8');
+
+    const posixBin = createMinimalPosixBin(root);
+    const remappedLoop = loopMatch[0].replace(
+      /(?<=[\s"])\/(opt|usr|snap|Applications)\//g,
+      (_, prefix) => `${root}/${prefix}/`,
+    );
+    assert.notEqual(remappedLoop, loopMatch[0], 'Snap PATH entries must be present to remap');
+    const tempInstaller = join(root, 'install.sh');
+    writeFileSync(tempInstaller, content.replace(loopMatch[0], remappedLoop), 'utf8');
+    chmodSync(tempInstaller, 0o755);
+
+    const ideStub = writeStubCli(snapIdeBin, ideLog, 'antigravity-ide');
+    writeStubCli(snapBin, snapBinLog, 'code');
+
+    const resIde = spawnSync('sh', [tempInstaller, '--vsix', fakeVsix], {
+      encoding: 'utf8',
+      env: { HOME: fakeHome, PATH: posixBin, TMPDIR: root },
+    });
+    assert.equal(resIde.status, 0, `Snap IDE discovery failed: ${resIde.stderr}`);
+    assert.deepEqual(readFileSync(ideLog, 'utf8').trim().split(/\r?\n/), ['--install-extension', fakeVsix, '--force']);
+    assert.equal(existsSync(snapBinLog), false, 'antigravity-ide from Snap must take precedence over code');
+
+    rmSync(ideStub);
+    const resSnapBin = spawnSync('sh', [tempInstaller, '--vsix', fakeVsix], {
+      encoding: 'utf8',
+      env: { HOME: fakeHome, PATH: posixBin, TMPDIR: root },
+    });
+    assert.equal(resSnapBin.status, 0, `/snap/bin discovery failed: ${resSnapBin.stderr}`);
+    assert.deepEqual(readFileSync(snapBinLog, 'utf8').trim().split(/\r?\n/), ['--install-extension', fakeVsix, '--force']);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

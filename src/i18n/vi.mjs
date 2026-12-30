@@ -1,3 +1,5 @@
+import { extraVi } from './extra-vi.mjs';
+
 export const vi = Object.freeze({
   'app.title': 'Quota Panel',
   'common.save': 'Lưu',
@@ -213,6 +215,7 @@ export const vi = Object.freeze({
   'guide.step2': '2. Sắp thứ tự ưu tiên ở tab Tài khoản và bật Điều phối AI.',
   'guide.step3': '3. Chat bình thường — hệ thống tự chia việc và chuyển tài khoản dự phòng khi cần.',
   'guide.close': 'Đã hiểu',
+  ...extraVi,
 });
 
 export default vi;

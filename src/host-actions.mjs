@@ -38,7 +38,9 @@ export function createActionRegistry({
   ]);
 }
 
-export function validateActionMessage(message, actions) {
+const tr = (t, key, fallback) => { const v = typeof t === 'function' ? t(key) : ''; return v && v !== key ? v : fallback; };
+
+export function validateActionMessage(message, actions, t) {
   const action = actions.get(message?.type);
   if (!action) return null;
   const { type, requestId, revision, payload } = message;
@@ -46,16 +48,16 @@ export function validateActionMessage(message, actions) {
   const [fields, validate, execute] = action;
   const revisionOk = type === 'readRule' ? revision === null : typeof revision === 'string' && REVISION_RE.test(revision);
   if (!hasFields(message, MESSAGE_FIELDS) || !revisionOk || !hasFields(payload, fields) || !validate(payload)) {
-    return { valid: false, drop: false, type, requestId, message: 'Yêu cầu không hợp lệ.' };
+    return { valid: false, drop: false, type, requestId, message: tr(t, 'dialog.invalidRequest', 'Yêu cầu không hợp lệ.') };
   }
   return { valid: true, drop: false, type, requestId, revision, payload, execute };
 }
 
-export function formatActionError(error, { isWindows, readOnlyMessage }) {
+export function formatActionError(error, { isWindows, readOnlyMessage, t }) {
   const conflict = isWindows ? error?.code === 'CONFLICT' : /conflict|revision|already exists/i.test(error?.message ?? '');
-  if (conflict) return { status: 'conflict', message: 'Dữ liệu đã thay đổi. Hãy tải lại.' };
+  if (conflict) return { status: 'conflict', message: tr(t, 'error.conflict', 'Dữ liệu đã thay đổi. Hãy tải lại.') };
   const message = isWindows
-    ? (error?.message === readOnlyMessage ? readOnlyMessage : 'Không thực hiện được thao tác. Hãy thử lại.')
+    ? (error?.message === readOnlyMessage ? readOnlyMessage : tr(t, 'dialog.actionFailed', 'Không thực hiện được thao tác. Hãy thử lại.'))
     : error?.message;
   return { status: 'error', message };
 }
@@ -185,11 +187,12 @@ export function formatStatusSummary(accounts, { isWindows, hasWorkerClient }) {
 }
 
 export function renderWebviewHtml(html, {
-  isWindows = false, configureDeepSeekCommand = 'quota-panel.configureDeepSeek', nonce = randomBytes(18).toString('base64'),
+  isWindows = false, configureDeepSeekCommand = 'quota-panel.configureDeepSeek', nonce = randomBytes(18).toString('base64'), t,
 } = {}) {
+  const dsLabel = tr(t, 'panel.configureDeepSeek', 'Cấu hình DeepSeek');
   const page = isWindows ? html
     .replace('</style>', () => '\n#configure-deepseek { display: inline-flex; align-items: center; min-height: 24px; padding: 0 4px; }\n</style>')
-    .replace('<button id="add"', () => `<a id="configure-deepseek" href="command:${configureDeepSeekCommand}">Cấu hình DeepSeek</a><button id="add"`)
+    .replace('<button id="add"', () => `<a id="configure-deepseek" href="command:${configureDeepSeekCommand}">${dsLabel}</a><button id="add"`)
     : html;
   return page.replace("default-src 'none';", () => "default-src 'none'; img-src data:;").replaceAll('__QUOTA_NONCE__', () => nonce);
 }

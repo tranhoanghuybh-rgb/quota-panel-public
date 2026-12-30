@@ -85,4 +85,5 @@ export function createTranslator(options = {}) {
   });
 }
 
+export { VIETNAM_TIMEZONES, detectLocalLocale, detectSystemLocale } from './detect.mjs';
 export { vi, en };

@@ -24,10 +24,10 @@ Thư mục `docs/specs/` là nguồn chân lý duy nhất (Single Source of Trut
 - **`ORCH` — Bộ lõi Worker Orchestrator thế hệ mới (Đợt 1)**
   - `ORCH-01`: Global Rule chuẩn Nano (~30 dòng) sạch Public & Playbook Skill on-demand.
   - `ORCH-02`: Tiện ích `repo-map`, `orch` đồng bộ 2 chiều và bridge tương thích ngược (`--raw`, `--max-tool-tokens`, `exit 78`).
-  - `ORCH-03`: Tự cài ngầm (~1 giây), sao lưu `.bak.<YYYYMMDD-HHMM>` không đè rule và tự bật/tắt Điều phối thông minh.
+  - `ORCH-03`: Tự cài ngầm (~1 giây), sao lưu `.bak.<YYYYMMDD-HHMM>` không đè rule, tự bật/tắt Điều phối thông minh và cô lập `HOME` tạm an toàn cho `bridgeStatus` (`XDG_RUNTIME_DIR` / `/run/user/$UID` / `$HOME`, `v1.2.1`).
   - `ORCH-04`: Kiểm tra thông mạch 1 chạm (`Ping` chỉ-đọc) và thông báo tự chuyển tài khoản đúng 1 lần.
 - **`QUOTA` — Giao diện 3 Tab, Hạn mức & Trải nghiệm Lần đầu (Đợt 1)**
-  - `QUOTA-01`: Giao diện lần đầu trắng sạch và khung 3 Tab gọn (~82px header, 0 cuộn ngang `280/360/600px`).
+  - `QUOTA-01`: Giao diện lần đầu trắng sạch, khung 3 Tab gọn (0 cuộn ngang `280/360/600px`) và dải 3 nút hành động đầu trang (`☕ Mời cà phê / Buy a coffee` nổi bật + `Hướng dẫn nhanh / Quick Guide` + đổi nhanh `VI/EN`, `v1.2.1`).
   - `QUOTA-02`: Thẻ hạn mức 2 tầng, tóm tắt chi phí ngày từ bảng giá đóng gói và Skeleton / chống bấm đúp.
   - `QUOTA-03`: Thanh trạng thái (Status Bar) 1 chạm và thông báo `Mở ngay` sau cài đặt.
 - **`ACCT` — Quản lý Tài khoản, Phân nhóm & Đăng nhập Đa tài khoản (Đợt 1)**
@@ -45,7 +45,7 @@ Thư mục `docs/specs/` là nguồn chân lý duy nhất (Single Source of Trut
   - `CLI-01`: Worker Claude Code CLI đa tài khoản (`claude1..N`).
   - `CLI-02`: Worker Gemini CLI đa tài khoản (`gemini1..N`).
 - **`I18N` — Song ngữ Đời thường & Cài đặt 0 Lệnh Terminal (Đợt 1)**
-  - `I18N-01`: Song ngữ `Tự động / VI / EN` với 100% khớp key giữa `vi` và `en`.
+  - `I18N-01`: Song ngữ `Tự động / VI / EN` tự nhận diện múi giờ ngoại tuyến (`Asia/Ho_Chi_Minh`, `Asia/Saigon`), khớp `100%` key giữa `vi` và `en`, phủ trọn host + webview tĩnh (`v1.2.1`).
   - `I18N-02`: Luồng cài Download ZIP → Antigravity, `README.md` / `README.vi.md`, `install.ps1` (PS 5.1 & 7) và `Hướng dẫn nhanh`.
 - **`SET` — Cài đặt, Chẩn đoán Sạch, Cảnh báo & Sao lưu (Đợt 1 & Đợt 2)**
   - `SET-01`: Tùy chỉnh/Khôi phục luật Nano, Nhờ Antigravity cài CLI/Python thiếu và Dọn sạch rule trước khi gỡ.
@@ -87,6 +87,6 @@ Thư mục `docs/specs/` là nguồn chân lý duy nhất (Single Source of Trut
 ## 5. Chuẩn UX Tối giản, Song ngữ Quốc tế & Hiệu năng (Design & Performance Bar)
 
 - **Giao diện tối giản (Minimalist UI):** Bố cục phẳng theo chuẩn VS Code Webview (`--vscode-*`), chỉ hiện thông tin cần thiết ngay lúc dùng, không tạo thẻ ảo; giữ `0` cuộn ngang ở `280/360/600px` × `Dark/Light` và vùng bấm `>= 24 × 24 CSS px`.
-- **Ngôn từ đơn giản chuẩn quốc tế (`VI / EN`):** Diễn đạt đời thường, ngắn gọn, dễ hiểu cho người mới ở cả tiếng Việt và tiếng Anh (không dùng biệt ngữ kỹ thuật nặng); khớp `100%` khóa từ điển qua cổng kiểm tra tự động.
+- **Ngôn từ đơn giản chuẩn quốc tế (`VI / EN`) & Tinh chỉnh UX trực tiếp (`v1.2.1`):** Diễn đạt đời thường, ngắn gọn, dễ hiểu cho người mới ở cả tiếng Việt và tiếng Anh (không dùng biệt ngữ kỹ thuật nặng); tự động nhận diện ngôn ngữ ngoại tuyến qua ngôn ngữ IDE/hệ thống và múi giờ Việt Nam, dải 3 nút đầu trang (`☕ Mời cà phê / Buy a coffee` nổi bật + `Hướng dẫn nhanh` + đổi nhanh `VI/EN`), đồng bộ song ngữ trọn vẹn host + DOM webview tĩnh, cô lập `HOME` tạm an toàn cho `bridgeStatus` và khớp `100%` khóa từ điển qua cổng kiểm tra tự động.
 - **Thao tác 1 chạm & Luồng `<= 2–3` bước:** Mở panel từ Status Bar trong 1 chạm, Ping thông mạch trong 1 chạm, nút sửa lỗi trực tiếp ngay trên thẻ; mọi luồng chính (cài đặt, thêm tài khoản/API, đổi ưu tiên, kiểm tra kết nối) gọn trong tối đa `2–3` bước.
 - **Tối ưu hiển thị & tiết kiệm tài nguyên (Lazy Render & Smart Polling):** Chỉ render DOM cho tab đang mở (lazy render), không làm mới toàn bộ DOM khi trạng thái không đổi; chỉ polling khi sidebar hiển thị và có tài khoản đang bật, tự giảm/dừng polling khi ẩn panel để tiết kiệm CPU, RAM và hạn mức API; mọi thao tác bất đồng bộ có Skeleton nhẹ và khóa chống bấm đúp.

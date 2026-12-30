@@ -111,21 +111,19 @@ export async function deployBundledRuleAndSkill(ctx) {
 }
 
 export async function runAutoInstallLifecycle(ctx, getLocaleInfo) {
-  if (!ctx.context.globalState || !ctx.installer) return null;
+  const installer = ctx.autoInstaller ?? ctx.installer;
+  if (!ctx.context.globalState || !installer) return null;
   const auto = createAutoInstaller({
-    installer: ctx.installer,
-    stateStore: ctx.context.globalState,
-    extensionVersion: ctx.version,
+    installer, stateStore: ctx.context.globalState, extensionVersion: ctx.version,
     deployPlaybook: () => deployBundledRuleAndSkill(ctx),
   });
   const outcome = await auto.ensureInstalled({ silent: true });
+  await Promise.resolve(ctx.onAutoInstallComplete?.(outcome)).catch(() => {});
   if (outcome.showWelcomeToast) {
     const { t } = getLocaleInfo(ctx);
     const openNow = t('banner.openNow');
     void Promise.resolve(ctx.vscode.window?.showInformationMessage?.(t('banner.installed'), openNow))
-      .then(choice => {
-        if (choice === openNow) void ctx.vscode.commands?.executeCommand?.('quota-panel.accounts.focus');
-      });
+      .then(choice => { if (choice === openNow) void ctx.vscode.commands?.executeCommand?.('quota-panel.accounts.focus'); });
   }
   return outcome;
 }

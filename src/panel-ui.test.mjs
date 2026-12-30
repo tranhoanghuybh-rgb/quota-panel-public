@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
+import vm from 'node:vm';
 
 import { loadPricingTable, summarizeDailyUsage } from './daily-cost.mjs';
 import { createTranslator, detectIncognitoShortcut } from './i18n/index.mjs';
@@ -13,6 +14,7 @@ import { renderQuotaTab } from './panel/quota-tab.mjs';
 import { buildAlertsSection, buildBackupSection, buildUpdateSection } from './panel/phase2-settings.mjs';
 import { renderSettingsTab } from './panel/settings-tab.mjs';
 import { TABS, renderHeader, renderTabPanel } from './panel/tabs.mjs';
+import { syncStaticDomLocale } from './panel/static-i18n.mjs';
 import { buildPanelViewModel, createRawRuleController } from './panel/view-model.mjs';
 
 const TEST_CRED = 'test-cred-001';
@@ -311,6 +313,188 @@ describe('tabs.mjs: compact 2-row header, keyboard nav, anti-double-click & lazy
       tabButtons[0].dispatchEvent({ type: 'keydown', key: 'End' });
       assert.equal(selected.at(-1), 'settings');
     }
+  });
+
+  it('renders 3 side-by-side header action buttons in exact order with Coffee CTA and VI/EN toggle callbacks', () => {
+    for (const [locale, expectedCoffee, expectedGuide, nextLocale] of [
+      ['vi', '☕ Mời cà phê', 'Hướng dẫn nhanh', 'en'],
+      ['en', '☕ Buy a coffee', 'Quick Guide', 'vi'],
+    ]) {
+      const doc = createMockDoc();
+      const { t } = createTranslator({ preference: locale });
+      const root = doc.createElement('div');
+      let coffeeClicks = 0;
+      const toggledLocales = [];
+
+      renderHeader({
+        container: root, t, locale, orchestratorOn: true, enabledCount: 1, activeTab: 'quota',
+        onOpenCoffee: () => { coffeeClicks += 1; },
+        onToggleLocale: next => toggledLocales.push(next),
+        doc,
+      });
+
+      const actionsRow = root.querySelector('.qp-header-actions');
+      assert.ok(actionsRow);
+      assert.deepEqual(
+        actionsRow.children.map(btn => btn.id),
+        ['qp-coffee-btn', 'qp-quick-guide-btn', 'qp-lang-toggle-btn'],
+      );
+
+      const [coffeeBtn, guideBtn, langBtn] = actionsRow.children;
+      assert.equal(coffeeBtn.textContent, expectedCoffee);
+      assert.equal(guideBtn.textContent, expectedGuide);
+      assert.equal(langBtn.children.map(el => el.textContent).join(''), 'VI/EN');
+
+      const codes = langBtn.querySelectorAll('.qp-lang-code');
+      assert.equal(codes.length, 2);
+      assert.equal(codes[0].textContent, 'VI');
+      assert.equal(codes[1].textContent, 'EN');
+      assert.equal(codes[0].dataset.active, String(locale === 'vi'));
+      assert.equal(codes[1].dataset.active, String(locale === 'en'));
+
+      coffeeBtn.dispatchEvent({ type: 'click' });
+      assert.equal(coffeeClicks, 1);
+
+      langBtn.dispatchEvent({ type: 'click' });
+      assert.deepEqual(toggledLocales, [nextLocale]);
+    }
+  });
+
+  it('syncStaticDomLocale translates all static shell elements in VI and EN with zero Vietnamese characters in EN', () => {
+    const VI_CHAR_RE = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
+    const doc = createMockDoc();
+    const specs = [
+      ['h2', 'bridge-install-title'],
+      ['p', 'bridge-install-desc'],
+      ['p', 'bridge-install-steps'],
+      ['button', 'bridge-install-button'],
+      ['h2', 'coffee-title'],
+      ['button', 'coffee-close'],
+      ['p', 'coffee-thanks'],
+      ['img', 'coffee-qr-img'],
+      ['button', 'coffee-copy'],
+      ['label', 'login-url-label'],
+      ['button', 'open-login'],
+      ['button', 'copy-login'],
+      ['button', 'configure-deepseek'],
+      ['summary', 'rule-summary'],
+      ['button', 'rule-edit'],
+      ['textarea', 'rule-text'],
+      ['button', 'rule-save'],
+      ['button', 'rule-cancel'],
+      ['button', 'rule-reload'],
+      ['button', 'add'],
+      ['p', 'state'],
+    ];
+    const byId = new Map();
+    for (const [tag, id] of specs) {
+      const el = doc.createElement(tag);
+      el.id = id;
+      doc.body.append(el);
+      byId.set(id, el);
+    }
+    byId.get('state').classList.add('loading');
+
+    const win = {};
+    const { t: tVi } = createTranslator({ preference: 'vi' });
+    const viLabels = syncStaticDomLocale(doc, tVi, win);
+    assert.equal(win.__qpStaticLabels, viLabels);
+    assert.equal(byId.get('bridge-install-title').textContent, 'Chưa có bộ điều phối worker');
+    assert.equal(byId.get('bridge-install-button').textContent, 'Cài đặt');
+    assert.equal(byId.get('coffee-title').textContent, 'Mời cà phê');
+    assert.equal(byId.get('coffee-copy').textContent, 'Sao chép STK');
+    assert.equal(byId.get('coffee-close').getAttribute('aria-label'), 'Đóng');
+    assert.equal(byId.get('login-url-label').textContent, 'Liên kết đăng nhập');
+    assert.equal(byId.get('open-login').textContent, 'Mở bằng trình duyệt đã chọn');
+    assert.equal(byId.get('copy-login').textContent, 'Sao chép liên kết');
+    assert.equal(byId.get('configure-deepseek').textContent, 'Cấu hình DeepSeek');
+    assert.equal(byId.get('rule-summary').textContent, 'Rule toàn máy');
+    assert.equal(byId.get('rule-edit').textContent, 'Sửa rule');
+    assert.equal(byId.get('rule-save').textContent, 'Lưu');
+    assert.equal(byId.get('rule-cancel').textContent, 'Hủy');
+    assert.equal(byId.get('rule-reload').textContent, 'Tải phiên bản mới');
+    assert.equal(byId.get('state').textContent, 'Đang tải tài khoản…');
+
+    byId.get('bridge-install-button').dataset.state = 'retry';
+    const { t: tEn } = createTranslator({ preference: 'en' });
+    const enLabels = syncStaticDomLocale(doc, tEn, win);
+    assert.equal(win.__qpStaticLabels, enLabels);
+    assert.equal(byId.get('bridge-install-title').textContent, 'Worker orchestrator not installed');
+    assert.equal(byId.get('bridge-install-button').textContent, 'Try again');
+    assert.equal(byId.get('coffee-title').textContent, 'Buy a coffee');
+    assert.equal(byId.get('coffee-copy').textContent, 'Copy account no.');
+    assert.equal(byId.get('coffee-close').getAttribute('aria-label'), 'Close');
+    assert.equal(byId.get('coffee-qr-img').getAttribute('alt'), 'ACB VietQR code');
+    assert.equal(byId.get('login-url-label').textContent, 'Sign-in link');
+    assert.equal(byId.get('open-login').textContent, 'Open in selected browser');
+    assert.equal(byId.get('copy-login').textContent, 'Copy link');
+    assert.equal(byId.get('configure-deepseek').textContent, 'Configure DeepSeek');
+    assert.equal(byId.get('rule-summary').textContent, 'Global orchestration rule');
+    assert.equal(byId.get('rule-edit').textContent, 'Edit rule');
+    assert.equal(byId.get('rule-text').getAttribute('aria-label'), 'Global orchestration rule');
+    assert.equal(byId.get('rule-text').placeholder, 'Paste rule content here');
+    assert.equal(byId.get('rule-save').textContent, 'Save');
+    assert.equal(byId.get('rule-cancel').textContent, 'Cancel');
+    assert.equal(byId.get('rule-reload').textContent, 'Reload latest version');
+    assert.equal(byId.get('state').textContent, 'Loading accounts...');
+
+    for (const [id, el] of byId.entries()) {
+      for (const sample of [el.textContent, el.placeholder, el.getAttribute('aria-label'), el.getAttribute('alt')]) {
+        if (sample) assert.equal(VI_CHAR_RE.test(sample), false, `EN DOM #${id} must not contain Vietnamese characters: ${sample}`);
+      }
+    }
+    for (const [key, val] of Object.entries(enLabels)) {
+      assert.equal(VI_CHAR_RE.test(val), false, `EN static label "${key}" must not contain Vietnamese characters: ${val}`);
+    }
+  });
+
+  it('panel.mjs pre-accounts bridge installer formats counts, fixes zero-count ready text, and respects __qpStaticLabels', () => {
+    const panelSrc = readFileSync(new URL('./panel.mjs', import.meta.url), 'utf8');
+    const preAccounts = panelSrc.slice(0, panelSrc.indexOf('const accounts ='));
+    assert.doesNotMatch(preAccounts, /^\s*import\b/m, 'Zero ES imports allowed before const accounts =');
+
+    const elements = new Map();
+    const win = new EventTarget();
+    const posted = [];
+    win.acquireVsCodeApi = () => ({ postMessage: msg => posted.push(msg) });
+    const { t: tEn } = createTranslator({ preference: 'en' });
+    syncStaticDomLocale(null, tEn, win);
+
+    vm.runInNewContext(preAccounts, {
+      window: win,
+      Event,
+      document: {
+        querySelector(sel) {
+          if (!elements.has(sel)) elements.set(sel, Object.assign(new EventTarget(), { hidden: true, dataset: {} }));
+          return elements.get(sel);
+        },
+      },
+    });
+    win.acquireVsCodeApi();
+
+    const btn = elements.get('#bridge-install-button');
+    const status = elements.get('#bridge-install-status');
+    win.dispatchEvent(new MessageEvent('message', { data: { type: 'bridgeStatus', canInstall: true, installed: false } }));
+
+    btn.dispatchEvent(new Event('click'));
+    assert.equal(btn.textContent, 'Installing...');
+    assert.equal(status.textContent, 'Installing...');
+
+    win.dispatchEvent(new MessageEvent('message', { data: { type: 'installBridge', exitCode: 0, summary: { installed: 0, skipped: 19, backedUp: 0 } } }));
+    assert.equal(status.textContent, 'Worker orchestrator is ready.');
+    assert.equal(btn.dataset.state, 'install');
+    assert.equal(btn.textContent, 'Install');
+
+    btn.dispatchEvent(new Event('click'));
+    win.dispatchEvent(new MessageEvent('message', { data: { type: 'installBridge', exitCode: 0, summary: { installed: 2, skipped: 0, backedUp: 1 } } }));
+    assert.equal(status.textContent, 'Installed 2 file(s), backed up 1.');
+    assert.equal(btn.dataset.state, 'install');
+
+    btn.dispatchEvent(new Event('click'));
+    win.dispatchEvent(new MessageEvent('message', { data: { type: 'installBridge', exitCode: null, reason: 'cancelled' } }));
+    assert.equal(status.textContent, 'Installation cancelled.');
+    assert.equal(btn.dataset.state, 'retry');
+    assert.equal(btn.textContent, 'Try again');
   });
 
   it('prevents double-click on orchestrator switch while toggle is in flight', async () => {
@@ -1350,6 +1534,7 @@ describe('Security & CSS invariants across all Wave 1D-2 modules', () => {
   it('contains zero innerHTML assignments and zero inline on*= handlers across all new panel modules', () => {
     const files = [
       './panel/tabs.mjs',
+      './panel/static-i18n.mjs',
       './panel/onboarding.mjs',
       './panel/quota-tab.mjs',
       './panel/accounts-tab.mjs',
