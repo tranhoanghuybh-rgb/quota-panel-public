@@ -429,6 +429,24 @@ describe('host-extended.mjs full Wave 1D integration', () => {
     assert.deepEqual(nativeProfiles.claudeProfiles.map(p => p.id), ['claude1']);
     fx.host.dispose();
   });
+
+  it('openSupportUrl strictly opens only https://ko-fi.com/tonycraft, ignoring any injected url, and settles callId', async t => {
+    const root = await mkdtemp(join(tmpdir(), 'qp-host-support-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const fx = makeHostFixture(root);
+
+    assert.equal(
+      await fx.host.handleMessage({ type: 'openSupportUrl', callId: 'c1', url: 'https://evil.example/phish' }, fx.panel),
+      true,
+    );
+    assert.deepEqual(fx.openedUrls, ['https://ko-fi.com/tonycraft']);
+    const reply = fx.posted.find(m => m.callId === 'c1');
+    assert.ok(reply);
+    assert.equal(reply.type, 'hostNotice');
+    assert.equal(reply.action, 'openSupportUrl');
+    assert.equal(reply.ok, true);
+    fx.host.dispose();
+  });
 });
 
 describe('panel/view-model.mjs', () => {

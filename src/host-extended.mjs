@@ -21,6 +21,7 @@ import { buildPoolSchema, checkDuplicateCodexLifecycle, cleanupManagedRuleAndSki
 const LOCALE_KEY = 'quota-panel.locale';
 export const DISMISSED_TOOLS_KEY = 'quota-panel.dismissedToolsSig';
 const NATIVE_CLI_ID_RE = /^(?:claude|gemini)[1-9]\d*$/;
+const KOFI_SUPPORT_URL = 'https://ko-fi.com/tonycraft';
 const postNotice = (panel, callId, action, ok, message) => void panel.postMessage({ type: 'hostNotice', callId, action, ok, message });
 
 function findOnPath(name, env, isWin) {
@@ -154,6 +155,11 @@ async function handleLocaleOrAlias(ctx, msg, panel) {
 }
 
 async function handlePingAndLogin(ctx, msg, panel) {
+  if (msg.type === 'openSupportUrl') {
+    const ok = Boolean(ctx.vscode.env?.openExternal && ctx.vscode.Uri?.parse)
+      && (await Promise.resolve().then(() => ctx.vscode.env.openExternal(ctx.vscode.Uri.parse(KOFI_SUPPORT_URL))).catch(() => false)) !== false;
+    return postNotice(panel, msg.callId, 'openSupportUrl', ok, '');
+  }
   const info = getLocaleInfo(ctx);
   if (msg.type === 'pingWorkers') {
     const { snapshot, quota } = ctx.getState();
@@ -204,7 +210,7 @@ async function handleToolsAndPurge(ctx, msg, panel) {
 const MESSAGE_DISPATCH = new Map([
   ['setLocale', handleLocaleOrAlias], ['setAlias', handleLocaleOrAlias],
   ['probeApiModels', handleProbeApi], ['saveApiWithSecret', handleSaveApi],
-  ['pingWorkers', handlePingAndLogin], ['openExternalLogin', handlePingAndLogin],
+  ['pingWorkers', handlePingAndLogin], ['openExternalLogin', handlePingAndLogin], ['openSupportUrl', handlePingAndLogin],
   ['copyDiagnostics', handleClipboardAction], ['copyAgentPrompt', handleClipboardAction],
   ['cleanupRule', handleRuleAction], ['resetRule', handleRuleAction],
   ['dismissReadyBanner', ctx => dismissReadyBannerLifecycle(ctx)],

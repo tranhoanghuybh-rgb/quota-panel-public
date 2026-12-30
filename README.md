@@ -144,4 +144,7 @@ Quota Panel is **Source-Available** software, free for personal, educational, an
 
 ## Support
 
-Quota Panel is free for personal and noncommercial use. If it saves you time, you can star the repository on GitHub, share feedback in Issues, or support development via the link in the **Settings** tab — completely optional, with zero nags.
+Quota Panel is free for personal and noncommercial use — completely optional to support, with zero nags. If it saves you time, you can star the repository on GitHub, share feedback in Issues, or buy the author a coffee:
+
+- **International (PayPal / Card):** [ko-fi.com/tonycraft](https://ko-fi.com/tonycraft) (0% platform fee)
+- **Vietnam (VietQR / SePay):** MBBank VA `VQRQAOVKZ1464` (built right into the **Buy a coffee** button inside Quota Panel)

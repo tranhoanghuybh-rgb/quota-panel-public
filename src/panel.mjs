@@ -100,7 +100,7 @@ const accounts = document.querySelector('#accounts');
 import { createTranslator, detectIncognitoShortcut } from './i18n/index.mjs';
 import { duplicatePoolTemplate, getProviderPreset } from './providers/catalog.mjs';
 import { renderHeader, renderTabPanel } from './panel/tabs.mjs';
-import { syncStaticDomLocale } from './panel/static-i18n.mjs';
+import { initCoffeeChannelControls, setCoffeeChannel, syncStaticDomLocale } from './panel/static-i18n.mjs';
 import { bindDialogDismiss, openDialogElement, renderQuickGuideDialog } from './panel/onboarding.mjs';
 import { renderQuotaTab } from './panel/quota-tab.mjs';
 import { openSafeDeleteDialog, renderAccountsTab } from './panel/accounts-tab.mjs';
@@ -131,7 +131,8 @@ const ui = {
 };
 
 const getTranslator = () => createTranslator({ preference: ui.localePreference, hostLocale: ui.hostLocale });
-const openCoffeeDialog = trigger => { window.__qpCoffeeTrigger = trigger || null; if (coffeeStatus) coffeeStatus.textContent = ''; coffeeDialog?.showModal?.(); };
+initCoffeeChannelControls(document);
+const openCoffeeDialog = (trigger, channel) => { window.__qpCoffeeTrigger = trigger || null; setCoffeeChannel(document, channel || (getTranslator().locale === 'en' ? 'intl' : 'vn')); coffeeDialog?.showModal?.(); };
 const askInstallMissingTools = (tools = ui.missingTools) => ui.extra.copyAgentPrompt?.('install_cli', Array.isArray(tools) ? tools : ui.missingTools);
 const sameThresholds = (a, b) => a === b || (Boolean(a && b) && a.enabled === b.enabled && a.lowQuotaPercent === b.lowQuotaPercent && a.lowBalanceUsd === b.lowBalanceUsd);
 
@@ -319,7 +320,7 @@ function renderActiveTab(panel, vm, t, locale) {
     });
   }
   const settingsProps = buildSettingsTabProps({ ui, locale, t, renderAll, openQuickGuide, openDisclaimer, confirmDialogAction, rawRule, coffeeDialog });
-  settingsProps.handlers.onOpenSupport = ({ mode } = {}) => { if (mode === 'vietqr') openCoffeeDialog(document.querySelector('[data-action="support"]')); };
+  settingsProps.handlers.onOpenSupport = ({ mode } = {}) => openCoffeeDialog(document.querySelector('[data-action="support"]'), mode === 'international' ? 'intl' : 'vn');
   renderSettingsTab({ container: panel, t, ...settingsProps });
 }
 
@@ -444,6 +445,7 @@ export function setupPanel(addAccount, pendingMessage, errorMessage) {
 export function setupManagement(request, extra = {}) {
   ui.request = request;
   ui.extra = extra;
+  if (typeof extra?.openSupportUrl === 'function') initCoffeeChannelControls(document, { onOpenKofi: () => extra.openSupportUrl() });
   rawRule.bind();
   window.addEventListener('bridge-installed', () => void loadRuleState());
   renderAll();

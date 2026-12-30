@@ -280,7 +280,7 @@ describe('extended UI/dialog dictionaries (extra-vi & extra-en parity)', () => {
 
     const extraViKeys = Object.keys(extraVi).sort();
     const extraEnKeys = Object.keys(extraEn).sort();
-    assert.equal(extraViKeys.length, 156);
+    assert.equal(extraViKeys.length, 162);
     assert.deepEqual(extraViKeys, extraEnKeys);
 
     for (const key of extraViKeys) {
@@ -362,6 +362,19 @@ describe('extended UI/dialog dictionaries (extra-vi & extra-en parity)', () => {
     for (const key of disclaimerKeys) {
       assert.ok(Object.hasOwn(vi, key), `missing disclaimer key "${key}" in vi`);
       assert.ok(Object.hasOwn(en, key), `missing disclaimer key "${key}" in en`);
+    }
+
+    const kofiKeys = [
+      'coffee.tabVn',
+      'coffee.tabIntl',
+      'coffee.kofiDesc',
+      'coffee.kofiOpenBtn',
+      'coffee.kofiCopyBtn',
+      'coffee.kofiOpened',
+    ];
+    for (const key of kofiKeys) {
+      assert.ok(Object.hasOwn(vi, key), `missing Ko-fi key "${key}" in vi`);
+      assert.ok(Object.hasOwn(en, key), `missing Ko-fi key "${key}" in en`);
     }
     assert.match(en['settings.supportIntlNote'], /source-available/i);
     assert.doesNotMatch(en['settings.supportIntlNote'], /open-source/i);

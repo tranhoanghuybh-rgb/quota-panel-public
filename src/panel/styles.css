@@ -248,6 +248,11 @@ header:not(.qp-header), .row { display: flex; align-items: center; justify-conte
 .coffee-qr { margin: 8px auto; padding: 8px; width: min(100%, 220px); background: #ffffff; }
 .coffee-qr img { display: block; width: 100%; height: auto; }
 .coffee-account { overflow-wrap: anywhere; }
+.coffee-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin: 8px 0; padding: 2px; border: 1px solid var(--line); border-radius: 4px; }
+.coffee-tab { min-height: 26px; padding: 2px 6px; font-size: .82rem; color: var(--sub); background: transparent; border: 1px solid transparent; }
+.coffee-tab:hover { color: var(--vscode-foreground, CanvasText); background: var(--vscode-list-hoverBackground, transparent); }
+.coffee-tab[aria-selected="true"] { color: var(--vscode-foreground, CanvasText); background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); font-weight: 600; }
+#coffee-pane-vn[hidden], #coffee-pane-intl[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .qp-skeleton-line { animation: none; }
   .qp-switch::after, .qp-chevron { transition: none; }

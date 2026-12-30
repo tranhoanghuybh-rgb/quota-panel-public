@@ -82,6 +82,7 @@ const management = setupManagement(requestHost, {
   checkReleaseUpdate: (force = true) => callHost('checkReleaseUpdate', { payload: { force } }),
   dismissReleaseUpdate: version => callHost('dismissReleaseUpdate', { payload: { version } }),
   openReleaseUrl: url => callHost('openReleaseUrl', { payload: { url } }),
+  openSupportUrl: () => callHost('openSupportUrl'),
 });
 
 function handleQuotaMessage(data) {

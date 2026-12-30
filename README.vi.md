@@ -144,4 +144,7 @@ Quota Panel là phần mềm **Source-Available**, miễn phí cho cá nhân, h�
 
 ## Ủng hộ dự án
 
-Quota Panel hoàn toàn miễn phí cho mục đích cá nhân và phi thương mại. Nếu tiện ích hữu ích cho công việc hằng ngày, bạn có thể tặng một ngôi sao trên GitHub, góp ý qua mục Issues hoặc ủng hộ tác giả qua liên kết nhẹ nhàng trong tab **Cài đặt** — hoàn toàn tự nguyện.
+Quota Panel hoàn toàn miễn phí cho mục đích cá nhân và phi thương mại — hoàn toàn tự nguyện, không bao giờ làm phiền. Nếu tiện ích giúp ích cho công việc hằng ngày, bạn có thể tặng một ngôi sao trên GitHub, góp ý qua mục Issues hoặc mời tác giả một ly cà phê:
+
+- **Quốc tế (PayPal / Thẻ):** [ko-fi.com/tonycraft](https://ko-fi.com/tonycraft) (0% phí nền tảng)
+- **Việt Nam (VietQR / SePay):** MBBank VA `VQRQAOVKZ1464` (tích hợp sẵn trong nút **Mời cà phê** ngay trong Quota Panel)

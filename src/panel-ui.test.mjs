@@ -14,7 +14,7 @@ import { renderQuotaTab } from './panel/quota-tab.mjs';
 import { buildAlertsSection, buildBackupSection, buildUpdateSection } from './panel/phase2-settings.mjs';
 import { renderSettingsTab } from './panel/settings-tab.mjs';
 import { TABS, renderHeader, renderTabPanel } from './panel/tabs.mjs';
-import { syncStaticDomLocale } from './panel/static-i18n.mjs';
+import { KOFI_SUPPORT_URL, initCoffeeChannelControls, setCoffeeChannel, syncStaticDomLocale } from './panel/static-i18n.mjs';
 import { buildPanelViewModel, createRawRuleController, openDisclaimerDialog } from './panel/view-model.mjs';
 
 const TEST_CRED = 'test-cred-001';
@@ -372,6 +372,11 @@ describe('tabs.mjs: compact 2-row header, keyboard nav, anti-double-click & lazy
       ['h2', 'coffee-title'],
       ['button', 'coffee-close'],
       ['p', 'coffee-thanks'],
+      ['button', 'coffee-tab-vn'],
+      ['button', 'coffee-tab-intl'],
+      ['p', 'coffee-kofi-desc'],
+      ['button', 'coffee-kofi-open'],
+      ['button', 'coffee-kofi-copy'],
       ['img', 'coffee-qr-img'],
       ['button', 'coffee-copy'],
       ['label', 'login-url-label'],
@@ -403,6 +408,11 @@ describe('tabs.mjs: compact 2-row header, keyboard nav, anti-double-click & lazy
     assert.equal(byId.get('bridge-install-title').textContent, 'Chưa có bộ điều phối worker');
     assert.equal(byId.get('bridge-install-button').textContent, 'Cài đặt');
     assert.equal(byId.get('coffee-title').textContent, 'Mời cà phê');
+    assert.equal(byId.get('coffee-tab-vn').textContent, 'Việt Nam (VietQR)');
+    assert.equal(byId.get('coffee-tab-intl').textContent, 'Quốc tế (Ko-fi)');
+    assert.match(byId.get('coffee-kofi-desc').textContent, /Ko-fi/);
+    assert.equal(byId.get('coffee-kofi-open').textContent, '☕ Mở trang Ko-fi');
+    assert.equal(byId.get('coffee-kofi-copy').textContent, 'Sao chép liên kết');
     assert.equal(byId.get('coffee-copy').textContent, 'Sao chép STK');
     assert.equal(byId.get('coffee-close').getAttribute('aria-label'), 'Đóng');
     assert.equal(byId.get('login-url-label').textContent, 'Liên kết đăng nhập');
@@ -423,6 +433,11 @@ describe('tabs.mjs: compact 2-row header, keyboard nav, anti-double-click & lazy
     assert.equal(byId.get('bridge-install-title').textContent, 'Worker orchestrator not installed');
     assert.equal(byId.get('bridge-install-button').textContent, 'Try again');
     assert.equal(byId.get('coffee-title').textContent, 'Buy a coffee');
+    assert.equal(byId.get('coffee-tab-vn').textContent, 'Vietnam (VietQR)');
+    assert.equal(byId.get('coffee-tab-intl').textContent, 'International (Ko-fi)');
+    assert.match(byId.get('coffee-kofi-desc').textContent, /Ko-fi/);
+    assert.equal(byId.get('coffee-kofi-open').textContent, '☕ Open Ko-fi');
+    assert.equal(byId.get('coffee-kofi-copy').textContent, 'Copy link');
     assert.equal(byId.get('coffee-copy').textContent, 'Copy account no.');
     assert.equal(byId.get('coffee-close').getAttribute('aria-label'), 'Close');
     assert.equal(byId.get('coffee-qr-img').getAttribute('alt'), 'MBBank VietQR code');
@@ -447,6 +462,91 @@ describe('tabs.mjs: compact 2-row header, keyboard nav, anti-double-click & lazy
     for (const [key, val] of Object.entries(enLabels)) {
       assert.equal(VI_CHAR_RE.test(val), false, `EN static label "${key}" must not contain Vietnamese characters: ${val}`);
     }
+  });
+
+  it('setCoffeeChannel & initCoffeeChannelControls toggle panes, guard handler clobber/duplicates, check ok result, fallback window.open, and copy Ko-fi URL', async () => {
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    const buildCoffeeDoc = () => {
+      const doc = createMockDoc();
+      const dialog = doc.createElement('dialog');
+      dialog.id = 'coffee-dialog';
+      const nodes = {};
+      for (const [tag, id] of [
+        ['button', 'coffee-tab-vn'], ['button', 'coffee-tab-intl'],
+        ['div', 'coffee-pane-vn'], ['div', 'coffee-pane-intl'],
+        ['button', 'coffee-kofi-open'], ['button', 'coffee-kofi-copy'],
+        ['p', 'coffee-status'],
+      ]) {
+        const el = doc.createElement(tag);
+        el.id = id;
+        dialog.append(el);
+        nodes[id] = el;
+      }
+      doc.body.append(dialog);
+      return { doc, nodes };
+    };
+
+    // 1. Registered handler path: channel toggling, no duplicate listeners, no clobber, ok/fail status
+    const { doc, nodes } = buildCoffeeDoc();
+    const copied = [];
+    const opened = [];
+    const win = { open: (...args) => opened.push(args), navigator: { clipboard: { writeText: async text => { copied.push(text); } } } };
+    doc.defaultView = win;
+    const { t: tEn } = createTranslator({ preference: 'en' });
+    const labels = syncStaticDomLocale(doc, tEn, win);
+
+    nodes['coffee-status'].textContent = 'old status';
+    setCoffeeChannel(doc, 'intl');
+    assert.equal(nodes['coffee-tab-vn'].getAttribute('aria-selected'), 'false');
+    assert.equal(nodes['coffee-tab-intl'].getAttribute('aria-selected'), 'true');
+    assert.equal(nodes['coffee-pane-vn'].hidden, true);
+    assert.equal(nodes['coffee-pane-intl'].hidden, false);
+    assert.equal(nodes['coffee-status'].textContent, '');
+
+    nodes['coffee-status'].textContent = 'stale';
+    setCoffeeChannel(doc, 'vn');
+    assert.equal(nodes['coffee-tab-vn'].getAttribute('aria-selected'), 'true');
+    assert.equal(nodes['coffee-tab-intl'].getAttribute('aria-selected'), 'false');
+    assert.equal(nodes['coffee-pane-vn'].hidden, false);
+    assert.equal(nodes['coffee-pane-intl'].hidden, true);
+    assert.equal(nodes['coffee-status'].textContent, '');
+
+    let nextRes = { ok: true };
+    let handlerCalls = 0;
+    const onOpenKofi = async () => { handlerCalls += 1; return nextRes; };
+    initCoffeeChannelControls(doc, { onOpenKofi });
+    initCoffeeChannelControls(doc, { onOpenKofi }); // Repeated init must not duplicate listeners.
+    initCoffeeChannelControls(doc); // Calling without onOpenKofi must not clobber handler.
+
+    nodes['coffee-kofi-open'].dispatchEvent({ type: 'click' });
+    await flush();
+    assert.equal(handlerCalls, 1);
+    assert.equal(opened.length, 0);
+    assert.equal(nodes['coffee-status'].textContent, labels.kofiOpened);
+
+    nextRes = { ok: false };
+    nodes['coffee-kofi-open'].dispatchEvent({ type: 'click' });
+    await flush();
+    assert.equal(handlerCalls, 2);
+    assert.notEqual(nodes['coffee-status'].textContent, labels.kofiOpened);
+    assert.equal(nodes['coffee-status'].textContent, '');
+
+    nodes['coffee-kofi-copy'].dispatchEvent({ type: 'click' });
+    await flush();
+    assert.deepEqual(copied, [KOFI_SUPPORT_URL]);
+    assert.equal(nodes['coffee-status'].textContent, labels.copied);
+
+    // 2. Fallback window.open path when no onOpenKofi handler is registered
+    const fb = buildCoffeeDoc();
+    const fbOpened = [];
+    const fbWin = { open: (...args) => fbOpened.push(args) };
+    fb.doc.defaultView = fbWin;
+    const fbLabels = syncStaticDomLocale(fb.doc, tEn, fbWin);
+    initCoffeeChannelControls(fb.doc);
+    fb.nodes['coffee-kofi-open'].dispatchEvent({ type: 'click' });
+    await flush();
+    assert.deepEqual(fbOpened, [[KOFI_SUPPORT_URL, '_blank', 'noopener,noreferrer']]);
+    assert.equal(fb.nodes['coffee-status'].textContent, fbLabels.kofiOpened);
   });
 
   it('panel.mjs pre-accounts bridge installer formats counts, fixes zero-count ready text, and respects __qpStaticLabels', () => {
